@@ -125,6 +125,7 @@ struct WindowCommandTests {
         testScreens()
         testCycling()
         testMemory()
+        testDockGuardGeometry()
         testFuzz()
 
         print("\(passes) passed, \(failures) failed")
@@ -611,6 +612,133 @@ struct WindowCommandTests {
         expect(bounded.record(for: 98) == nil, "forget(where:) drops matching keys")
         bounded.forget(key: 99)
         expect(bounded.record(for: 99) == nil, "forget(key:) drops that key")
+    }
+
+    // MARK: - Dock guard geometry
+
+    static func testDockGuardGeometry() {
+        let screen = WindowPlacementEngine.Screen(
+            id: 1, frame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+            usableFrame: CGRect(x: 0, y: 30, width: 1920, height: 1050))
+        let full = CGRect(x: 0, y: 30, width: 960, height: 1050)
+        let tolerance: CGFloat = 2
+
+        // Full-height window shrunk from the bottom edge.
+        expect(
+            WindowPlacementEngine.heldFrameChange(
+                from: full, to: CGRect(x: 0, y: 30, width: 960, height: 990), tolerance: tolerance)
+                == .dockShrink,
+            "a 60 pt bottom shrink reads as a Dock shrink")
+        expect(
+            WindowPlacementEngine.heldFrameChange(
+                from: full, to: CGRect(x: 1, y: 30, width: 959, height: 1049), tolerance: tolerance)
+                == .unchanged,
+            "a sub-tolerance jitter reads as unchanged")
+        expect(
+            WindowPlacementEngine.heldFrameChange(
+                from: full, to: CGRect(x: 0, y: 30, width: 960, height: 800), tolerance: tolerance)
+                == .other,
+            "a lift past dockReserveLimit is not the Dock")
+        expect(
+            WindowPlacementEngine.heldFrameChange(
+                from: full, to: CGRect(x: 40, y: 30, width: 960, height: 990), tolerance: tolerance)
+                == .other,
+            "a horizontal shift is not the Dock")
+
+        // Shorter bottom-edge window (bottom quarter / Move Down) pushed up by the Dock.
+        let bottomQuarter = CGRect(x: 0, y: 555, width: 960, height: 525)
+        let shiftedUp = CGRect(x: 0, y: 495, width: 960, height: 525)
+        expect(
+            WindowPlacementEngine.heldFrameChange(
+                from: bottomQuarter, to: shiftedUp, tolerance: tolerance) == .dockShrink,
+            "a bottom quarter pushed up by the Dock reads as a Dock shrink")
+        let nearTop = CGRect(x: 0, y: 50, width: 960, height: 1030)
+        let pushedAndShrunk = CGRect(x: 0, y: 30, width: 960, height: 990)
+        expect(
+            WindowPlacementEngine.heldFrameChange(
+                from: nearTop, to: pushedAndShrunk, tolerance: tolerance) == .dockShrink,
+            "a window pushed to the menu bar and shortened reads as a Dock shrink")
+        expect(
+            WindowPlacementEngine.heldFrameChange(
+                from: bottomQuarter, to: CGRect(x: 0, y: 580, width: 960, height: 440),
+                tolerance: tolerance) == .other,
+            "a top edge pulled down is not a Dock shrink")
+        expect(
+            WindowPlacementEngine.heldFrameChange(
+                from: bottomQuarter, to: CGRect(x: 0, y: 450, width: 960, height: 570),
+                tolerance: tolerance) == .other,
+            "a window that grew taller while rising is not a Dock shrink")
+
+        // Pointer check drops drags on any edge while sparing Dock or other-window clicks.
+        let shrunkFull = CGRect(x: 0, y: 30, width: 960, height: 990)
+        expect(
+            WindowPlacementEngine.isPointerOnWindow(
+                CGPoint(x: 400, y: 1020), frame: shrunkFull),
+            "pointer on the resized bottom edge reads as on the window")
+        expect(
+            WindowPlacementEngine.isPointerOnWindow(
+                CGPoint(x: 960, y: 500), frame: shrunkFull),
+            "pointer on the right edge during Option-drag reads as on the window")
+        expect(
+            WindowPlacementEngine.isPointerOnWindow(
+                CGPoint(x: 400, y: 960), frame: shrunkFull),
+            "pointer leading a fast upward bottom-edge drag reads as on the window")
+        expect(
+            !WindowPlacementEngine.isPointerOnWindow(
+                CGPoint(x: 400, y: 1059), frame: shrunkFull),
+            "clicking the Dock below the shortened edge reads as off the window")
+        expect(
+            !WindowPlacementEngine.isPointerOnWindow(
+                CGPoint(x: 1200, y: 500), frame: shrunkFull),
+            "clicking another window beside the tile reads as off the window")
+        expect(
+            WindowPlacementEngine.isPointerOnWindow(
+                CGPoint(x: 400, y: 505), frame: shiftedUp),
+            "dragging a bottom quarter's title bar up reads as on the window")
+        expect(
+            !WindowPlacementEngine.isPointerOnWindow(
+                CGPoint(x: 400, y: 1059), frame: shiftedUp),
+            "clicking the Dock below a pushed-up bottom quarter reads as off the window")
+
+        // Clamped hold preserves quantized width and respects non-resizable slot anchors.
+        let askedHalf = CGRect(x: 0, y: 30, width: 960, height: 1050)
+        let quantizedClamped = CGRect(x: 0, y: 30, width: 954, height: 990)
+        expectRect(
+            WindowPlacementEngine.clampedHoldFrame(
+                asked: askedHalf, applied: quantizedClamped, anchor: .topLeading, canResize: true,
+                tolerance: tolerance)!,
+            CGRect(x: 0, y: 30, width: 954, height: 1050),
+            "clamped hold keeps a quantized app's width and restores the asked height")
+        expectRect(
+            WindowPlacementEngine.clampedHoldFrame(
+                asked: bottomQuarter, applied: shiftedUp, anchor: .topLeading, canResize: true,
+                tolerance: tolerance)!,
+            bottomQuarter,
+            "clamped hold recovers a pushed-up bottom quarter")
+        let bottomAnchor = WindowPlacementEngine.Anchor(horizontal: .min, vertical: .max)
+        expectRect(
+            WindowPlacementEngine.clampedHoldFrame(
+                asked: bottomQuarter, applied: CGRect(x: 0, y: 620, width: 960, height: 400),
+                anchor: bottomAnchor, canResize: false, tolerance: tolerance)!,
+            CGRect(x: 0, y: 680, width: 960, height: 400),
+            "clamped hold uses the slot anchor for a shorter non-resizable window")
+        expect(
+            WindowPlacementEngine.clampedHoldFrame(
+                asked: askedHalf, applied: askedHalf, anchor: .topLeading, canResize: true,
+                tolerance: tolerance) == nil,
+            "an unclamped landing returns nil")
+
+        // Bottom Dock zone filter ignores top-half windows.
+        expect(
+            WindowPlacementEngine.touchesBottomDockZone(full, on: screen),
+            "a full-height window touches the bottom Dock zone")
+        expect(
+            WindowPlacementEngine.touchesBottomDockZone(bottomQuarter, on: screen),
+            "a bottom quarter touches the bottom Dock zone")
+        expect(
+            !WindowPlacementEngine.touchesBottomDockZone(
+                CGRect(x: 0, y: 30, width: 960, height: 525), on: screen),
+            "a top quarter does not touch the bottom Dock zone")
     }
 
     // MARK: - Fuzz

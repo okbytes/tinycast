@@ -299,6 +299,7 @@ final class AppCore {
     }
 
     private func applyWindowCommandsPresence() {
+        windowMover.setEnabled(settings.windowManagementEnabled)
         let visible = settings.windowManagementEnabled && settings.windowManagementShowInLauncher
         appIndex.setWindowCommandsVisible(visible)
     }

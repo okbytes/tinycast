@@ -36,14 +36,19 @@ enum AXWindowAccess {
                 == .success,
             let windows = value as? [AXUIElement]
         else { return [] }
+        for window in windows { AXUIElementSetMessagingTimeout(window, messagingTimeout) }
         return windows
     }
 
     /// A real, restorable window: not a sheet, popover or minimized one, and it reports geometry.
     static func isEligible(_ window: AXUIElement) -> Bool {
         guard string(window, kAXRoleAttribute) == (kAXWindowRole as String) else { return false }
-        if bool(window, kAXMinimizedAttribute) == true { return false }
+        if isMinimized(window) { return false }
         return frame(of: window) != nil
+    }
+
+    static func isMinimized(_ window: AXUIElement) -> Bool {
+        bool(window, kAXMinimizedAttribute) == true
     }
 
     static func isFullScreen(_ window: AXUIElement) -> Bool {
@@ -117,7 +122,8 @@ enum AXWindowAccess {
     // MARK: - Observing
 
     private static let observedNotifications = [
-        kAXResizedNotification, kAXMovedNotification, kAXUIElementDestroyedNotification,
+        kAXResizedNotification, kAXMovedNotification, kAXWindowDeminiaturizedNotification,
+        kAXUIElementDestroyedNotification,
     ]
 
     /// Delivers `window`'s resizes, moves and close to `callback` on the main run loop.

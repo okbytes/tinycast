@@ -215,41 +215,50 @@ the window. macOS 27 reports a hidden Dock's space in `visibleFrame` for a while
 drag and every AX write to that line, so nothing can grow a window past it. Tinycast cannot stop the
 re-fit, only undo it once the reservation clears.
 
-`DockShrinkGuard` does that, in two halves.
+`DockShrinkGuard` does that, in two halves, gated on `windowManagementEnabled` (tearing down all
+watches, observers and episode state whenever Window Management is off).
 
 **Held windows.** After a command whose placement reaches the bottom of the canvas, the mover hands it
-the observed frame and the window — or the *asked* frame, when a reservation stood and the landing was
-a Dock shrink of it, since the observed one is the clamp — and it registers an `AXObserver` for
-resized, moved and destroyed. `WindowPlacementEngine.heldFrameChange` classifies every change against
-the held frame:
+the observed frame and the window — or `WindowPlacementEngine.clampedHoldFrame` when a bottom
+reservation stood on that display and the landing was a Dock shrink of it, preserving any
+app-quantized width and slot anchor while holding the un-clamped height — and registers an
+`AXObserver` for resized, moved, deminiaturized and destroyed. `WindowPlacementEngine.heldFrameChange`
+classifies every change against the held frame:
 
 - **Unchanged**, within `clampTolerance`: nothing to do. Our own restore lands here.
-- **Dock shrink**: top-left and width kept, only the bottom edge raised, by at most `dockReserveLimit`.
-  With no reservation standing, after a 500 ms settle so the restore lands after the app's last
-  re-fit, the held frame is written back through `AXWindowAccess.write`. With one standing the write
-  would only be clamped again, so the watch waits for the episode's end.
-- **Anything else**, a mouse button held during the change, or the window closing: the window is
-  the user's again and the guard lets go.
+- **Dock shrink**: horizontal position and width kept, bottom edge raised by at most
+  `dockReserveLimit`, and top edge either held or shifted up without growing taller (covering both
+  full-height shrinks and bottom-aligned windows pushed up). When a mouse button is held,
+  `WindowPlacementEngine.isPointerOnWindow` checks whether the pointer sits on the window frame
+  (padded by `dragEdgeMargin`) rather than dropping watches on a Dock or other-window click.
+  Minimizing or hiding keeps the watch; deminiaturizing, activating the app or switching Spaces
+  re-checks it. With no live bottom reservation on the window's display, after a 500 ms settle,
+  waiting for any mouse button release, and a 1.2 s verification pass, the held frame is written back
+  through `AXWindowAccess.write`. No restore ever writes while a mouse button is held. With a
+  reservation standing, the watch waits for the episode's end.
+- **Anything else**, a pointer drag on the window, a display resize/hotplug, or the window closing:
+  the window is the user's again and the guard lets go.
 
 **Two restores in ten seconds is the limit.** An app that re-applies the shrink a third time wins, for
 the same reason the write does no correction loop: fighting it only makes the window jitter. Every
 restore and every give-up is logged under `window-management`.
 
-**Episodes.** The guard also watches `didChangeScreenParameters` and reads
-`AXScreens.dockReservationStands`, true while any display holds space on a Dock edge. When that turns
-true it notes every other app's on-screen layer-0 window from `CGWindowListCopyWindowInfo`, and
-polls them every 2 s while it lasts: apps re-fit lazily, often only when activated, so the whole episode
-is watched rather than its first moment. A window whose change against that note reads as a Dock
-shrink, with no mouse button held, is remembered with both frames. When the reservation clears, after
-the same settle, every held window is restored as above and every remembered one is put back: its AX
-window is found by the frame it was seen at, since frames are the only key a window number and an
-`AXUIElement` share, and written its earlier frame with a top-leading anchor. A remembered window that
-has since moved or closed is simply not found and left alone. Each put-back is logged.
+**Episodes.** The guard also watches `didChangeScreenParameters`, wake, app activation and Space
+changes, tracking **bottom** Dock reservations per display via `AXScreens.bottomDockReservations` with
+zero background timers when none stand. When a bottom reservation appears, it notes other apps'
+on-screen layer-0 windows touching the display's bottom Dock band (`touchesBottomDockZone`) and
+polls every 2 s only while that reservation lasts. Windows shortened without a pointer drag on the
+window (excluding held watches) are remembered and restored once their display's reservation clears,
+waiting for mouse-up plus the 500 ms settle and 1.2 s verification pass. Each shortened window is
+matched by its live on-screen frame; one that is off-Space, minimized or hidden stays passive until
+its Space or app returns (expiring after 10 minutes), while one closed or moved by hand is dropped.
+Each put-back is logged.
 
-The mover releases a window before every write, so the size → position → size sequence never reads as
-a shrink, and the guard drops a quit app's windows with the cycle memory. It holds at most 16 windows,
-oldest dropped first. Only external windows are held; our own go through AppKit and are left alone.
-Only a bottom Dock is covered: a side Dock shrinks the width, which reads as any other change.
+The mover releases a window before every write and syncs episode frames afterwards, so the size →
+position → size sequence never reads as a shrink, and the guard drops a quit app's windows with the
+cycle memory. It holds at most 64 windows, oldest dropped first. Only external windows are held; our
+own go through AppKit and are left alone. Only a bottom Dock is covered: a side Dock shrinks the
+width, which reads as any other change.
 
 ## Recording Dock episodes
 
@@ -306,14 +315,14 @@ The monitor reports and decides nothing; the repair is `DockShrinkGuard`'s, in
 
 ## Testing
 
-`Tests/window-command-test.swift` (183 assertions) covers the catalog, the AX-space convention lock,
+`Tests/window-command-test.swift` (205 assertions) covers the catalog, the AX-space convention lock,
 tiling on divisible and non-divisible screens, off-origin and negative-coordinate displays, Center's
 width and its clamp, edge moves, screen overlap, Half and Quarter cycling from every starting slot —
 pressed the way `WindowMover` presses them, including the step past a no-op for a window that lands
-inexactly and a starting position changed mid-chain — every
-`WindowActionMemory` rule, and a fuzz sweep over every command × screen × preferences × step ×
-degenerate window frame checking for non-finite output, negative dimensions, off-screen results,
-non-determinism and drift on repeat.
+inexactly and a starting position changed mid-chain — every `WindowActionMemory` rule, the Dock
+guard's shrink/shift, pointer-on-window, clamped-hold and bottom-zone geometry, and a fuzz sweep over
+every command × screen × preferences × step × degenerate window frame checking for non-finite
+output, negative dimensions, off-screen results, non-determinism and drift on repeat.
 
 Everything runs headless because the layer is pure. `WindowMover` is not compiled into the harness
 and has no automated coverage — the AX path needs manual verification, particularly:

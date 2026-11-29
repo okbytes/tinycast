@@ -222,17 +222,43 @@ enum WindowPlacementEngine {
 
     /// A Dock at its largest tile size plus its padding; a deeper lift is not the Dock's doing.
     static let dockReserveLimit: CGFloat = 160
+    /// Margin around a window's edge or frame where a held mouse button reads as a user drag.
+    static let dragEdgeMargin: CGFloat = 16
 
     static func heldFrameChange(
         from held: CGRect, to current: CGRect, tolerance: CGFloat
     ) -> HeldFrameChange {
-        let keepsTopLeftAndWidth =
-            abs(current.minX - held.minX) <= tolerance && abs(current.minY - held.minY) <= tolerance
+        let keepsHorizontal =
+            abs(current.minX - held.minX) <= tolerance
             && abs(current.width - held.width) <= tolerance
-        guard keepsTopLeftAndWidth else { return .other }
+        guard keepsHorizontal else { return .other }
         let lift = held.maxY - current.maxY
-        if abs(lift) <= tolerance { return .unchanged }
-        return lift > 0 && lift <= dockReserveLimit ? .dockShrink : .other
+        let topShift = held.minY - current.minY
+        if abs(lift) <= tolerance && abs(topShift) <= tolerance { return .unchanged }
+        guard lift > tolerance, lift <= dockReserveLimit else { return .other }
+        // Full-height windows shrink from the bottom; shorter bottom-edge windows shift up.
+        return topShift >= -tolerance && topShift <= lift + tolerance ? .dockShrink : .other
+    }
+
+    /// True when a held mouse button sits on `current`, rather than on the Dock or another window.
+    static func isPointerOnWindow(_ pointer: CGPoint, frame current: CGRect) -> Bool {
+        current.insetBy(dx: -dragEdgeMargin, dy: -dragEdgeMargin).contains(pointer)
+    }
+
+    /// Un-clamped frame to hold when a placement landed short of the bottom under a reservation.
+    static func clampedHoldFrame(
+        asked: CGRect, applied: CGRect, anchor: Anchor, canResize: Bool, tolerance: CGFloat
+    ) -> CGRect? {
+        let vertical = canResize ? asked : anchor.place(applied.size, in: asked)
+        let expected = CGRect(
+            x: applied.minX, y: vertical.minY, width: applied.width, height: vertical.height)
+        return heldFrameChange(from: expected, to: applied, tolerance: tolerance) == .dockShrink
+            ? expected : nil
+    }
+
+    /// True when `frame`'s bottom edge reaches into the display's bottom Dock band.
+    static func touchesBottomDockZone(_ frame: CGRect, on screen: Screen) -> Bool {
+        screen.frame.maxY - frame.maxY < dockReserveLimit
     }
 
     // MARK: - Primitives

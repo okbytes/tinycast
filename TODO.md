@@ -141,11 +141,13 @@ in Rectangle prevents the re-fit or undoes it, and its maintainer calls it a mac
   Settings › Window Management › Dock log › Save… exports the last three days to a file; see
   [window-management.md](docs/features/window-management.md#recording-dock-episodes). Install it on
   both Macs and attach the file after the next episode, with the time it happened.
-- Done: the guard is episode-aware. It writes nothing while a reservation stands, holds the asked
-  frame when a command's landing was the clamp, notes every window any app shortens to the line
-  while it stands, and puts them all back once it clears, each logged. Still to see on a real
-  episode: whether the restore lands before the app re-fits once more, and whether a window
-  shortened and then moved by hand is correctly left alone. File it with Apple too.
+- Done: the guard is episode-aware and gated on `windowManagementEnabled`. It tracks bottom Dock
+  reservations per display with no background timer when none stand, keeps watches across hides,
+  minimizes and Space switches, covers bottom-aligned windows pushed upward and clamped holds,
+  drops watches on any pointer drag on the window while sparing Dock clicks, never writes AX frames
+  while a mouse button is held, defers off-Space episode restores passively until activation or Space
+  change, and runs a 1.2 s follow-up verification pass after the 500 ms settle. File it with Apple
+  too.
 
 ## Cross-cutting
 

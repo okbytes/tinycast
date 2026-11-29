@@ -164,6 +164,10 @@ final class WindowMover {
         return place(focused, command: command, preferences: preferences)
     }
 
+    func setEnabled(_ enabled: Bool) {
+        dockShrinkGuard.setEnabled(enabled)
+    }
+
     private func focusedWindow(of target: WindowTarget?) -> FocusedWindow? {
         switch target {
         case .own(let window):
@@ -246,18 +250,20 @@ final class WindowMover {
             }
         }
 
-        if case .external(_, let window) = surface, case .external(let key) = focused.key,
-            let canvas, placement.frame.maxY >= canvas.maxY - AXWindowAccess.clampTolerance
-        {
-            // Under a standing reservation the write was clamped; hold what was asked, not that.
-            let clamped =
-                AXScreens.dockReservationStands
-                && WindowPlacementEngine.heldFrameChange(
-                    from: placement.frame, to: applied, tolerance: AXWindowAccess.clampTolerance)
-                    == .dockShrink
-            dockShrinkGuard.hold(
-                clamped ? placement.frame : applied, anchor: placement.anchor, of: window,
-                pid: key.pid)
+        if case .external(_, let window) = surface, case .external(let key) = focused.key {
+            dockShrinkGuard.didPlace(pid: key.pid, from: current, to: applied)
+            if let canvas, placement.frame.maxY >= canvas.maxY - AXWindowAccess.clampTolerance {
+                // Under a standing reservation the write was clamped; hold the un-clamped height.
+                let clamped =
+                    AXScreens.bottomDockReservation(for: placement.frame) > 0
+                    ? WindowPlacementEngine.clampedHoldFrame(
+                        asked: placement.frame, applied: applied, anchor: placement.anchor,
+                        canResize: canResize, tolerance: AXWindowAccess.clampTolerance)
+                    : nil
+                dockShrinkGuard.hold(
+                    clamped ?? applied, anchor: placement.anchor, of: window, pid: key.pid,
+                    canResize: canResize, exactHeld: clamped == nil)
+            }
         }
         // A short landing with no app minimum in play is the hidden-Dock bug; leave a trace of it.
         let short = Int(placement.frame.height - applied.height)

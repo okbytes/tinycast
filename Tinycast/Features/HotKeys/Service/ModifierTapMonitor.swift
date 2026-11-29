@@ -85,7 +85,7 @@ final class ModifierTapMonitor: HealthCheckable {
         // `systemUptime` is monotonic, so a wall-clock adjustment can't turn a tap into a hold.
         let now = ProcessInfo.processInfo.systemUptime
         let input: DoubleTapDetector.Input
-        if isFlagsChanged {
+        if isFlagsChanged, NSEvent.pressedMouseButtons == 0 {
             let flags = CGEventFlags(rawValue: flagsRaw)
             let modifiers = Self.modifiers(in: flags)
             if keyCode == kVK_Function { globeDown = flags.contains(.maskSecondaryFn) }
