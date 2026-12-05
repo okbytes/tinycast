@@ -11,8 +11,13 @@ set -uo pipefail
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 cd "$(dirname "$0")/.." || exit 1
 
-BIN="${TMPDIR:-/tmp}/tinycast-harness"
-mkdir -p "$BIN"
+if [ "${1:-}" = "--exec" ]; then
+    BIN="${TINYCAST_TEST_BIN:?missing harness directory}"
+else
+    BIN=$(mktemp -d "${TMPDIR:-/tmp}/tinycast-harness.XXXXXX") || exit 1
+    export TINYCAST_TEST_BIN="$BIN"
+    trap 'rm -rf "$BIN"' EXIT
+fi
 
 # `--exec` is the worker half: xargs re-enters here once per queued harness.
 if [ "${1:-}" = "--exec" ]; then
@@ -64,7 +69,7 @@ only="${1:-}"
 # xcodebuild never compiles the harnesses, so without this nothing in Tests/ resolves in an editor.
 # The source lists below are the only copy, which is why this lives here rather than in its own script.
 emit_db=0
-DB="${TMPDIR:-/tmp}/tinycast-compile-db.json"
+DB="$BIN/compile-db.json"
 if [ "$only" = "--index" ]; then
     emit_db=1
     only=""
@@ -131,6 +136,7 @@ run launcher-settings-file-test \
                            Tinycast/Features/Launcher/Service/AliasStore.swift \
                            Tinycast/Features/Launcher/Service/VisibilityStore.swift \
                            Tinycast/Features/Settings/SettingsTab.swift \
+                           Tinycast/Features/Settings/AppSettingsKey.swift \
                            Tinycast/Features/Settings/Model/*.swift \
                            Tinycast/Features/HotKeys/Service/HotKeySettingsFile.swift \
                            Tinycast/Features/HotKeys/Service/KeyShortcut.swift \
@@ -275,7 +281,8 @@ run uninstall-test         Tinycast/Features/Uninstall/Model/UninstallTarget.swi
                            Tinycast/Features/Uninstall/Model/UninstallPlan.swift
 run settings-backup-test   Tinycast/Features/Settings/AppSettingsKey.swift \
                            Tinycast/Features/Backup/Model/SettingsBackupCoverage.swift
-run settings-file-test     Tinycast/Features/Settings/Model/*.swift \
+run settings-file-test     Tinycast/Features/Settings/AppSettingsKey.swift \
+                           Tinycast/Features/Settings/Model/*.swift \
                            Tinycast/Features/Settings/Service/SettingsFileMonitor.swift \
                            Tinycast/Features/Settings/Service/SettingsFileRepository.swift \
                            Tinycast/Platform/AppPaths.swift

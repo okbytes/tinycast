@@ -48,7 +48,7 @@ struct SettingsBackupTest {
             mirrored["clipboardEnabled"] == .clipboardEnabled)
 
         // Named one by one: a backup now carries content, so it is far likelier to be sent on.
-        for key: AppSettingsKey in [.calendarEnabled] {
+        for key: AppSettingsKey in [.calendarEnabled, .clipboardTextSearchEnabled, .settingsFileEnabled] {
             check(
                 "\(key.rawValue) stays out of a backup",
                 excluded[key.rawValue] != nil && mirrored.values.allSatisfy { $0 != key })

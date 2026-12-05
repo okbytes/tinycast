@@ -325,6 +325,7 @@
 		F7C91A76A8BCCB1ED4480C43 /* SettingsFileSchema.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18E4DA438963E0B88A4CDD7B /* SettingsFileSchema.swift */; };
 		F82F00B99A6E3AA9A411C96F /* TopRowMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = F666C0C49D1BC51ADA3BDE81 /* TopRowMap.swift */; };
 		F85CE4CDCF7589ACAEF2CA20 /* AppIconView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90E23F92F4B4DEEE55077C7C /* AppIconView.swift */; };
+		F888703EDBF7704F9C134C40 /* SettingsFileCoverage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0153BDF965E659CEF30A630B /* SettingsFileCoverage.swift */; };
 		F8D69CE2A8C04DEEC1810A1F /* UninstallRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D134673CB1B563A3758FC37 /* UninstallRunner.swift */; };
 		FA05D882203673A9FEE5F421 /* UninstallCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AAFBFA70EF62B67F7357E0E /* UninstallCoordinator.swift */; };
 		FBB826DD73104A76AF114114 /* AppPickerPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F84CC7876A495616C52D5C5 /* AppPickerPopover.swift */; };
@@ -373,6 +374,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		0153BDF965E659CEF30A630B /* SettingsFileCoverage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsFileCoverage.swift; sourceTree = "<group>"; };
 		025D7D760DE2FD02C0D7D9D2 /* ColorFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorFormat.swift; sourceTree = "<group>"; };
 		02BCAB1F3B6930FE0B819F6D /* OnboardingState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingState.swift; sourceTree = "<group>"; };
 		03D29ADBBE565419B1E98281 /* SettingsSidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSidebarView.swift; sourceTree = "<group>"; };
@@ -1620,6 +1622,7 @@
 			isa = PBXGroup;
 			children = (
 				A16A7349B3D5EF92EFB35E58 /* SettingsFileBinding.swift */,
+				0153BDF965E659CEF30A630B /* SettingsFileCoverage.swift */,
 				7FAB190A19D214F4B64B9BAB /* SettingsFileFormat.swift */,
 				BB68DFBD782D32B5633EC4A7 /* SettingsFileIssue.swift */,
 				1752EFD965C5AC8168FAA07F /* SettingsFileJSON.swift */,
@@ -1742,7 +1745,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					0832DCD58DEA01602328CCE7 = {
 						DevelopmentTeam = P4RDBS9676;
@@ -2076,6 +2079,7 @@
 				CBE647056A15F49DF0711ECD /* SettingsCoordinator.swift in Sources */,
 				BC755BD99ECA1F2D382D5C94 /* SettingsDetailView.swift in Sources */,
 				2E31A4EA73B19928A05519F8 /* SettingsFileBinding.swift in Sources */,
+				F888703EDBF7704F9C134C40 /* SettingsFileCoverage.swift in Sources */,
 				FE6E3ABB52FB25C3C705FC07 /* SettingsFileFormat.swift in Sources */,
 				61D9B055A8A27DBAFA5CA2EB /* SettingsFileIssue.swift in Sources */,
 				84ED01EE8786B9D874FF32B1 /* SettingsFileJSON.swift in Sources */,

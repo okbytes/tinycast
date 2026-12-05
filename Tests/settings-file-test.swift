@@ -56,6 +56,44 @@ struct SettingsFileTest {
         check(
             "no capability grant has a settings.json key",
             grantPaths.allSatisfy { SettingsFileKey(rawValue: $0) == nil })
+
+        testCoverage()
+    }
+
+    private static func testCoverage() {
+        let mirrored = SettingsFileCoverage.mirrored
+        let excluded = SettingsFileCoverage.deliberatelyExcluded
+        let external = SettingsFileCoverage.externallySourced
+
+        let uncovered = AppSettingsKey.allCases.filter { mirrored[$0] == nil && excluded[$0] == nil }
+        check("every AppSettingsKey is mirrored in settings.json or excluded", uncovered.isEmpty)
+
+        let bothWays = AppSettingsKey.allCases.filter { mirrored[$0] != nil && excluded[$0] != nil }
+        check("no AppSettingsKey is both mirrored and excluded", bothWays.isEmpty)
+
+        let mirroredFileKeys = Array(mirrored.values)
+        let uniqueFileKeys = Set(mirroredFileKeys)
+        check("no two AppSettingsKeys claim the same SettingsFileKey", mirroredFileKeys.count == uniqueFileKeys.count)
+
+        let uncoveredFileKeys = SettingsFileKey.allCases.filter {
+            !uniqueFileKeys.contains($0) && external[$0] == nil
+        }
+        check("every SettingsFileKey is backed by AppSettings or externally sourced", uncoveredFileKeys.isEmpty)
+
+        let overlappingExternal = external.keys.filter { uniqueFileKeys.contains($0) }
+        check("no SettingsFileKey is both mirrored and externally sourced", overlappingExternal.isEmpty)
+
+        for key: AppSettingsKey in [.calendarEnabled, .clipboardTextSearchEnabled, .settingsFileEnabled] {
+            check(
+                "\(key.rawValue) stays out of settings.json",
+                excluded[key] != nil && mirrored[key] == nil)
+        }
+
+        let emptyReasons = excluded.filter { _, reason in
+            let trimmed = reason.trimmingCharacters(in: .whitespaces)
+            return trimmed.isEmpty
+        }
+        check("every settings.json exclusion carries a real reason", emptyReasons.isEmpty)
     }
 
     // MARK: - Values
@@ -232,10 +270,14 @@ struct SettingsFileTest {
         check("a rejected value keeps the current one", fixture.seconds == 30)
         check("a rejected value is reported", reported.last == [.invalidValue(.popToRootTimeout)])
 
+        try write(#"{"general": {"showInMenuBar": true, "popToRootSeconds": "45"}}"#, to: url)
+        await settle { fixture.shows }
+        check("a wrong-type value leaves a valid sibling applicable", fixture.shows && fixture.seconds == 30)
+
         try write(#"{"general": {"popToRootSeconds": 45}}"#, to: url)
         await settle { fixture.seconds == 45 }
         check("an edit made elsewhere applies", fixture.seconds == 45)
-        check("a key removed from the file keeps its value", !fixture.shows)
+        check("a key removed from the file keeps its value", fixture.shows)
 
         fixture.seconds = 60
         await settle(within: .seconds(2)) { contents(of: url).contains(#""popToRootSeconds": 60"#) }
@@ -246,7 +288,7 @@ struct SettingsFileTest {
         check(
             "the monitor's echo of a save is not taken for an edit",
             reported.count == issuesBeforeEcho)
-        check("and changes nothing", fixture.seconds == 60 && !fixture.shows)
+        check("and changes nothing", fixture.seconds == 60 && fixture.shows)
 
         fixture.name = "ABC"
         // Long enough for the change to schedule its save, well short of the save's own delay.
