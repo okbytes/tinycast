@@ -31,12 +31,24 @@ final class KeyRemapManager: HealthCheckable {
         string: "https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice/releases")!
 
     private(set) var status: Status = .off
+    private(set) var report: KeyRemapHelperInterface.Status?
+    private var pendingRestart: UUID?
+    var isRestarting: Bool { pendingRestart != nil && status == .starting }
+
+    func restartRemapping() {
+        guard userSessionActive, !configuration.bindings.isEmpty else { return }
+        pendingRestart = UUID()
+        status = .starting
+        failedExchanges = 0
+        healthCheck()
+    }
 
     @ObservationIgnored weak var healthTicker: HealthTicker?
     @ObservationIgnored private var settings: AppSettings?
     @ObservationIgnored private var session: XPCSession?
     /// Bumped per session, so a late reply or cancellation from an old one can't touch the new one.
     @ObservationIgnored private var sessionGeneration = 0
+    @ObservationIgnored private var awaitingSince: ContinuousClock.Instant?
     @ObservationIgnored private var failedExchanges = 0
     @ObservationIgnored private var userSessionTokens: [NotificationToken] = []
     /// False while fast user switching has another account at the keyboard.
@@ -124,7 +136,8 @@ final class KeyRemapManager: HealthCheckable {
         }
         // Read per tick, so flipping it in System Settings reaches the helper within a second.
         let standard = UserDefaults.standard.bool(forKey: "com.apple.keyboard.fnState")
-        return KeyRemapConfiguration(bindings: bindings, functionKeysAreStandard: standard)
+        return KeyRemapConfiguration(
+            bindings: bindings, restartID: pendingRestart, functionKeysAreStandard: standard)
     }
 
     /// "Original key" is offered only for Caps Lock, but settings.json can pair it with any key.
@@ -143,6 +156,8 @@ final class KeyRemapManager: HealthCheckable {
         guard userSessionActive, !configuration.bindings.isEmpty else {
             healthTicker?.unsubscribe(self)
             closeSession()
+            report = nil
+            pendingRestart = nil
             status = .off
             return
         }
@@ -156,6 +171,7 @@ final class KeyRemapManager: HealthCheckable {
         guard userSessionActive, !configuration.bindings.isEmpty else { return }
         guard FileManager.default.isExecutableFile(atPath: KeyRemapHelperInterface.driverDaemonPath)
         else {
+            closeSession()
             status = .driverMissing
             return
         }
@@ -171,6 +187,11 @@ final class KeyRemapManager: HealthCheckable {
             return
         }
         if status == .needsApproval || status == .off { status = .starting }
+        if let awaitingSince {
+            guard ContinuousClock.now - awaitingSince >= .seconds(3) else { return }
+            closeSession()
+            exchangeFailed()
+        }
         guard let session = session ?? openSession() else {
             exchangeFailed()
             return
@@ -215,6 +236,7 @@ final class KeyRemapManager: HealthCheckable {
             Task { @MainActor in self?.received(result, generation: generation) }
         }
         do {
+            awaitingSince = .now
             try session.send(configuration, replyHandler: reply)
         } catch {
             closeSession()
@@ -224,9 +246,16 @@ final class KeyRemapManager: HealthCheckable {
 
     private func received(_ result: HelperReply, generation: Int) {
         guard generation == sessionGeneration, session != nil else { return }
+        awaitingSince = nil
         switch result {
         case .success(let helperStatus):
+            if let pendingRestart, helperStatus.restartID != pendingRestart {
+                exchangeFailed()
+                return
+            }
             failedExchanges = 0
+            pendingRestart = nil
+            if report != helperStatus { report = helperStatus }
             status = Self.status(from: helperStatus)
         case .failure(let error):
             logger.error("helper exchange failed: \(error.localizedDescription)")
@@ -258,10 +287,12 @@ final class KeyRemapManager: HealthCheckable {
 
     private func sessionEnded(_ generation: Int) {
         guard generation == sessionGeneration else { return }
+        awaitingSince = nil
         session = nil
     }
 
     private func closeSession() {
+        awaitingSince = nil
         sessionGeneration += 1
         session?.cancel(reason: "Tinycast no longer needs the keyboard")
         session = nil

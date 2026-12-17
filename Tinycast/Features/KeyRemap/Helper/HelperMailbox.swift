@@ -9,6 +9,7 @@ final class HelperMailbox: Sendable {
         var desired = KeyRemapConfiguration.off
         var generation: UInt64 = 0
         var status = KeyRemapHelperInterface.Status()
+        var lastRestartID: UUID?
     }
 
     private let state = Mutex(State())
@@ -44,10 +45,22 @@ final class HelperMailbox: Sendable {
         }
     }
 
-    /// The configuration to apply, if it changed since `generation`.
-    func desired(after generation: UInt64) -> (configuration: KeyRemapConfiguration, generation: UInt64)? {
+    struct Update {
+        let configuration: KeyRemapConfiguration
+        let generation: UInt64
+        let restartID: UUID?
+    }
+
+    func desired(after generation: UInt64) -> Update? {
         state.withLock { state in
-            state.generation == generation ? nil : (state.desired, state.generation)
+            guard state.generation != generation else { return nil }
+            var configuration = state.desired
+            let request = configuration.restartID
+            configuration.restartID = nil
+            // A heartbeat repeats the request until the worker acknowledges it.
+            let restart = request != state.lastRestartID ? request : nil
+            if let restart { state.lastRestartID = restart }
+            return Update(configuration: configuration, generation: state.generation, restartID: restart)
         }
     }
 

@@ -19,9 +19,7 @@ final class EmojiCoordinator {
 
     func pasteEmoji(_ entry: EmojiEntry) {
         frequentEmoji.record(entry.glyph)
-        let previous = windowController.previousApp
-        paletteCoordinator.hidePalette(restoreFocus: false)
-        Paster.pasteString(entry.display(), previousApp: previous)
+        if Paster.copyString(entry.display()) { windowController.pasteClipboard() }
     }
 
     func copyEmoji(_ entry: EmojiEntry) {
@@ -32,6 +30,6 @@ final class EmojiCoordinator {
 
     func pasteEmojiKeepingWindowOpen(_ entry: EmojiEntry) {
         frequentEmoji.record(entry.glyph)
-        windowController.pasteStringKeepingWindowOpen(entry.display())
+        if Paster.copyString(entry.display()) { windowController.pasteClipboard(keepingOpen: true) }
     }
 }

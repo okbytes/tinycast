@@ -10,7 +10,7 @@ struct PasteboardTests {
     static var passes = 0
     static let cap = ClipboardManager.maxCapturedFiles
 
-    static func main() {
+    static func main() async throws {
         finderCopyReadsAsAFileNotItsName()
         everyFileFlavourIsRead()
         multipleFilesReadNewestLast()
@@ -22,6 +22,10 @@ struct PasteboardTests {
         aModernFileURLSuppressesTheLegacyFallback()
         fileEntriesWriteBackAsFiles()
         aVanishedFileWritesNothing()
+        await imagesWritePixelsAndPaths()
+        richTextCapture()
+        try editEntry()
+        await pasteDelivery()
 
         print("\(passes)/\(passes + failures) passed")
         if failures > 0 { exit(1) }
@@ -306,6 +310,138 @@ struct PasteboardTests {
         }
     }
 
+    static func imagesWritePixelsAndPaths() async {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardStore(directory: directory)
+        let png = Data([137, 80, 78, 71])
+        await store.addImage(png, sourceBundleID: nil, capture: store.captureGeneration)?.value
+        guard let item = store.items.first, let url = store.imageURL(for: item) else {
+            return fail("saved image")
+        }
+        let pb = board()
+        expect(Paster.write(item, store: store, to: pb), "image publishes")
+        expect(pb.data(forType: .png) == png, "editors get pixels")
+        let files = pb.readObjects(forClasses: [NSURL.self]) as? [URL]
+        expect(files?.first?.path == url.path, "terminals get the image path")
+        expect(pb.types?.contains(ClipboardManager.internalType) == true, "image is marked")
+        let source = "test.app"
+        let roots = ClipboardManager.volatileRoots(
+            on: pb, copiedFrom: source, containers: "/containers/", roots: [])
+        expect(roots == ["/containers/test.app/"], "the source's staging container is volatile")
+        expect(Paster.copyString("internal", to: pb), "marked text publishes")
+        expect(ClipboardManager.volatileRoots(on: pb, copiedFrom: source, roots: []).isEmpty,
+            "a normal path is kept")
+    }
+
+    static func richTextCapture() {
+        withScratch { dir in
+            let store = ClipboardStore(directory: dir)
+            let settings = AppSettings()
+            let manager = ClipboardManager(store: store, settings: settings)
+            let pb = board()
+            let html = "<head><style>bad</style></head><p>Tea &amp; <b>milk</b></p>"
+                + "<p>😀<script>bad</script><br>next</p>"
+            pb.setData(Data(html.utf8), forType: .html)
+            manager.capture(pb, sourceBundleID: "test.app")
+            expect(store.items.first?.text == "Tea & milk\n😀\nnext", "HTML yields visible text")
+            pb.clearContents()
+            pb.setData(Data(#"{\rtf1\ansi This is \b bold\b0 .}"#.utf8), forType: .rtf)
+            manager.capture(pb, sourceBundleID: nil)
+            expect(store.items.first?.text == "This is bold.", "RTF yields text")
+            pb.clearContents()
+            pb.setData(Data("<b>hidden</b>".utf8), forType: .html)
+            pb.setString("plain", forType: .string)
+            manager.capture(pb, sourceBundleID: nil)
+            expect(store.items.first?.text == "plain", "plain text wins")
+            pb.clearContents()
+            pb.setData(Data("<b>secret</b>".utf8), forType: .html)
+            settings.clipboardDisabledApps = ["test.app"]
+            manager.capture(pb, sourceBundleID: "test.app")
+            pb.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+            manager.capture(pb, sourceBundleID: nil)
+            pb.clearContents()
+            pb.setData(Data(String(repeating: "<p> </p>", count: 50_000).utf8), forType: .html)
+            manager.capture(pb, sourceBundleID: nil)
+            _ = Paster.copyString("self", to: pb)
+            manager.capture(pb, sourceBundleID: nil)
+            expect(store.items.count == 3, "excluded, sensitive, huge and internal copies are skipped")
+        }
+    }
+
+    static func editEntry() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ClipboardStore(directory: dir)
+        store.addText("old", sourceBundleID: "sample")
+        let draft = ClipboardEditState("  ")
+        expect(!draft.canSave, "cannot save an empty draft")
+        draft.text = String(repeating: "a", count: ClipboardStore.maxTextLength + 1)
+        expect(!draft.canSave, "no silent truncation")
+        draft.text = "edited\ntext"
+        expect(draft.canSave, "multiple lines allowed")
+        guard let item = try store.updateText(draft.text, of: store.items[0]) else {
+            return fail("edit saved")
+        }
+        let pb = board()
+        expect(Paster.copy(item, store: store, to: pb), "edited clipboard publishes")
+        let manager = ClipboardManager(store: store, settings: AppSettings())
+        manager.capture(pb, sourceBundleID: nil)
+        expect(pb.string(forType: .string) == draft.text && store.items.count == 1,
+            "editing does not add another entry")
+    }
+
+    static func pasteDelivery() async {
+        enum Scenario: CaseIterable {
+            case ok, inPlace, activating, missing, denied, revoked, changed, replaced, unfocused
+            case refused, timeout, failedPost, inPlaceNoTarget, inPlaceBlurred
+        }
+        for scenario in Scenario.allCases {
+            let pb = board()
+            Paster.copyString("original", to: pb)
+            let original = pb.changeCount
+            let app = NSRunningApplication.current
+            var checks = 0
+            var reads = 0
+            var posts: [pid_t] = []
+            var prompts: [Bool] = []
+            let result: (Bool, Int) = await withCheckedContinuation { continuation in
+                Paster.pasteContents(
+                    into: scenario == .missing ? nil : app,
+                    delivery: [.inPlace, .inPlaceNoTarget, .inPlaceBlurred].contains(scenario) ? .inPlace : .activate,
+                    on: pb,
+                    frontmost: {
+                        reads += 1
+                        if scenario == .timeout || scenario == .refused { return nil }
+                        if scenario == .activating && reads < 3 { return nil }
+                        if scenario == .inPlaceNoTarget { return nil }
+                        if (scenario == .unfocused || scenario == .inPlaceBlurred) && reads > 1 { return nil }
+                        return app
+                    },
+                    activate: { _ in scenario != .refused },
+                    isCurrent: { _ in
+                        checks += 1
+                        return scenario != .replaced || checks == 1
+                    },
+                    canPost: { _, prompt in
+                        prompts.append(prompt)
+                        if scenario == .changed { Paster.copyString("changed", to: pb) }
+                        return scenario != .denied && (scenario != .revoked || prompt)
+                    },
+                    post: { pid in
+                        posts.append(pid)
+                        return scenario != .failedPost
+                    },
+                    completion: { continuation.resume(returning: ($0, $1)) })
+            }
+            let success = [.ok, .inPlace, .activating].contains(scenario)
+            expect(result.0 == success && result.1 == original, "\(scenario) reports original write")
+            let expected = success || scenario == .failedPost ? [app.processIdentifier] : []
+            expect(posts == expected, "\(scenario) posts only to intended process")
+            if success { expect(prompts == [true, false], "recheck without prompting") }
+        }
+    }
+
     // MARK: - Harness
 
     static func board() -> NSPasteboard { NSPasteboard.withUniqueName() }
@@ -340,7 +476,7 @@ final class AppSettings {
 }
 
 enum Permissions {
-    static func ensureAccessibility() -> Bool { false }
+    static func canControl(_ app: NSRunningApplication, prompt: Bool) -> Bool { false }
 }
 
 final class NotificationToken {

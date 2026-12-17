@@ -86,14 +86,11 @@ Like a window command, the chord registers regardless of the launcher row. A hid
 not disable its shortcut, but disabling the feature does. `SettingsBackup.HotkeyBackup` carries them as one `commands` map keyed by
 `CommandID` raw value.
 
-System actions and window commands are the fixed-catalog case: they persist under
-`hotkey.systemAction.<raw-id>` and `hotkey.windowCommand.<raw-id>`
-and need **no** bound-ID index, because `start()` and `conflictOwner` can just iterate `allCases` and
-`register` no-ops on an unbound item. A registered window-command shortcut still runs nothing while the
-feature switch is off — `WindowCommandCoordinator.runWindowCommand` re-checks it (see
-[window-management.md](window-management.md)); a system-action shortcut likewise goes through
-`SystemActionCoordinator.runSystemAction(id:)`, so the confirmation gate holds for a hotkey exactly as it does for the
-palette.
+System actions and window commands use `hotkey.systemAction.<raw-id>` and
+`hotkey.windowCommand.<raw-id>`. `HotKeyManager` observes category and feature switches and
+folder command availability. Disabling an action releases its Carbon chord or modifier binding
+while keeping the stored shortcut. Re-enabling it attempts registration again. Hiding a result
+alone preserves its shortcut. Dispatch checks availability again before running a command.
 
 ## Modifier-only shortcuts
 
@@ -142,18 +139,18 @@ and "double-tap and hold" is a deliberate non-event.
 while a modifier-only shortcut is bound, so users who never use the feature pay nothing. Two
 details are load-bearing:
 
-- A Hyper- or Meh-remapped right-side modifier arrives as the left-side chord the keyboard helper
-  sends, so it reads as "not a lone modifier" — and the remapped key itself never arrives at all.
-- Like every keyboard tap it needs the **Accessibility** grant, and it never prompts for it. The
-  binding records regardless; the recorder shows an inline warning that opens System Settings, and the
-  one-second health timer installs the tap the moment the grant lands.
+- The remapper turns its physical key into a chord on the built-in keyboard. Settings warns if
+  that key also has a single- or double-tap shortcut, which can still work on an external keyboard.
+- The one-second health check tests the listen-only port directly. It recreates an invalid port
+  and tries to re-enable a disabled one. A failed listener surfaces an Input Monitoring warning
+  in the recorder. It never prompts from the background.
 
 ⇧ is bindable this way even though `KeyShortcut` rejects a bare ⇧ combo: a double-_tap_ is unambiguous
 where a bare ⇧ combo would shadow typing.
 
 ## The Hyper Key
 
-The Hyper key turns one physical key on the built-in keyboard — Caps Lock or a right-side modifier —
+The Hyper key turns one physical key on the built-in keyboard — Caps Lock or either side of a modifier —
 into the ⌃⌥(⇧)⌘ chord, and the Meh key into ⌃⌥⇧. Both are done below every event tap by the root
 keyboard helper, documented in [key-remap.md](key-remap.md). The chord reaches the system as real
 modifier keys, so Carbon matches existing combo hotkeys from Hyper+key with no extra registration, and
@@ -186,6 +183,10 @@ corruption. Nothing is re-pointed while the Hyper key is `.none` — and the Set
 there, so the toggle cannot move without a chord to mean.
 
 ## Recorder
+
+Both onboarding and Settings check Tinycast’s stored shortcuts, enabled macOS symbolic shortcuts
+and external Carbon registrations before accepting a combo. An unavailable chord loaded at
+launch or restored from a backup stays visible with a warning in the recorder.
 
 The settings recorder (`Features/HotKeys/UI/ShortcutRecorder.swift`) is deliberately **not** a focusable
 control: the active recorder is `HotKeyManager.recordingAction` state, and keys are captured by local

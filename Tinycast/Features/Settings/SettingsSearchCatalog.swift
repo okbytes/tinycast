@@ -142,6 +142,9 @@ enum SettingsSearchCatalog {
             .generalHyperKey, "Include Shift (⇧)",
             keywords: ["modifier", "chord"]),
         .init(
+            .generalHyperKey, "Keyboard Diagnostics",
+            keywords: ["karabiner", "driver", "restart remapping", "hyper", "meh", "keyboard helper"]),
+        .init(
             .generalHyperKey, "Meh Key",
             keywords: ["modifier", "remap", "chord", "control option shift"]),
         .init(
@@ -286,7 +289,11 @@ enum SettingsSearchCatalog {
             keywords: ["privacy", "tcc", "access", "grant"]),
         .init(
             .permissionsAccessibility, "Accessibility",
-            keywords: ["paste", "keystrokes", "privacy", "grant"]),
+            keywords: ["paste", "keystrokes", "privacy", "grant", "system & app protection override",
+                "device control and data access", "window management"]),
+        .init(
+            .permissionsFullDiskAccess, "Full Disk Access",
+            keywords: ["uninstall", "protected files", "privacy", "leftovers"]),
         .init(
             .permissionsCalendars, "Calendars",
             keywords: ["events", "privacy", "grant", "eventkit"])

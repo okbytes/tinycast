@@ -10,6 +10,7 @@ enum PaletteShortcut: Equatable {
     case deleteAll
     /// ⇧⌘T.
     case copyText
+    case editEntry, quickLook
     /// ⇧⌘↵, matched by the Return handler rather than `resolve`.
     case copyCalculation
     /// ⇧⌘H.
@@ -31,6 +32,10 @@ enum PaletteShortcut: Equatable {
         matches: (Character) -> Bool
     ) -> Self? {
         if isDeleteKey { return command ? .commandDelete : nil }
+        if command, !shift, !option, !control {
+            if matches("e") { return .editEntry }
+            if matches("y") { return .quickLook }
+        }
         if command, shift, matches("t") { return .copyText }
         if control, matches("x") { return shift ? .deleteAll : .delete }
         if command, shift, matches("h") { return .hideFromSearch }
@@ -42,7 +47,7 @@ enum PaletteShortcut: Equatable {
     /// The compact bar shows no selection, so a chord aimed at a highlighted row waits for the list.
     var requiresExpanded: Bool {
         switch self {
-        case .copyText, .hideFromSearch, .quit, .forceQuit, .restart:
+        case .copyText, .editEntry, .quickLook, .hideFromSearch, .quit, .forceQuit, .restart:
             true
         case .commandDelete, .delete, .deleteAll, .pin, .pinSlot, .copyCalculation:
             false
@@ -51,7 +56,7 @@ enum PaletteShortcut: Equatable {
 
     var closesMenu: Bool {
         switch self {
-        case .delete, .deleteAll, .copyText, .copyCalculation, .hideFromSearch:
+        case .delete, .deleteAll, .copyText, .editEntry, .quickLook, .copyCalculation, .hideFromSearch:
             true
         case .commandDelete, .quit, .forceQuit, .restart, .pin, .pinSlot:
             false

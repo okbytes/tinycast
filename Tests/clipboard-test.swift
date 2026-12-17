@@ -7,7 +7,7 @@ struct ClipboardTests {
     static var failures = 0
     static var passes = 0
 
-    static func main() {
+    static func main() async throws {
         pinOrder()
         unpinRejoinsAsNewest()
         pasteLeavesPinsAlone()
@@ -26,6 +26,9 @@ struct ClipboardTests {
         exportSeesPastTheMemoryWindow()
         importedImagesArriveOnce()
         multiFileCopyMakesOneRowEach()
+        batchTrimming()
+        try await imageLifetimes()
+        try textEdits()
         referencedFilesOutliveTheirRows()
         filePathsAreNeverATextForm()
         fileEntriesAreFoundByNameAndFolder()
@@ -736,6 +739,92 @@ struct ClipboardTests {
     // MARK: - Harness
 
     /// Runs `body` against a store rooted in a fresh temp directory, torn down afterwards.
+    static func batchTrimming() {
+        withStore { store, _ in
+            store.addText("keep me", sourceBundleID: nil)
+            store.togglePinned(store.items[0])
+            for index in 1...999 { store.addText("item \(index)", sourceBundleID: nil) }
+            for batch in 1...3 {
+                store.addFiles((0..<32).map { "/tmp/\(batch)-\($0)" }, sourceBundleID: nil)
+                expect(store.items.count == 1000, "batch \(batch) respects the resident limit")
+            }
+            expect(store.items.last?.isPinned == true, "batch trim preserves an old pin")
+            expect(!store.search("item 11", filter: .all).isEmpty, "trim preserves searchable history")
+        }
+    }
+
+    static func imageLifetimes() async throws {
+        let directory = scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardStore(directory: directory)
+        let data = Data("synthetic pixels".utf8)
+        for close in [false, true] {
+            let generation = store.captureGeneration
+            let write = store.addImage(data, sourceBundleID: nil, capture: generation)
+            if close {
+                store.close()
+                store.open()
+            } else {
+                store.clearAll()
+            }
+            await write?.value
+            expect(store.addImage(data, sourceBundleID: nil, capture: generation) == nil, "stale conversion")
+            store.load()
+            expect(store.items.isEmpty, "late write stays out of SQLite")
+            let files = try FileManager.default.contentsOfDirectory(atPath: store.imagesDir.path)
+            expect(files.isEmpty, "late write leaves no image")
+        }
+        await store.addImage(data, sourceBundleID: nil, capture: store.captureGeneration)?.value
+        store.load()
+        guard let item = store.items.first, let url = store.imageURL(for: item) else {
+            return fail("a fresh image survives reopen")
+        }
+        expect(store.ownsImage(of: item), "captured image is owned")
+        let foreign = ClipboardItem(imagePath: directory.appending(path: "external.png").path, sourceBundleID: nil)
+        expect(!store.ownsImage(of: foreign), "no thumbnails beside external images")
+        let copies = ImageDerivative.all(of: url)
+        try FileManager.default.createDirectory(
+            at: ImageDerivative.folder(beside: url), withIntermediateDirectories: true)
+        for copy in copies { try data.write(to: copy.url) }
+        store.remove(item)
+        ImageDerivative.queue.sync {}
+        expect(copies.allSatisfy { !FileManager.default.fileExists(atPath: $0.url.path) }, "copies retired")
+        try data.write(to: copies[0].url)
+        store.load()
+        ImageDerivative.queue.sync {}
+        expect(!FileManager.default.fileExists(atPath: copies[0].url.path), "orphan removed on load")
+    }
+
+    static func textEdits() throws {
+        let directory = scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardStore(directory: directory)
+        store.addText("first draft", sourceBundleID: "example.source")
+        let original = store.items[0]
+        store.togglePinned(original)
+        let pin = store.items[0].pinnedAt
+        let edited = try store.updateText("final\ncopy", of: original)
+        expect(edited?.id == original.id && edited?.pinnedAt == pin, "edit retains identity and current pin")
+        expect(edited?.sourceBundleID == original.sourceBundleID, "edit retains source")
+        store.load()
+        expect(store.search("draft", filter: .all).isEmpty, "edit removes old FTS match")
+        expect(store.search("final", filter: .all).first?.id == original.id, "edit persists and reindexes")
+        do {
+            _ = try store.updateText(String(repeating: "x", count: ClipboardStore.maxTextLength + 1), of: original)
+            fail("oversized edit succeeded")
+        } catch ClipboardStore.UpdateError.tooLong {}
+        store.remove(original)
+        expect(try store.updateText("ghost", of: original) == nil, "edit cannot revive a deletion")
+        store.addFiles(["/file"], sourceBundleID: nil)
+        expect(try store.updateText("path", of: store.items[0]) == nil, "edit cannot redirect a file")
+        store.addText("disappearing", sourceBundleID: nil)
+        let old = store.items[0]
+        for i in 1...1001 { store.addText("newer \(i)", sourceBundleID: nil) }
+        expect(store.search("disappearing", filter: .all).first?.id == old.id, "old FTS hit")
+        _ = try store.updateText("updated", of: old)
+        expect(store.search("disappearing", filter: .all).isEmpty, "evicted FTS hit also invalidates")
+    }
+
     static func withStore(_ body: (ClipboardStore, URL) -> Void) {
         let dir = scratchDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }

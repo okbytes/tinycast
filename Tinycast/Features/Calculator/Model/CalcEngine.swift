@@ -21,6 +21,19 @@ struct CalcResult: Equatable, Sendable {
                 display: "\(CalcFormatter.grouped(text)) \(unit.symbol)",
                 copyText: text + copySeparator + unit.symbol)
         }
+
+        static func money(_ amount: Double, code: String) -> Self {
+            let text = CalcFormatter.currency(amount)
+            return .value(display: "\(CalcFormatter.grouped(text)) \(code)", copyText: "\(text) \(code)")
+        }
+
+        static func quantity(_ value: CalcValue) -> Self {
+            switch value.kind {
+            case .scalar: .number(value.effective)
+            case .unit(let unit): .measurement(value.amount, unit: unit)
+            case .currency(let currency): .money(value.amount, code: currency.code)
+            }
+        }
     }
 
     /// Normalized echo of what was evaluated, shown on the card's left side ("3×3", "10 km").
@@ -31,16 +44,27 @@ struct CalcResult: Equatable, Sendable {
     let payload: Payload
     /// False when the copy text, typed back as a query, is not this answer: dates, times, booleans.
     let canChain: Bool
+    let isCurrency: Bool
 
     init(
         expression: String, sourceBadge: String? = nil, targetBadge: String? = nil, payload: Payload,
-        canChain: Bool = true
+        canChain: Bool = true, isCurrency: Bool = false
     ) {
         self.expression = expression
         self.sourceBadge = sourceBadge
         self.targetBadge = targetBadge
         self.payload = payload
         self.canChain = canChain
+        self.isCurrency = isCurrency
+    }
+
+    static func phrase(
+        _ query: String, _ payload: Payload, target: String, canChain: Bool = true, isCurrency: Bool = false
+    ) -> CalcResult {
+        CalcResult(
+            expression: query.split(whereSeparator: \.isWhitespace).joined(separator: " "),
+            sourceBadge: "Expression", targetBadge: target, payload: payload,
+            canChain: canChain, isCurrency: isCurrency)
     }
 
     /// True only for a copyable value; an error card has no primary action and no actions menu.
@@ -57,12 +81,21 @@ enum CalcEngine {
         _ raw: String, now: Date, calendar: Calendar, rates: CurrencyRates? = nil,
         region: String? = nil, format: CalcNumberFormat = .english
     ) -> CalcResult? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasSuffix("?") {
+            trimmed = String(trimmed.dropLast()).trimmingCharacters(in: .whitespaces)
+        }
         guard !trimmed.isEmpty, trimmed.count <= 256, let query = format.canonical(trimmed) else {
             return nil
         }
         if query.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) }) {
             return CalcDateTime.namedMoment(query, now: now, calendar: calendar).map(unchained)
+        }
+
+        if let asked = CalcQuestion.asked(query),
+            let result = evaluate(asked, now: now, calendar: calendar, rates: rates, region: region)
+        {
+            return replacingExpression(result, with: query)
         }
 
         if let dateTime = CalcDateTime.evaluate(query, now: now, calendar: calendar) {
@@ -74,7 +107,11 @@ enum CalcEngine {
             return unchained(zone)
         }
 
-        guard let tokens = CalcTokenizer.tokenize(query), !tokens.isEmpty else { return nil }
+        guard let typed = CalcTokenizer.tokenize(query), !typed.isEmpty else { return nil }
+        let tokens = CalcQuestion.conversion(typed) ?? typed
+        if CalcSplit.mentions(tokens), let share = CalcSplit.evaluate(query, rates: rates, region: region) {
+            return share
+        }
 
         if let partial = partialResult(
             tokens, query: query, now: now, calendar: calendar, rates: rates, region: region)
@@ -130,14 +167,11 @@ enum CalcEngine {
         if let conversion = CalcCurrency.parseConversion(tokens, rates: rates) {
             switch conversion {
             case .value(let input, let from, let to, let output):
-                let amount = CalcFormatter.currency(output)
                 return CalcResult(
                     expression: "\(CalcFormatter.display(input)) \(from.code)",
                     sourceBadge: from.name,
                     targetBadge: to.name,
-                    payload: .value(
-                        display: "\(CalcFormatter.grouped(amount)) \(to.code)",
-                        copyText: "\(amount) \(to.code)"))
+                    payload: .money(output, code: to.code), isCurrency: true)
             case .mismatch(let from, let to):
                 return CalcResult(
                     expression: query,
@@ -145,11 +179,12 @@ enum CalcEngine {
             case .noRate(let code):
                 return CalcResult(
                     expression: query,
-                    payload: .error(message: "No exchange rate for \(code)."))
+                    payload: .error(message: "No exchange rate for \(code)."), isCurrency: true)
             case .unavailable:
                 return CalcResult(
                     expression: query,
-                    payload: .error(message: "Exchange rates unavailable — check your connection."))
+                    payload: .error(message: "Exchange rates unavailable — check your connection."),
+                    isCurrency: true)
             }
         }
 
@@ -169,10 +204,10 @@ enum CalcEngine {
                 payload: payload)
         }
 
-        // Natural-language percent: `20% off 500`, `50 as % of 200`.
-        if let percent = CalcPercent.evaluate(tokens, query: query) { return percent }
-
-        return nil
+        return CalcPercent.evaluate(tokens, query: query)
+            ?? CalcRounding.evaluate(tokens, query: query)
+            ?? CalcSpokenMath.evaluate(tokens, query: query)
+            ?? CalcStatistics.evaluate(tokens, query: query)
     }
 
     // MARK: - Partial expressions
@@ -253,7 +288,8 @@ enum CalcEngine {
             sourceBadge: result.sourceBadge,
             targetBadge: result.targetBadge,
             payload: result.payload,
-            canChain: result.canChain)
+            canChain: result.canChain,
+            isCurrency: result.isCurrency)
     }
 
     private static func unchained(_ result: CalcResult) -> CalcResult {

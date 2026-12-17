@@ -5,9 +5,6 @@ final class ClipboardManager {
     /// Marker we attach to the pasteboard when *we* write to it, so polling ignores our own pastes.
     static let internalType = NSPasteboard.PasteboardType("com.tinycast.internal")
 
-    /// Longest text captured; bigger copies are skipped, truncation losing the tail.
-    static let maxTextLength = 32_000
-
     /// Markers put on secret copies by password managers, browsers and the OS.
     static let sensitiveTypes: Set<NSPasteboard.PasteboardType> = [
         .init("org.nspasteboard.ConcealedType"),
@@ -99,6 +96,16 @@ final class ClipboardManager {
         "/tmp/", "/var/tmp/", "/var/folders/", NSHomeDirectory() + "/Library/Caches/"
     ]
 
+    /// Another app's container is closed to us, so a copy it stages there beside pixels is scratch.
+    nonisolated static func volatileRoots(
+        on pasteboard: NSPasteboard, copiedFrom bundleID: String?,
+        containers: String = NSHomeDirectory() + "/Library/Containers/",
+        roots: [String] = volatileRoots
+    ) -> [String] {
+        guard let bundleID, pasteboard.availableType(from: [.png, .tiff]) != nil else { return roots }
+        return roots + [containers + bundleID + "/"]
+    }
+
     /// Both parameters are injected environment facts, so a harness can drive its own scratch.
     nonisolated static func fileURLs(
         on pasteboard: NSPasteboard, volatileRoots roots: [String] = volatileRoots
@@ -125,17 +132,20 @@ final class ClipboardManager {
         guard pb.changeCount != lastChangeCount else { return }
         lastChangeCount = pb.changeCount
 
+        capture(pb, sourceBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+    }
+
+    func capture(_ pb: NSPasteboard, sourceBundleID: String?) {
         if pb.types?.contains(Self.internalType) == true { return }
 
         // Never record secrets: skip copies tagged sensitive by any of the marker owners.
         if let types = pb.types, !Set(types).isDisjoint(with: Self.sensitiveTypes) { return }
 
-        // The pasteboard carries no source, so attribute it to the frontmost app.
-        let sourceBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         if let sourceBundleID, settings.clipboardDisabledApps.contains(sourceBundleID) { return }
 
         // Ahead of the text branch: Finder puts the file's *name* on `.string` beside its URL.
-        if let paths = Self.fileURLs(on: pb) {
+        let roots = Self.volatileRoots(on: pb, copiedFrom: sourceBundleID)
+        if let paths = Self.fileURLs(on: pb, volatileRoots: roots) {
             store.addFiles(paths, sourceBundleID: sourceBundleID)
             return
         }
@@ -143,7 +153,7 @@ final class ClipboardManager {
         if let text = pb.string(forType: .string),
             !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
-            guard text.count <= Self.maxTextLength else { return }
+            guard text.count <= ClipboardStore.maxTextLength else { return }
             store.addText(text, sourceBundleID: sourceBundleID)
             return
         }
@@ -151,6 +161,7 @@ final class ClipboardManager {
         if let type = pb.availableType(from: [.png, .tiff]), let data = pb.data(forType: type) {
             let isPNG = type == .png
             let store = store
+            let capture = store.captureGeneration
             // A big TIFF→PNG re-encode can take 100ms+, so keep the poll off that path.
             Task.detached(priority: .utility) {
                 let png =
@@ -158,8 +169,53 @@ final class ClipboardManager {
                     ? data
                     : NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
                 guard let png else { return }
-                await store.addImage(png, sourceBundleID: sourceBundleID)
+                _ = await store.addImage(png, sourceBundleID: sourceBundleID, capture: capture)
             }
+            return
         }
+
+        guard let text = Self.richText(on: pb), text.count <= ClipboardStore.maxTextLength,
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return }
+        store.addText(text, sourceBundleID: sourceBundleID)
+    }
+
+    private static func richText(on board: NSPasteboard) -> String? {
+        let limit = 256 * 1024
+        if let data = board.data(forType: .rtf), data.count <= limit,
+            let text = NSAttributedString(rtf: data, documentAttributes: nil)?.string, !text.isEmpty
+        {
+            return text
+        }
+        // WebKit's HTML importer can load remote resources from an untrusted copy.
+        guard let data = board.data(forType: .html), data.count <= limit,
+            let html = String(data: data, encoding: .utf8),
+            html.range(of: "<!ENTITY", options: .caseInsensitive) == nil,
+            let document = try? XMLDocument(
+                xmlString: html, options: [.documentTidyHTML, .nodeLoadExternalEntitiesNever]),
+            let root = document.rootElement()
+        else { return nil }
+        var text = ""
+        appendText(of: root, to: &text, depth: 0)
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func appendText(of node: XMLNode, to text: inout String, depth: Int) {
+        guard depth < 128 else { return }
+        if node.kind == .text {
+            text += node.stringValue ?? ""
+            return
+        }
+        guard node.kind == .element, let tag = node.localName?.lowercased(),
+            !["head", "script", "style", "template", "noscript"].contains(tag)
+        else { return }
+        if tag == "br" {
+            text += "\n"
+            return
+        }
+        let block = ["p", "div", "li", "tr", "pre", "blockquote", "h1", "h2", "h3"].contains(tag)
+        if block && !text.isEmpty && !text.hasSuffix("\n") { text += "\n" }
+        for child in node.children ?? [] { appendText(of: child, to: &text, depth: depth + 1) }
+        if block && !text.hasSuffix("\n") { text += "\n" }
     }
 }

@@ -152,7 +152,9 @@ final class PalettePanel: NSPanel {
         }
         defer { applyCursorPolicy(for: event) }
         // Before every other rule, so the arrows' own policies apply to the chords too.
-        if event.type == .keyDown, let arrow = Self.emacsArrow(for: event) {
+        if event.type == .keyDown, fieldEditor?.hasMarkedText() != true,
+            let arrow = Self.emacsArrow(for: event)
+        {
             sendEvent(arrow)
             return
         }

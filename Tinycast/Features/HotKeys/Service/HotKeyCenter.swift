@@ -1,4 +1,5 @@
 import Carbon.HIToolbox
+import Foundation
 
 @MainActor
 private func hotKeyCarbonEventHandler(
@@ -22,7 +23,70 @@ private func hotKeyCarbonEventHandler(
 
 /// The Carbon layer only; which shortcuts exist is `HotKeyManager`'s business.
 @MainActor
+@Observable
 final class HotKeyCenter {
+    @MainActor
+    struct Backend {
+        let symbolic: () -> Set<KeyShortcut>
+        let register: (KeyShortcut, EventHotKeyID) -> (OSStatus, EventHotKeyRef?)
+        let unregister: (EventHotKeyRef) -> Void
+
+        static let carbon = Backend(
+            symbolic: {
+                var result: Unmanaged<CFArray>?
+                guard CopySymbolicHotKeys(&result) == noErr,
+                    let items = result?.takeRetainedValue() as? [[String: Any]]
+                else { return [] }
+                return Set(items.compactMap { item in
+                    guard item[kHISymbolicHotKeyEnabled] as? Bool == true,
+                        let key = item[kHISymbolicHotKeyCode] as? Int,
+                        let modifiers = item[kHISymbolicHotKeyModifiers] as? Int
+                    else { return nil }
+                    return KeyShortcut(carbonKeyCode: key, carbonModifiers: modifiers)
+                })
+            },
+            register: { shortcut, id in
+                guard let code = UInt32(exactly: shortcut.carbonKeyCode) else {
+                    return (OSStatus(paramErr), nil)
+                }
+                var ref: EventHotKeyRef?
+                let status = RegisterEventHotKey(
+                    code, UInt32(shortcut.carbonModifiers), id, GetEventDispatcherTarget(),
+                    UInt32(kEventHotKeyExclusive), &ref)
+                return (status, ref)
+            },
+            unregister: { UnregisterEventHotKey($0) })
+    }
+
+    private let backend: Backend
+    private(set) var failures: [String: String] = [:]
+
+    init(backend: Backend = .carbon) {
+        self.backend = backend
+    }
+
+    isolated deinit {
+        for entry in entries.values {
+            if let ref = entry.ref { backend.unregister(ref) }
+        }
+        if let eventHandler { RemoveEventHandler(eventHandler) }
+    }
+
+    func externalConflict(_ shortcut: KeyShortcut) -> String? {
+        if backend.symbolic().contains(shortcut) { return "Used by macOS" }
+        guard !entries.values.contains(where: { $0.shortcut == shortcut && $0.ref != nil }) else {
+            return nil
+        }
+        let (status, ref) = backend.register(shortcut, EventHotKeyID(signature: signature, id: 0))
+        if let ref { backend.unregister(ref) }
+        guard status == noErr, ref != nil else { return Self.failure(for: status) }
+        return nil
+    }
+
+    private static func failure(for status: OSStatus) -> String {
+        status == eventHotKeyExistsErr ? "Used by another app" : "Unavailable (\(status))"
+    }
+
     private struct Entry {
         let shortcut: KeyShortcut
         let onKeyDown: () -> Void
@@ -31,18 +95,19 @@ final class HotKeyCenter {
     }
 
     /// Live registrations by stable id, plus the reverse lookup the Carbon callback needs.
-    private var entries: [String: Entry] = [:]
-    private var idToKey: [UInt32: String] = [:]
-    private var nextCarbonID: UInt32 = 0
-    private var eventHandler: EventHandlerRef?
+    @ObservationIgnored private var entries: [String: Entry] = [:]
+    @ObservationIgnored private var idToKey: [UInt32: String] = [:]
+    @ObservationIgnored private var nextCarbonID: UInt32 = 0
+    @ObservationIgnored private var eventHandler: EventHandlerRef?
     private let signature: OSType = 0x5459_4354  // FourCC "TYCT"
 
     /// While true every hotkey is soft-unregistered, so a recorder can capture combos.
     var isPaused = false {
         didSet {
             guard isPaused != oldValue else { return }
+            let reserved = isPaused ? [] : backend.symbolic()
             for key in entries.keys {
-                if isPaused { deactivate(key) } else { activate(key) }
+                if isPaused { deactivate(key) } else { activate(key, reserved: reserved) }
             }
         }
     }
@@ -54,39 +119,41 @@ final class HotKeyCenter {
         entries[id] = Entry(
             shortcut: shortcut, onKeyDown: onKeyDown, carbonID: nextCarbonID, ref: nil)
         idToKey[nextCarbonID] = id
-        if !isPaused { activate(id) }
+        if !isPaused { activate(id, reserved: backend.symbolic()) }
     }
 
     func unregister(id: String) {
         guard let entry = entries.removeValue(forKey: id) else { return }
-        if let ref = entry.ref { UnregisterEventHotKey(ref) }
+        if let ref = entry.ref { backend.unregister(ref) }
+        failures[id] = nil
         idToKey.removeValue(forKey: entry.carbonID)
     }
 
-    private func activate(_ id: String) {
+    private func activate(_ id: String, reserved: Set<KeyShortcut>) {
         guard var entry = entries[id], entry.ref == nil else { return }
-        installEventHandlerIfNeeded()
-        var ref: EventHotKeyRef?
-        let error = RegisterEventHotKey(
-            UInt32(entry.shortcut.carbonKeyCode),
-            UInt32(entry.shortcut.carbonModifiers),
-            EventHotKeyID(signature: signature, id: entry.carbonID),
-            GetEventDispatcherTarget(),
-            0,
-            &ref
-        )
-        // Another app may own the combo; the binding stays visible but doesn't fire.
-        guard error == noErr, let ref else {
-            NSLog("Tinycast: could not register hotkey for %@ (OSStatus %d)", id, error)
+        if reserved.contains(entry.shortcut) {
+            failures[id] = "Used by macOS"
             return
         }
+        installEventHandlerIfNeeded()
+        guard eventHandler != nil else {
+            failures[id] = "Keyboard handler unavailable"
+            return
+        }
+        let (error, ref) = backend.register(
+            entry.shortcut, EventHotKeyID(signature: signature, id: entry.carbonID))
+        guard error == noErr, let ref else {
+            failures[id] = Self.failure(for: error)
+            return
+        }
+        failures[id] = nil
         entry.ref = ref
         entries[id] = entry
     }
 
     private func deactivate(_ id: String) {
         guard var entry = entries[id], let ref = entry.ref else { return }
-        UnregisterEventHotKey(ref)
+        backend.unregister(ref)
         entry.ref = nil
         entries[id] = entry
     }
@@ -111,9 +178,9 @@ final class HotKeyCenter {
 
     fileprivate func handle(_ hotKeyID: EventHotKeyID) -> OSStatus {
         guard
-            hotKeyID.signature == signature,
+            !isPaused, hotKeyID.signature == signature,
             let key = idToKey[hotKeyID.id],
-            let entry = entries[key]
+            let entry = entries[key], entry.ref != nil
         else { return OSStatus(eventNotHandledErr) }
         entry.onKeyDown()
         return noErr

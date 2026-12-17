@@ -13,6 +13,8 @@ final class VirtualHIDClient {
     /// The virtual keyboard's product id, matching the built-in keyboard's ANSI, ISO or JIS type.
     private let keyboardProductID: UInt64
 
+    private(set) var lastDriverReply: Date?
+    private(set) var timedOut = false
     private(set) var isConnected = false
     private(set) var statuses: [VirtualHIDWireFormat.Status: Bool] = [:]
     private(set) var clientProtocolRejected = false
@@ -58,9 +60,11 @@ final class VirtualHIDClient {
         }
         if let oldest = unanswered.values.min(), now - oldest > Self.responseDeadline {
             logger.error("the virtual HID daemon stopped answering")
+            timedOut = true
             disconnect()
         } else if now - lastReceived > Self.silenceDeadline {
             logger.error("the virtual HID daemon went silent")
+            timedOut = true
             disconnect()
         } else if now - lastHeartbeat >= VirtualHIDWireFormat.heartbeatInterval {
             lastHeartbeat = now
@@ -98,6 +102,7 @@ final class VirtualHIDClient {
         clientProtocolRejected = false
         lastReceived = now
         lastHeartbeat = now
+        timedOut = false
         isConnected = true
         hasChanged = true
         watchSocket()
@@ -160,6 +165,11 @@ final class VirtualHIDClient {
         runLoopSource = source
     }
 
+    func reconnect() {
+        disconnect()
+        lastConnectAttempt = -.infinity
+    }
+
     private func disconnect() {
         guard isConnected else { return }
         if let runLoopSource { CFRunLoopSourceInvalidate(runLoopSource) }
@@ -190,7 +200,9 @@ final class VirtualHIDClient {
         }
         lastReceived = ProcessInfo.processInfo.systemUptime
         do {
-            for frame in try decoder.append(buffer.prefix(count)) { handle(frame) }
+            let frames = try decoder.append(buffer.prefix(count))
+            if !frames.isEmpty { lastDriverReply = Date() }
+            for frame in frames { handle(frame) }
         } catch {
             logger.error("unreadable frame from the virtual HID daemon")
             disconnect()

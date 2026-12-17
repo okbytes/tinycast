@@ -19,6 +19,7 @@ struct KeyRemapConfiguration: Codable, Equatable, Sendable {
     }
 
     var bindings: [Binding]
+    var restartID: UUID?
     /// macOS's "Use F1, F2, etc. keys as standard function keys": flips the top row's fn layer.
     var functionKeysAreStandard: Bool
 

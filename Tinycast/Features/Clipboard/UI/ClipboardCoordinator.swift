@@ -40,6 +40,7 @@ final class ClipboardCoordinator {
     func applyEnabled() {
         appIndex.setCommandsVisible([.clipboardHistory, .pasteSequentially], settings.clipboardEnabled)
         guard settings.clipboardEnabled else {
+            closeQuickLook()
             core.applyClipboardTextSearch()
             clipboardManager.stop()
             if palette.mode == .clipboard { palette.prepare(mode: .launcher) }
@@ -90,29 +91,21 @@ final class ClipboardCoordinator {
     }
 
     func paste(_ item: ClipboardItem) {
-        let previous = windowController.previousApp
-        paletteCoordinator.hidePalette(restoreFocus: false)
-        // A paste promotes the item, so follow it and keep the moved row highlighted.
-        if Paster.paste(item, store: clipboardStore, previousApp: previous) {
-            selectClip(item)
-        } else {
-            reportUnavailable(item)
-        }
+        guard Paster.copy(item, store: clipboardStore) else { return reportUnavailable(item) }
+        windowController.pasteClipboard()
+        selectClip(item)
     }
 
-    /// A file's path stays valid text after the file goes, so this never reports it missing.
     func pasteAsPlainText(_ item: ClipboardItem) {
-        let previous = windowController.previousApp
-        paletteCoordinator.hidePalette(restoreFocus: false)
-        if Paster.pastePlainText(item, store: clipboardStore, previousApp: previous) {
-            selectClip(item)
-        }
+        guard let text = item.plainText, Paster.copyString(text) else { return }
+        clipboardStore.promote(item)
+        windowController.pasteClipboard()
+        selectClip(item)
     }
 
     func pasteKeepingWindowOpen(_ item: ClipboardItem) {
-        if !windowController.pasteKeepingWindowOpen(item, store: clipboardStore) {
-            reportUnavailable(item)
-        }
+        guard Paster.write(item, store: clipboardStore) else { return reportUnavailable(item) }
+        windowController.pasteClipboard(keepingOpen: true)
     }
 
     /// Each press pastes the next older entry into the app in front, never promoting it.
@@ -127,9 +120,14 @@ final class ClipboardCoordinator {
         while let item = sequence.next(in: clipboardStore.items) {
             if paletteCoordinator.isVisible { paletteCoordinator.hidePalette() }
             // An image or file gone from disk writes nothing, so the press moves on to the next.
-            guard Paster.pasteInPlace(item, store: clipboardStore, into: target) else { continue }
+            guard Paster.write(item, store: clipboardStore) else { continue }
             sequence.recordPaste(changeCount: NSPasteboard.general.changeCount, at: now)
             pasteSequence = sequence
+            Paster.pasteContents(into: target, delivery: .inPlace) { [weak self] delivered, count in
+                guard let self, !delivered, NSPasteboard.general.changeCount == count else { return }
+                pasteSequence?.retryLastPaste(changeCount: count)
+                core.showMessage("Couldn’t paste. The item is on the clipboard.", tone: .danger)
+            }
             return
         }
         core.showMessage("Nothing left to paste", tone: .neutral)
@@ -144,10 +142,9 @@ final class ClipboardCoordinator {
         return PasteSequence(history: clipboardStore.items, changeCount: changeCount, now: now)
     }
 
-    /// A write only fails on a vanished file, and a palette that just closes explains nothing.
     private func reportUnavailable(_ item: ClipboardItem) {
-        guard item.kind == .file else { return }
-        core.showMessage("That file has moved or been deleted.", tone: .danger)
+        let message = item.kind == .file ? "That file has moved or been deleted." : "Couldn’t copy that entry."
+        core.showMessage(message, tone: .danger)
     }
 
     /// Both the ⌃⇧X chord and the menu row land here, so neither can skip the confirmation.
@@ -163,6 +160,7 @@ final class ClipboardCoordinator {
 
     /// Reachable with the feature off, so what was kept before can still be erased afterwards.
     func clearHistory() {
+        closeQuickLook()
         clipboardStore.open()
         clipboardStore.clearAll()
         if !settings.clipboardEnabled { clipboardStore.close() }
@@ -194,6 +192,43 @@ final class ClipboardCoordinator {
         let payload = item.dragPayload
         guard case .file = payload else { return payload }
         return clipURL(for: item).map(ClipDragPayload.file)
+    }
+
+    func closeQuickLook() {
+        windowController.quickLook.close()
+    }
+
+    func toggleQuickLook(_ item: ClipboardItem) {
+        guard let url = clipURL(for: item),
+            (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory != true
+        else { return }
+        windowController.quickLook.toggle(url, title: item.kind == .image ? "Image" : nil)
+    }
+
+    func editClip(_ item: ClipboardItem) async {
+        guard item.kind == .text, let original = item.text,
+            let text = await core.editClipboardText(original)
+        else { return }
+        clipboardManager.prepareForTinycastPasteboardMutation()
+        do {
+            guard let edited = try clipboardStore.updateText(text, of: item) else {
+                core.showMessage("This entry is no longer in history.", tone: .danger)
+                return
+            }
+            if !Paster.copy(edited, store: clipboardStore) {
+                core.showMessage("Saved the edit, but couldn’t copy it.", tone: .danger)
+            }
+            guard palette.mode == .clipboard else { return }
+            if !palette.clipboardFilter.matches(edited) { palette.clipboardFilter = .all }
+            if clipboardStore.rowIndex(of: edited, in: palette.query, filter: palette.clipboardFilter) == nil {
+                palette.query = ""
+            }
+            selectClip(edited)
+            palette.editedSelection = palette.selection
+            palette.followToken = UUID()
+        } catch {
+            core.showMessage("Couldn’t save the clipboard entry.", tone: .danger)
+        }
     }
 
     func openClip(_ item: ClipboardItem) {

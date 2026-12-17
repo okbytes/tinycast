@@ -205,7 +205,8 @@ would sit under the in-flight pinyin. `PalettePanel` publishes the editor's `has
 
 The same empty `query` would read as "nothing left to delete" to the bare-backspace step back, so
 `PalettePanel.sendEvent` asks the editor's `hasMarkedText()` itself and lets Backspace through to the
-IME while a composition is in flight. That covers every screen.
+IME while a composition is in flight. During composition, navigation leaves the arrow keys, Tab
+and Escape available to the input method. Control-key navigation skips arrow translation too.
 
 The observation follows first responder, since SwiftUI hands the window's one field editor to
 whichever field holds focus, and it watches `NSTextView.didChangeSelectionNotification`. Measured,
@@ -369,15 +370,10 @@ handled in `PalettePanel.sendEvent` before `super` hands the event to the respon
 - **Emoji zoom chords.** `⌘0`, `⌘+` and `⌘-` take the same `onCommandShortcut` path on the emoji
   screen, Shift allowed since `+` is a shifted `=`. They bump `PaletteState.emojiGridZoomToken`, and
   `EmojiScreen.zoom` applies the same bounded change as its Actions rows.
-- **Chords the window server keeps for itself.** ⌘⎋ is the one that bites: macOS binds it before any
-  app sees it, so unlike ⌘. there is no keystroke left for `sendEvent` to intercept — a handler in
-  the responder chain compiles, runs never, and looks like a palette bug. `CommandEscapeTap` takes it
-  at the head of the HID stream instead, the one place earlier than the system's own binding, and
-  `prepare(mode: .launcher)`s: one chord back to the root search from any depth, window still open.
-  The tap is enabled only while the palette is on screen, watches `keyDown` alone, and declines the
-  chord whenever the panel is not key, so nothing else on the system loses ⌘⎋ to it. It is a
-  modifying tap, so it needs Accessibility — without that grant the chord is simply unavailable,
-  which is the only path this codebase has to it. The tap is enabled on show and disabled on hide, and `reenable()` is gated on `wantsEnabled`: the system answers our own `disable()` with a `tapDisabledByUserInput` on the next keystroke, and taking that for a timeout left the tap enabled for every keystroke on the Mac after the first hide, measured through `CGGetEventTapList`.
+- **⌘⎋** returns to root search. `CommandEscapeTap` runs a filtering event tap on a dedicated
+  worker while the palette holds key status. Ordinary keys pass through immediately. Only the
+  matching action goes to the main actor. Losing key status stops the session, and an old worker
+  cannot re-enable itself or deliver a late chord into a new session.
 
 Adding a chord that "does nothing" is almost always one of these — check `sendEvent`, and then
 whether macOS has claimed the chord, before assuming the handler is wrong.
@@ -427,14 +423,16 @@ claims focus is private and several levels down — there is nothing to override
 
 ## Focus restoration (load-bearing)
 
-`PaletteWindowController` records `previousApp` (the frontmost app) on show. Paste then targets that
-app:
+`PaletteWindowController` remembers the frontmost external app when the palette opens. Over
+Tinycast’s own window it records the current editor and pastes directly only if that editor
+is still visible, editable and first responder.
 
-- `Paster.paste` activates it and posts a synthetic ⌘V via `CGEvent`.
-- `Paster.pasteInPlace` posts ⌘V straight to the app's PID _without_ activating it, so the palette can
-  stay open and frontmost (used by "paste keeping window open").
-
-Both require the Accessibility permission (`Permissions.ensureAccessibility()`).
+`Paster.pasteContents` posts ⌘V only to the recorded process. Activating paste waits up to
+350 ms for focus, with a short settling delay. Keep Open and Paste Sequentially require the
+target to stay frontmost. A changed clipboard count, target replacement, focus loss, Secure
+Input or missing permission cancels the post. Tinycast leaves the item available to paste
+manually unless another copy has already replaced it. On macOS 27.3 or later the permission
+check names the target app, since an overall grant can cover only selected apps.
 
 The same show also mirrors that app into `PaletteState.pasteTarget` (a `PasteTarget`: localized
 name + bundle path), so Clipboard and Emoji can name it — the footer action reads "Paste to Notes" and

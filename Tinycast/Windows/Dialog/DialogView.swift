@@ -47,6 +47,16 @@ struct DialogView: View {
             .padding(.top, Theme.Spacing.xs)
             .frame(maxWidth: .infinity, alignment: .leading)
 
+            if let draft = request.clipboardEdit {
+                VStack(alignment: .trailing, spacing: Theme.Spacing.sm) {
+                    ClipboardEditField(draft: draft)
+                        .frame(height: 200)
+                        .background(Theme.Colors.controlSurface, in: .rect(cornerRadius: Theme.Radius.menu))
+                    Text("\(draft.text.count.formatted()) / \(ClipboardStore.maxTextLength.formatted())")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(draft.canSave ? Color.secondary : .orange)
+                }
+            }
             actions
         }
         .padding(Theme.Spacing.dialogInset)
@@ -81,6 +91,7 @@ struct DialogView: View {
                 singleLine: singleLine,
                 onActivate: { onChoose(index) }
             )
+            .disabled(index == request.defaultIndex && request.clipboardEdit?.canSave == false)
         }
     }
 
@@ -96,7 +107,7 @@ struct DialogView: View {
 
     /// Only the two keys the panel handles are advertised, so a tooltip can't drift.
     private func keyCap(for index: Int) -> String? {
-        if index == request.defaultIndex { return "↵" }
+        if index == request.defaultIndex { return request.clipboardEdit == nil ? "↵" : "⌘↵" }
         if index == request.cancelIndex { return "⎋" }
         return nil
     }

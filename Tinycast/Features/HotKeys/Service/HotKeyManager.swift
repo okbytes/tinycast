@@ -31,11 +31,13 @@ final class HotKeyManager {
         }
     }
 
-    let modifierTapMonitor = ModifierTapMonitor()
+    let modifierTapMonitor: ModifierTapMonitor
     /// Live state of the open recorder, read by its callout.
     let capture = ShortcutCaptureSession()
 
-    private let center = HotKeyCenter()
+    private let defaults: UserDefaults
+    private let center: HotKeyCenter
+    @ObservationIgnored private var liveCombos: [HotKeyAction: KeyShortcut] = [:]
     private var modifierTaps: [HotKeyBinding: HotKeyAction] = [:]
     /// Every binding, loaded once in `start()` and written through on change.
     private var bindings: [HotKeyAction: HotKeyBinding] = [:]
@@ -48,29 +50,37 @@ final class HotKeyManager {
     private let boundKey = "boundAppBundleIDs"
     private let boundFolderCommandKey = "boundFolderCommandIDs"
 
+    init(
+        defaults: UserDefaults = .standard, center: HotKeyCenter = HotKeyCenter(),
+        monitor: ModifierTapMonitor = ModifierTapMonitor()
+    ) {
+        self.defaults = defaults
+        self.center = center
+        modifierTapMonitor = monitor
+    }
+
     func start() {
         for action in candidateActions { bindings[action] = storedBinding(for: action) }
         revision &+= 1
-
-        // `register` no-ops on an unbound item, so the fixed catalogs need no index of their own.
-        for action in candidateActions { register(action) }
 
         modifierTapMonitor.onTrigger = { [weak self] binding in
             guard let self, let action = modifierTaps[binding] else { return }
             perform(action)
         }
         modifierTapMonitor.start()
-        syncModifierTaps()
+        center.isPaused = true
+        observeAllowance()
+        center.isPaused = false
     }
 
     /// Bundle IDs holding a per-app hotkey, so `start()` knows which records to load.
     var boundBundleIDs: [String] {
-        UserDefaults.standard.stringArray(forKey: boundKey) ?? []
+        defaults.stringArray(forKey: boundKey) ?? []
     }
 
     /// Pruned by `FolderCommandCoordinator` after a successful read, never here at launch.
     var boundFolderCommandIDs: [String] {
-        UserDefaults.standard.stringArray(forKey: boundFolderCommandKey) ?? []
+        defaults.stringArray(forKey: boundFolderCommandKey) ?? []
     }
 
     /// A deleted app takes its Settings row with it, so nothing else could ever clear its binding.
@@ -87,7 +97,7 @@ final class HotKeyManager {
     private func storedBinding(for action: HotKeyAction) -> HotKeyBinding? {
         // The stored value is a JSON string; anything else reads as unbound.
         guard
-            let json = UserDefaults.standard.string(forKey: action.defaultsKey),
+            let json = defaults.string(forKey: action.defaultsKey),
             let data = json.data(using: .utf8)
         else { return nil }
         return try? decoder.decode(HotKeyBinding.self, from: data)
@@ -95,21 +105,17 @@ final class HotKeyManager {
 
     /// Persists or clears the binding and swaps live registration.
     func setBinding(_ binding: HotKeyBinding?, for action: HotKeyAction) {
-        let previous = bindings[action]
         if let binding,
             let data = try? encoder.encode(binding),
             let json = String(data: data, encoding: .utf8)
         {
             bindings[action] = binding
-            UserDefaults.standard.set(json, forKey: action.defaultsKey)
+            defaults.set(json, forKey: action.defaultsKey)
         } else {
             bindings[action] = nil
-            UserDefaults.standard.removeObject(forKey: action.defaultsKey)
+            defaults.removeObject(forKey: action.defaultsKey)
         }
         revision &+= 1
-        // Unregister unconditionally: the previous binding may have been a combo.
-        center.unregister(id: action.defaultsKey)
-        register(action)
 
         switch action {
         case .app(let bundleID):
@@ -120,10 +126,7 @@ final class HotKeyManager {
             break
         }
         candidateActionsCache = nil
-        // A rebuild walks every candidate; only a modifier-only binding changes this map.
-        if previous?.usesModifierTapMonitor == true || binding?.usesModifierTapMonitor == true {
-            syncModifierTaps()
-        }
+        applyAllowance()
     }
 
     /// Include Shift redefines the chord, and a stored combo has the old one baked in.
@@ -177,22 +180,59 @@ final class HotKeyManager {
         }
     }
 
-    /// Hands a combo to Carbon; a modifier-only binding has no per-action registration.
-    private func register(_ action: HotKeyAction) {
-        guard let shortcut = binding(for: action)?.shortcut else { return }
-        center.register(id: action.defaultsKey, shortcut: shortcut) { [weak self] in
-            self?.perform(action)
+    func remappedKeyConflict(_ key: HyperKeyPhysicalKey) -> String? {
+        guard let modifier = ModifierKey(rawValue: key.rawValue) else { return nil }
+        for (binding, action) in modifierTaps {
+            if binding == .modifier(modifier) || binding == .doubleModifier(modifier) {
+                return "\(key.title) also triggers \(displayName(of: action)). "
+                    + "That shortcut will only work on an external keyboard."
+            }
         }
+        return nil
     }
 
-    /// Rebuilt wholesale, so the map can't drift from what is on disk.
-    private func syncModifierTaps() {
-        modifierTaps = [:]
-        for action in candidateActions {
-            guard let binding = binding(for: action), binding.usesModifierTapMonitor else { continue }
-            modifierTaps[binding] = action
+    func recordingConflict(_ binding: HotKeyBinding, for action: HotKeyAction) -> String? {
+        if let owner = conflictOwner(of: binding, excluding: action) { return owner }
+        return binding.shortcut.flatMap { center.externalConflict($0) }
+    }
+
+    func registrationFailure(for action: HotKeyAction) -> String? {
+        if let error = center.failures[action.defaultsKey] { return error }
+        if let binding = binding(for: action), binding.usesModifierTapMonitor,
+            modifierTaps[binding] == action, modifierTapMonitor.needsAccessibility
+        {
+            return "Modifier listener unavailable. Check Input Monitoring in System Settings."
         }
-        modifierTapMonitor.update(bound: Set(modifierTaps.keys))
+        return nil
+    }
+
+    private func observeAllowance() {
+        withObservationTracking {
+            for action in bindings.keys { _ = allowsAction?(action) }
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeAllowance() }
+        }
+        applyAllowance()
+    }
+
+    private func applyAllowance() {
+        let allowed = bindings.filter { allowsAction?($0.key) ?? true }
+        let combos = allowed.compactMapValues(\.shortcut)
+        for (action, old) in liveCombos where combos[action] != old {
+            center.unregister(id: action.defaultsKey)
+        }
+        for (action, shortcut) in combos where liveCombos[action] != shortcut {
+            center.register(id: action.defaultsKey, shortcut: shortcut) { [weak self] in
+                self?.perform(action)
+            }
+        }
+        liveCombos = combos
+        var taps: [HotKeyBinding: HotKeyAction] = [:]
+        for (action, binding) in allowed where binding.usesModifierTapMonitor { taps[binding] = action }
+        if taps != modifierTaps {
+            modifierTaps = taps
+            modifierTapMonitor.update(bound: Set(taps.keys))
+        }
     }
 
     private func perform(_ action: HotKeyAction) {
@@ -213,12 +253,12 @@ final class HotKeyManager {
     private func indexBundleID(_ bundleID: String, bound: Bool) {
         var ids = Set(boundBundleIDs)
         if bound { ids.insert(bundleID) } else { ids.remove(bundleID) }
-        UserDefaults.standard.set(Array(ids), forKey: boundKey)
+        defaults.set(Array(ids), forKey: boundKey)
     }
 
     private func indexFolderCommand(_ id: String, bound: Bool) {
         var ids = Set(boundFolderCommandIDs)
         if bound { ids.insert(id) } else { ids.remove(id) }
-        UserDefaults.standard.set(ids.sorted(), forKey: boundFolderCommandKey)
+        defaults.set(ids.sorted(), forKey: boundFolderCommandKey)
     }
 }

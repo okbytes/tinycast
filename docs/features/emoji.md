@@ -28,6 +28,9 @@ A palette sub-screen (reached like Clipboard / Calculator History) presenting a 
 The index and the store are **effects**, so they live under `Service/` — only the three files above them
 are pure.
 
+Modified left and right arrows stay with the search field for text editing. An empty result grid
+declines navigation so it cannot consume an arrow press.
+
 ## Search
 
 - **Keywords keep their CLDR phrase boundaries.** The generator joins them with commas and keeps every

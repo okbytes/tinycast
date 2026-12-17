@@ -17,7 +17,7 @@ struct SettingsFileTest {
         try testCommit()
         try testReplace()
         try testUnreadable()
-        try testSymlink()
+        try await testSymlink()
         testPaths()
 
         print(failures == 0 ? "\nALL PASSED" : "\n\(failures) FAILED")
@@ -345,7 +345,7 @@ struct SettingsFileTest {
         check("and never replaced", contents(of: url) == "{}")
     }
 
-    private static func testSymlink() throws {
+    private static func testSymlink() async throws {
         let folder = scratchFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let target = folder.appending(path: "dotfiles/settings.json")
@@ -367,6 +367,19 @@ struct SettingsFileTest {
         check(
             "and the write lands in its target",
             contents(of: target).contains(#""popToRootSeconds": 15"#))
+
+        try FileManager.default.removeItem(at: target)
+        let monitor = SettingsFileMonitor(fileURL: link)
+        var seen = ""
+        monitor.onChange = { seen = contents(of: link) }
+        monitor.start()
+        try write("restored", to: target)
+        await settle(within: .seconds(4)) { seen == "restored" }
+        check("the monitor finds a broken link’s returning target", seen == "restored")
+        try write("changed", to: target)
+        await settle(within: .seconds(3)) { seen == "changed" }
+        check("the restored target stays under observation", seen == "changed")
+        withExtendedLifetime(monitor) {}
     }
 
     // MARK: - Paths

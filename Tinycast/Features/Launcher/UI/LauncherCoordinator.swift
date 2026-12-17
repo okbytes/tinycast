@@ -40,7 +40,7 @@ final class LauncherCoordinator {
         switch app.kind {
         case .application:
             paletteCoordinator.hidePalette(restoreFocus: false)
-            AppLauncher.launch(app.url)
+            AppLauncher.launch(app.url, exact: true)
         case .command:
             guard let id = CommandCatalog.command(for: app) else { return }
             // Query-driven: only this row knows the URL the typed text resolved to.
@@ -105,17 +105,18 @@ final class LauncherCoordinator {
 
     /// Focus is never handed back: the relaunch takes it, or the app that refused has it.
     func restart(_ app: AppEntry) {
-        guard app.kind == .application, let bundleID = app.bundleID else { return }
+        guard app.kind == .application else { return }
         paletteCoordinator.hidePalette(restoreFocus: false)
-        Task { await AppLauncher.restart(bundleID: bundleID, url: app.url) }
+        Task { await AppLauncher.restart(at: app.url) }
     }
 
     /// Quits the app behind an entry; a no-op (palette stays put) when it isn't running.
     func quit(_ app: AppEntry, force: Bool = false) {
-        guard app.kind == .application, let bundleID = app.bundleID else { return }
+        guard app.kind == .application else { return }
         // Nothing here takes focus, so hand it back unless that app is on its way out.
-        let quittingPreviousApp = windowController.previousApp?.bundleIdentifier == bundleID
-        guard AppLauncher.quit(bundleID: bundleID, force: force) else { return }
+        let quittingPreviousApp = windowController.previousApp?.bundleURL.map(
+            AppLauncher.installationPath) == AppLauncher.installationPath(app.url)
+        guard AppLauncher.quit(at: app.url, force: force) else { return }
         paletteCoordinator.hidePalette(restoreFocus: !quittingPreviousApp)
     }
 }

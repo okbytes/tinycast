@@ -81,6 +81,13 @@ If a change touches anything in the right column, the harness on the left is man
 | `ranking-test` | `Launcher/Model/LauncherRankingStore.swift` |
 | `scopes-test` | `Launcher/Model/SearchScopes.swift` |
 | `app-name-test` | `Platform/AppDisplayName.swift` — every path that names a scanned bundle |
+| `currency-rate-test` | USD feed validation, host fallback, shared requests, disk cache and failed refreshes |
+| `app-installation-test` | Path-specific quit, cancellation, refusal, timeout and relaunch with fake processes |
+| `dock-recovery-test` | Window identity, ambiguous frame matches and bounded Accessibility retries |
+| `hotkey-registration-test` | Shortcut conflicts, disabled actions and listener health with injected backends |
+| `command-escape-tap-test` | Key-window worker lifetime, rapid reopen and stale callback rejection |
+| `image-thumbnail-test` | Helper generation, fallback, reuse and removal of disk thumbnails |
+| `quick-look-test` | Supported clipboard preview types and exclusions |
 | `calc-test` | all of `Calculator/Model/` |
 | `calendar-test` | all of `Calendar/Model/` — link detection, the agenda and menu-bar windows, the day buckets |
 | `clipboard-search-test` | Ordinary and OCR result ordering, opt-in lifecycle, cancellation, pins and type filters |
@@ -138,7 +145,7 @@ when touching a pure file:
 A clean build is part of the bar; nothing builds the app for you, so this is on you.
 
 ```sh
-xcodegen generate                 # only after editing project.yml
+xcodegen generate                 # after adding files or editing project.yml
 xcodebuild build -project Tinycast.xcodeproj -scheme Tinycast -configuration Debug \
   CODE_SIGNING_ALLOWED=NO
 xcodebuild build -project Tinycast.xcodeproj -scheme Tinycast -configuration Release \
@@ -197,7 +204,7 @@ the attachment path against the bounded reader it now delegates to. Compare thre
 per build with identical `-O` settings:
 
 ```sh
-swiftc -O -swift-version 6 Tinycast/Platform/PasteboardFiles.swift \
+swiftc -O -swift-version 6 Tinycast/Platform/{PasteboardFiles,Images/ImageDerivative}.swift \
     Tinycast/Features/Clipboard/Model/{ClipboardStore,ClipboardFilter,ClipboardFileKind,ColorValue,ColorFormat,ColorSpaces}.swift \
     Tinycast/Features/Clipboard/Service/ClipboardManager.swift \
     Tests/clipboard-file-performance.swift -o /tmp/clipboard-file-performance
@@ -251,6 +258,22 @@ section.
 
 Run against the **Debug channel** (`Tinycast Dev.app`, `com.tinycast.app.dev`). It has its own prefs,
 caches, TCC grants and login item, so this cannot disturb an installed copy.
+
+### Upstream integration checks
+
+- In a signed build, paste a disposable screenshot into a compatible terminal and an image editor.
+  Verify its temporary file path and pixels. Edit a pin with ⌘E, save with ⌘Return, then toggle a
+  file preview with ⌘Y. Confirm that Escape restores the palette and click-away dismisses it.
+- With a test app, try a paste with access limited to another app. Check the copy remains available.
+  For a failed sequential paste, allow access and retry the same entry.
+- Check that disabling a feature frees its shortcut and hiding a row preserves it. Test a reserved
+  shortcut in the recorder. With a marked IME candidate, try arrows, Tab and Escape.
+- In Keyboard Diagnostics, record the active device and last driver reply. Test Restart Remapping
+  while idle. Check both modifiers after sleep and wake and verify external typing is unaffected.
+- On an auto-hidden Dock reservation, save the Dock log with a timestamp. Compare requested and
+  observed frames, including any Accessibility errors. Check that a mouse drag cancels repair.
+- Use disposable copies for uninstall checks. An unresolved save sheet should leave all files in
+  place. With two copies present the other app and its shared files should be untouched.
 
 ### Core
 

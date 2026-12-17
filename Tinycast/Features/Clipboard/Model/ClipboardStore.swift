@@ -171,6 +171,8 @@ enum ClipboardChord: CaseIterable, Sendable {
 @MainActor
 @Observable
 final class ClipboardStore {
+    enum UpdateError: Error { case tooLong, writeFailed }
+
     /// Newest-first with pins in place, every pin resident. docs/features/clipboard.md
     private(set) var items: [ClipboardItem] = [] {
         didSet {
@@ -186,6 +188,7 @@ final class ClipboardStore {
     @ObservationIgnored var onSearchResultsChanged: ((String, [ClipboardItem], [ClipboardItem]) -> Void)?
     /// Rotated whenever the history is replaced, so a helper's late answer lands on nothing.
     @ObservationIgnored private(set) var extractionGeneration = UUID()
+    @ObservationIgnored private(set) var captureGeneration = UUID()
     /// The only thing a view observes for search freshness; `items` cannot speak for OCR.
     private var searchRevision = 0
     @ObservationIgnored private(set) var textSearchEnabled = false
@@ -205,6 +208,7 @@ final class ClipboardStore {
     /// Same memo for the empty query, so the pinned split runs once per mutation.
     @ObservationIgnored private var orderedCache: [ClipboardItem]?
 
+    nonisolated static let maxTextLength = 32_000
     nonisolated private static let memoryWindow = 1000
     /// The most unpinned rows any one query answers with, ordinary and OCR-only alike.
     nonisolated private static let searchLimit = 200
@@ -306,6 +310,7 @@ final class ClipboardStore {
     func close() {
         setTextSearchEnabled(false)
         extractionGeneration = UUID()
+        captureGeneration = UUID()
         closeDatabase()
         items = []
     }
@@ -336,6 +341,7 @@ final class ClipboardStore {
         sqlite3_reset(stmt)
         sqlite3_clear_bindings(stmt)
         items = loaded
+        ImageDerivative.removeOrphans(in: imagesDir)
         // Age passes while the app isn't running; insert-time pruning alone can't catch that.
         enforceLimits()
     }
@@ -369,19 +375,30 @@ final class ClipboardStore {
             let item = ClipboardItem(filePath: path, sourceBundleID: sourceBundleID)
             if let stmt = insertStmt { Self.bindAndInsert(stmt, item) }
             items.insert(item, at: 0)
+            trimWindow()
         }
-        trimWindow()
         prune()
     }
 
-    func addImage(_ data: Data, sourceBundleID: String?) {
+    @discardableResult
+    func addImage(_ data: Data, sourceBundleID: String?, capture: UUID) -> Task<Void, Never>? {
+        guard capture == captureGeneration else { return nil }
         let url = imagesDir.appendingPathComponent(UUID().uuidString + ".png")
         let item = ClipboardItem(imagePath: url.path, sourceBundleID: sourceBundleID)
         // The blob write is multi-MB I/O; only the row insert returns to the main actor.
-        Task.detached(priority: .utility) { [weak self] in
+        return Task.detached(priority: .utility) { [weak self] in
             guard (try? data.write(to: url, options: .atomic)) != nil else { return }
-            await self?.insert(item)
+            guard let self else { return Self.removeBlob(atPath: url.path) }
+            await self.insertCapture(item, from: capture)
         }
+    }
+
+    private func insertCapture(_ item: ClipboardItem, from capture: UUID) {
+        guard capture == captureGeneration else {
+            deleteBlob(item)
+            return
+        }
+        insert(item)
     }
 
     /// Bulk-insert from an import: original timestamps, external image paths, deduped.
@@ -405,6 +422,34 @@ final class ClipboardStore {
         if item.isPinned { unpin(item) } else { pin(item) }
     }
 
+    func updateText(_ text: String, of item: ClipboardItem) throws(UpdateError) -> ClipboardItem? {
+        guard item.kind == .text, !text.utf8.contains(0),
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        guard text.count <= Self.maxTextLength else { throw .tooLong }
+        guard let stmt = prepare("UPDATE items SET text = ?1 WHERE id = ?2 AND kind = 'text'") else {
+            throw .writeFailed
+        }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, text, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 2, item.id.uuidString, -1, SQLITE_TRANSIENT)
+        guard sqlite3_step(stmt) == SQLITE_DONE else { throw .writeFailed }
+        guard sqlite3_changes(db) > 0 else { return nil }
+        let index = items.firstIndex { $0.id == item.id }
+        let current = index.map { items[$0] } ?? item
+        let edited = ClipboardItem(
+            id: current.id, kind: .text, text: text, imagePath: nil, createdAt: current.createdAt,
+            sourceBundleID: current.sourceBundleID, pinnedAt: current.pinnedAt)
+        if let index {
+            items[index] = edited
+        } else {
+            // An FTS hit past the memory window: only the memo still holds the old text.
+            invalidateSearch()
+            searchRevision += 1
+        }
+        return edited
+    }
+
     func remove(_ item: ClipboardItem) {
         textSearchMatches.removeAll { $0.id == item.id }
         if let stmt = deleteByIDStmt {
@@ -421,6 +466,7 @@ final class ClipboardStore {
     func clearAll() {
         invalidateSearch()
         extractionGeneration = UUID()
+        captureGeneration = UUID()
         // RETURNING hands back the deleted blobs in the same pass, so no separate SELECT is needed.
         if db != nil,
             let stmt = prepare("DELETE FROM items WHERE pinned_at IS NULL RETURNING image_path")
@@ -432,7 +478,7 @@ final class ClipboardStore {
             sqlite3_finalize(stmt)
             if !orphaned.isEmpty {
                 Task.detached(priority: .utility) {
-                    for path in orphaned { try? FileManager.default.removeItem(atPath: path) }
+                    for path in orphaned { Self.removeBlob(atPath: path) }
                 }
             }
         }
@@ -525,6 +571,10 @@ final class ClipboardStore {
         invalidateSearch(preservingMatches: true)
         searchRevision += 1
         return true
+    }
+
+    func ownsImage(of item: ClipboardItem) -> Bool {
+        item.imagePath.map(owns) ?? false
     }
 
     func imageURL(for item: ClipboardItem) -> URL? {
@@ -841,7 +891,9 @@ final class ClipboardStore {
 
     /// Whether a path is inside our images directory; only those are ours to delete.
     private func owns(_ path: String) -> Bool {
-        path.hasPrefix(imagesDir.path + "/")
+        guard path.hasPrefix(imagesDir.path + "/") else { return false }
+        let name = path.dropFirst(imagesDir.path.count + 1)
+        return !name.isEmpty && name != "." && name != ".." && !name.contains("/")
     }
 
     private func prune() {
@@ -869,9 +921,7 @@ final class ClipboardStore {
             // A retention cut can strand hundreds of files, so delete them off the main actor.
             if !staleOwnedPaths.isEmpty {
                 Task.detached(priority: .utility) {
-                    for path in staleOwnedPaths {
-                        try? FileManager.default.removeItem(atPath: path)
-                    }
+                    for path in staleOwnedPaths { Self.removeBlob(atPath: path) }
                 }
             }
         }
@@ -883,7 +933,13 @@ final class ClipboardStore {
 
     private func deleteBlob(_ item: ClipboardItem) {
         guard let path = item.imagePath, owns(path) else { return }
-        try? FileManager.default.removeItem(atPath: path)
+        Self.removeBlob(atPath: path)
+    }
+
+    nonisolated private static func removeBlob(atPath path: String) {
+        let url = URL(fileURLWithPath: path)
+        try? FileManager.default.removeItem(at: url)
+        ImageDerivative.removeCopies(of: url)
     }
 
     private func openDatabase() -> Bool {

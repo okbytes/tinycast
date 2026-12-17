@@ -1,10 +1,21 @@
 import AppKit
 
+@MainActor
+protocol RunningInstallation {
+    var bundleURL: URL? { get }
+    var isTerminated: Bool { get }
+    func terminate() -> Bool
+}
+
+extension NSRunningApplication: RunningInstallation {}
+
 enum AppLauncher {
 
     @MainActor
-    static func launch(_ url: URL) {
-        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+    static func launch(_ url: URL, exact: Bool = false) {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.allowsRunningApplicationSubstitution = !exact
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration)
     }
 
     /// Hands the URL to whatever the system registers for its scheme — the default browser, for web.
@@ -50,50 +61,59 @@ enum AppLauncher {
         }.value
     }
 
-    /// Quits every instance; only an unforced quit lets unsaved work put up its sheet.
+    static func installationPath(_ url: URL) -> String {
+        url.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    @MainActor
+    private static func instances(at url: URL) -> [NSRunningApplication] {
+        let target = installationPath(url)
+        return NSWorkspace.shared.runningApplications.filter {
+            !$0.isTerminated && $0.bundleURL.map(installationPath) == target
+        }
+    }
+
     @MainActor
     @discardableResult
-    static func quit(bundleID: String, force: Bool = false) -> Bool {
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+    static func quit(at url: URL, force: Bool = false) -> Bool {
+        let running = instances(at: url)
         for app in running {
             if force { app.forceTerminate() } else { app.terminate() }
         }
         return !running.isEmpty
     }
 
-    /// Long enough for any app to exit, short enough not to relaunch under the user.
-    private static let exitGrace = Duration.seconds(5)
-
-    /// A refused quit — a save sheet left standing — relaunches nothing.
     @MainActor
-    static func restart(bundleID: String, url: URL) async {
-        let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-        guard !running.isEmpty, await quitAwaitingExit(running) else { return }
-        launch(url)
+    static func restart(at url: URL) async {
+        guard !instances(at: url).isEmpty, await quitAwaitingExit(at: url) else { return }
+        launch(url, exact: true)
     }
 
-    /// Observes before it terminates, so an instance that exits at once can't outrun the wait.
     @MainActor
-    private static func quitAwaitingExit(_ apps: [NSRunningApplication]) async -> Bool {
-        let center = NSWorkspace.shared.notificationCenter
-        let (exits, continuation) = AsyncStream.makeStream(of: pid_t.self)
-        let observer = center.addObserver(
-            of: NSWorkspace.shared, for: NSWorkspace.DidTerminateApplicationMessage.self
-        ) { continuation.yield($0.application.processIdentifier) }
-        defer { center.removeObserver(observer) }
-
-        var pending = Set(apps.map(\.processIdentifier))
-        for app in apps { app.terminate() }
-
-        let grace = Task {
-            try? await Task.sleep(for: exitGrace); continuation.finish()
+    static func quitAwaitingExit(
+        at url: URL, grace: Duration = .seconds(5),
+        running: () -> [any RunningInstallation] = { NSWorkspace.shared.runningApplications }
+    ) async -> Bool {
+        let target = installationPath(url)
+        func matches(_ app: any RunningInstallation) -> Bool {
+            !app.isTerminated && app.bundleURL.map(installationPath) == target
         }
-        defer { grace.cancel() }
-        for await pid in exits {
-            pending.remove(pid)
-            if pending.isEmpty { return true }
+        guard !Task.isCancelled else { return false }
+        let apps = running().filter(matches)
+        for app in apps where !app.isTerminated {
+            guard app.terminate() || app.isTerminated else { return false }
         }
-        return false
+        let deadline = ContinuousClock.now + grace
+        while apps.contains(where: { !$0.isTerminated }) {
+            guard ContinuousClock.now < deadline else { return false }
+            do {
+                try await Task.sleep(for: .milliseconds(50))
+            } catch {
+                return false
+            }
+        }
+        // A helper may already have relaunched the app under a new PID.
+        return !Task.isCancelled && !running().contains(where: matches)
     }
 
     /// Finder is never a Quit All target: `terminate()` only makes it relaunch.

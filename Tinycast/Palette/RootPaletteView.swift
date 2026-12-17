@@ -214,6 +214,11 @@ struct RootPaletteView: View {
             }
             // ⌘. arrives as a token rather than a key press. See `PaletteState.pinChordToken`.
             .onChange(of: vm.pinChordToken) { performShortcut(.pin) }
+            .onChange(of: vm.clipboardShortcutToken) {
+                guard vm.mode == .clipboard, let shortcut = vm.clipboardShortcut else { return }
+                if menuOpen { closeMenus() }
+                performShortcut(shortcut)
+            }
             .onChange(of: vm.queryRewriteToken) {
                 if menuOpen { closeMenus() }
                 searchFocused = true
@@ -250,6 +255,7 @@ struct RootPaletteView: View {
         content
             // Repeat included: holding the key keeps stepping, as the bare-key form does.
             .onKeyPress(keys: [.downArrow], phases: [.down, .repeat]) { press in
+                if vm.isComposing, !menuOpen { return .ignored }
                 if let reorder = movePin(1, modifiers: press.modifiers) { return reorder }
                 if isCollapsed {
                     // The compact bar shows no selection, so Down reveals the list's first row.
@@ -264,6 +270,7 @@ struct RootPaletteView: View {
                 return moveVertically(1)
             }
             .onKeyPress(keys: [.upArrow], phases: [.down, .repeat]) { press in
+                if vm.isComposing, !menuOpen { return .ignored }
                 if let reorder = movePin(-1, modifiers: press.modifiers) { return reorder }
                 if isCollapsed { return .ignored }
                 if menuOpen {
@@ -273,12 +280,16 @@ struct RootPaletteView: View {
                 return moveVertically(-1)
             }
             // Horizontal arrows step the grid; elsewhere they stay with the caret.
-            .onKeyPress(.leftArrow) {
+            .onKeyPress(keys: [.leftArrow], phases: [.down, .repeat]) { press in
                 if menuOpen { return .handled }
+                guard !vm.isComposing, press.modifiers.isDisjoint(with: [.command, .control, .option, .shift])
+                else { return .ignored }
                 return moveHorizontally(-1) ? .handled : .ignored
             }
-            .onKeyPress(.rightArrow) {
+            .onKeyPress(keys: [.rightArrow], phases: [.down, .repeat]) { press in
                 if menuOpen { return .handled }
+                guard !vm.isComposing, press.modifiers.isDisjoint(with: [.command, .control, .option, .shift])
+                else { return .ignored }
                 return moveHorizontally(1) ? .handled : .ignored
             }
             // Plain ↵ runs an open menu's row or the selection.
@@ -309,6 +320,7 @@ struct RootPaletteView: View {
             }
             .onKeyPress(.escape) {
                 if menuPanel.isClosing { return .handled }
+                if vm.isComposing, !menuOpen { return .ignored }
                 switch PaletteEscapeAction.resolve(
                     menuOpen: menuOpen, menuQuery: vm.menuQuery, query: vm.query,
                     canGoBack: vm.canGoBack,
@@ -330,7 +342,9 @@ struct RootPaletteView: View {
                 return .handled
             }
             .onKeyPress(keys: [.tab], phases: .down) { _ in
-                if !menuOpen { cycleMode() }
+                if menuOpen { return .handled }
+                if vm.isComposing { return .ignored }
+                cycleMode()
                 return .handled
             }
             // ⌘K toggles the actions panel for the current selection.

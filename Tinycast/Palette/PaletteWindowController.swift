@@ -1,14 +1,18 @@
 import AppKit
 import Carbon.HIToolbox
+import QuickLookUI
 import SwiftUI
 
 @MainActor
 final class PaletteWindowController: NSObject, NSWindowDelegate {
     private unowned let core: AppCore
     private var panel: PalettePanel?
+    let quickLook = PaletteQuickLookController()
     private(set) var previousApp: NSRunningApplication?
     /// Our key window at summon time, so hiding hands focus back to Settings, not a stale app.
     private(set) weak var previousOwnWindow: NSWindow?
+    private weak var previousEditor: NSTextView?
+    private var pasteApp: NSRunningApplication?
     private var popToRootTimer: Timer?
     // Reopen beat the timeout, so select the preserved query.
     private var queryWasPreserved = false
@@ -18,13 +22,16 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private var anchor: CGPoint?
     /// ⌘⎋: the window server claims it, so no keystroke is left for the responder chain to see.
     private lazy var commandEscapeTap = CommandEscapeTap { [weak self] in
-        guard let self, self.panel?.isKeyWindow == true else { return false }
+        guard let self, self.panel?.isKeyWindow == true else { return }
         self.core.palette.prepare(mode: .launcher)
-        return true
     }
 
     init(core: AppCore) {
         self.core = core
+        super.init()
+        quickLook.onKeyLost = { [weak core] in
+            core?.paletteCoordinator.hidePalette(restoreFocus: false)
+        }
     }
 
     var isVisible: Bool { panel?.isVisible ?? false }
@@ -36,13 +43,16 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
             // Summoned over one of our own windows: there is no external paste or focus target.
             let frontmost = NSWorkspace.shared.frontmostApplication
             let ownPID = NSRunningApplication.current.processIdentifier
-            previousApp = frontmost?.processIdentifier == ownPID ? nil : frontmost
             // Recorded even when another app is frontmost: our panels take key without activating.
             let key = NSApp.keyWindow
             // A mode switch re-shows the palette while it holds key; keep what it recorded then.
-            if key !== panel { previousOwnWindow = key }
-            // Once per summon, and from `previousApp`, so the label names the paste target.
-            core.palette.pasteTarget = PasteTarget(app: previousApp)
+            if panel == nil || key !== panel {
+                previousOwnWindow = key
+                previousEditor = key?.firstResponder as? NSTextView
+                previousApp = frontmost?.processIdentifier == ownPID ? nil : frontmost
+                pasteApp = key == nil ? previousApp : nil
+            }
+            core.palette.pasteTarget = PasteTarget(app: pasteApp)
             let panel = ensurePanel()
             // Undo a sink a modal left behind, unless one is still up.
             if NSApp.modalWindow == nil { panel.level = .palette }
@@ -58,8 +68,6 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
                 preferredInputSourceID: core.settings.autoSwitchInputSourceID)
             core.palette.noteVisible(true)
             core.clipboardStore.setTextSearchActive(true)
-            // Only while we are on screen: a system-wide tap has no business outliving the window.
-            commandEscapeTap.enable()
             // Non-activating, so summoning never raises our own aux windows behind it.
             panel.makeKeyAndOrderFront(nil)
             panel.orderFrontRegardless()
@@ -95,6 +103,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
 
     func hide(restoreFocus: Bool) {
         panel?.orderOut(nil)
+        quickLook.close()
         commandEscapeTap.disable()
         core.inputSourceSwitcher.endSession()
         core.palette.noteVisible(false)
@@ -154,22 +163,55 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         return true
     }
 
-    /// Paste into the previous app while the palette stays frontmost.
-    @discardableResult
-    func pasteKeepingWindowOpen(_ item: ClipboardItem, store: ClipboardStore) -> Bool {
-        Paster.pasteInPlace(item, store: store, into: previousApp)
+    func pasteClipboard(keepingOpen: Bool = false) {
+        let target = pasteApp
+        let editor = previousEditor
+        let changeCount = NSPasteboard.general.changeCount
+        if !keepingOpen { core.paletteCoordinator.hidePalette(restoreFocus: editor != nil) }
+        guard NSPasteboard.general.changeCount == changeCount else { return }
+        if let editor, editor.isEditable, editor.window?.isVisible == true,
+            editor.window?.firstResponder === editor
+        {
+            editor.paste(nil)
+            return
+        }
+        Paster.pasteContents(
+            into: target, delivery: keepingOpen ? .inPlace : .activate
+        ) { [weak self] delivered, count in
+            guard !delivered, NSPasteboard.general.changeCount == count else { return }
+            self?.core.showMessage("Couldn’t paste. The item is on the clipboard.", tone: .danger)
+        }
     }
 
-    /// String flavor of the above, for emoji/symbol pastes.
-    func pasteStringKeepingWindowOpen(_ text: String) {
-        Paster.pasteStringInPlace(text, into: previousApp)
+    // MARK: - Quick Look
+
+    nonisolated override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel?) -> Bool {
+        MainActor.assumeIsolated { quickLook.acceptsControl }
+    }
+
+    nonisolated override func beginPreviewPanelControl(_ panel: QLPreviewPanel?) {
+        guard let panel else { return }
+        MainActor.assumeIsolated { quickLook.beginControl(of: panel) }
+    }
+
+    nonisolated override func endPreviewPanelControl(_ panel: QLPreviewPanel?) {
+        guard let panel else { return }
+        MainActor.assumeIsolated {
+            quickLook.endControl(of: panel)
+            if isVisible { self.panel?.makeKey() }
+        }
     }
 
     // MARK: - NSWindowDelegate
 
     /// Click-away hides the palette; a dialog or a modal taking key is not a click away.
     func windowDidResignKey(_ notification: Notification) {
+        commandEscapeTap.disable()
         guard isVisible, !core.isShowingDialog else { return }
+        if quickLook.acceptsControl {
+            quickLook.noteKeyLost()
+            return
+        }
         if core.palette.menuOpen { return }
         // A file panel sets its own level under ours, so sink rather than dismiss.
         if NSApp.modalWindow != nil {
@@ -180,6 +222,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        commandEscapeTap.enable()
         panel?.level = .palette
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -222,14 +265,17 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
                 self.core.palette.noteEmojiGridZoom(zoom)
                 return true
             }
-            guard Self.commandCharacter(from: event) != nil else { return false }
+            guard let character = Self.commandCharacter(from: event) else { return false }
             if self.core.palette.mode == .clipboard,
                 let index = PinSlots.index(forKeyCode: event.keyCode)
             {
                 self.core.palette.notePinSlot(index)
                 return true
             }
-            guard let character = Self.commandCharacter(from: event) else { return false }
+            if self.core.palette.mode == .clipboard, character == "e" || character == "y" {
+                self.core.palette.noteClipboardShortcut(character == "e" ? .editEntry : .quickLook)
+                return true
+            }
             switch character {
             case ",":
                 self.core.settingsCoordinator.showSettings()

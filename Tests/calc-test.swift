@@ -8,6 +8,7 @@ struct CalcTests {
     static var passes = 0
 
     static func main() {
+        spokenTests()
         // Arithmetic & precedence
         expectDisplay("2+2", "4")
         expectDisplay("5*7", "35")
@@ -962,28 +963,16 @@ struct CalcTests {
         expectNil("usd", region: "INR")
         expectNil("btc", region: "INR")
 
-        // The feed decoding, exercised the way the store hands it over
-        expectSnapshot(
-            "fiat only", fiat: fiatJSON, crypto: nil,
-            expected: "USD=1 EUR=0.9 BTC=nil complete=false")
-        expectSnapshot(
-            "both feeds", fiat: fiatJSON, crypto: cryptoJSON,
-            expected: "USD=1 EUR=0.9 BTC=5e-05 complete=true")
-        // A coin payload quoted against another base is ignored rather than folded in wrongly
-        expectSnapshot(
-            "mismatched base", fiat: fiatJSON,
-            crypto: Data(#"{"success":true,"target":"EUR","rates":{"BTC":20000}}"#.utf8),
-            expected: "USD=1 EUR=0.9 BTC=nil complete=false")
-        expectSnapshotThrows("no quotes", fiat: Data(#"{"success":true,"source":"USD","quotes":{}}"#.utf8))
-        // A cached snapshot that prices no coin predates them, whatever its `fetchedAt` claims
-        let coinless = CurrencyRates(base: "USD", rates: ["EUR": 0.9], fetchedAt: clock.now)
-        check(
-            "a coin-less snapshot is rejected on load", expected: "false",
-            got: "\(CurrencyFeed.pricesCoins(coinless))")
-        check("the fixture prices coins", expected: "true", got: "\(CurrencyFeed.pricesCoins(fx))")
-        expectSnapshotThrows(
-            "feed reported failure",
-            fiat: Data(#"{"success":false,"source":"USD","quotes":{"USDEUR":0.9}}"#.utf8))
+        for query in ["1 btc to usd", "1 usd", "$10 + €5", "$10 +", "what is 1 usd to eur?", "$10 split 2"] {
+            check(query + " shows rates", expected: "true", got: "\(evaluate(query)?.isCurrency == true)")
+        }
+        for query in ["1+2", "10 kg in lb", "3 kg plus 500 g", "10 kg split 4"] {
+            check(query + " hides rates", expected: "false", got: "\(evaluate(query)?.isCurrency == true)")
+        }
+        for query in ["1 btc to usd", "1 usd", "$10 + €5", "$120 to eur split 4"] {
+            let result = CalcEngine.evaluate(query, now: clock.now, calendar: clock.calendar)
+            check(query + " offers retry", expected: "true", got: "\(result?.isCurrency == true)")
+        }
 
         // Slashed rate spellings — the tokenizer keeps a known `unit/unit` whole
         expectDisplay("100 km/h to mph", "62.13711922 mph")
@@ -1626,6 +1615,60 @@ struct CalcTests {
     static let swiss = CalcNumberFormat(decimalSeparator: ".", groupingSeparator: "\u{2019}")!
     static let ungrouped = CalcNumberFormat(decimalSeparator: ",", groupingSeparator: nil)!
 
+    static func spokenTests() {
+        expectDisplay("10 plus 5 times 2", "20")
+        expectDisplay("3 kg plus 500 g", "3,500 g")
+        expectDisplay("22 minus 10 divided by 2", "17")
+        expectDisplay("10 multiplied by 3", "30")
+        expectDisplay("10 over 2", "5")
+        expectDisplay("2 to the 10", "1,024")
+        expectDisplay("3 raised to the power of 4", "81")
+        expectDisplay("(2+1) squared", "9")
+        expectDisplay("4 cubed", "64")
+        expectDisplay("what is 20% of 50?", "10")
+        expectDisplay("How much is 4 PLUS 8?", "12")
+        expectDisplay("calculate 10% off 90", "81")
+        expectDisplay("convert 5 km into miles", "3.106855961 mi")
+        expectDisplay("how many feet in a mile?", "5,280 ft")
+        expectDisplay("how many seconds are in a day", "86,400 s")
+        expectDisplay("1/2 in to mm", "12.7 mm")
+        expectDisplay("1 1/2 cups to ml", "354.8823548 mL")
+        expectDisplay("1/3 to 2 dp", "0.33")
+        expectDisplay("44 rounded up to nearest 10", "50")
+        expectDisplay("0.625 as fraction", "5/8")
+        expectDisplay("120 split 4 ways", "30")
+        expectDisplay("120 divided by 4 people", "30")
+        expectDisplay("120 over 4 friends", "30")
+        expectDisplay("120 / 4 guests", "30")
+        expectDisplay("convert 100 usd eur", "92.00 EUR")
+        expectDisplay("convert usd eur", "0.92 EUR")
+        expectDisplay("half of $90", "45.00 USD")
+        expectDisplay("how many cm in 1/2 inch?", "1.27 cm")
+        expectDisplay("split $120 between 4", "30.00 USD")
+        expectDisplay("85 + 20% split 3", "34")
+        expectDisplay("25% off $60 split 3", "15.00 USD")
+        expectDisplay("10 kg split 4", "2.5 kg")
+        expectDisplay("$120 to eur split 4", "27.60 EUR")
+        expectDisplay("remainder of 20 divided by 3", "2")
+        expectDisplay("is 97 prime", "true")
+        expectDisplay("is 91 a prime number", "false")
+        expectDisplay("5 choose 3", "10")
+        expectDisplay("6 is to 600 as 8 is to what", "800")
+        expectDisplay("median of 1, 2, 3 and 4", "2.5")
+        expectDisplay("standard deviation of 1, 2, 3", "1")
+        expectDisplay("total of 3 km and 5 km", "8 km")
+        expectDisplay("what is 1 usd to eur?", "0.92 EUR")
+        expectDisplay("exchange rate for usd to eur", "0.92 EUR")
+        for query in [
+            "plus", "1 plus notes", "times", "over", "overcast", "split screen", "split", "120 split 0",
+            "120 split 2.5 ways", "split $120 between -4", "1 to the moon", "what is", "what is Finder?",
+            "3 choose 5", "is 2.5 prime", "quick look", "how many days", "convert", "1/0 in to mm",
+            "10 over 0", "1/3 to -1 dp"
+        ] {
+            expectNil(query)
+        }
+    }
+
     static func localeTests() {
         // Resolving a format from the Mac's separators
         check(
@@ -1887,12 +1930,6 @@ struct CalcTests {
         ],
         fetchedAt: Date(timeIntervalSince1970: 1_785_000_000))
 
-    /// A pair whose base isn't the source and a nonsense rate, both of which must be dropped.
-    static let fiatJSON = Data(
-        #"{"success":true,"source":"USD","quotes":{"USDEUR":0.9,"EURGBP":0.8,"USDBAD":-1}}"#.utf8)
-    /// Quoted the other way round — 1 BTC costs 20,000 USD, so the table stores 0.00005.
-    static let cryptoJSON = Data(#"{"success":true,"target":"USD","rates":{"BTC":20000}}"#.utf8)
-
     // MARK: - Helpers
 
     static func expectDisplayAt(
@@ -2006,28 +2043,6 @@ struct CalcTests {
             return
         }
         check(label(query, region), expected: expected, got: result.expression)
-    }
-
-    /// `CurrencyFeed` is handed the two payloads exactly as the store receives them.
-    static func expectSnapshot(_ name: String, fiat: Data, crypto: Data?, expected: String) {
-        guard let result = try? CurrencyFeed.snapshot(fiat: fiat, crypto: crypto, now: clock.now)
-        else {
-            fail(name, expected: expected, got: "threw")
-            return
-        }
-        let show = { (code: String) in result.rates.rates[code].map(CalcFormatter.copyText) ?? "nil" }
-        check(
-            name, expected: expected,
-            got: "USD=\(show("USD")) EUR=\(show("EUR")) BTC=\(show("BTC")) "
-                + "complete=\(result.complete)")
-    }
-
-    static func expectSnapshotThrows(_ name: String, fiat: Data) {
-        if let result = try? CurrencyFeed.snapshot(fiat: fiat, crypto: nil, now: clock.now) {
-            fail(name, expected: "throws", got: "\(result.rates.rates.count) rates")
-        } else {
-            passes += 1
-        }
     }
 
     static func expectNil(_ query: String, region: String? = nil) {

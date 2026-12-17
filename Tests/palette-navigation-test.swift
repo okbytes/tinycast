@@ -27,6 +27,19 @@ struct PaletteNavigationTests {
     }
 
     static func main() {
+        let clipboard = PaletteState()
+        clipboard.prepare(mode: .clipboard)
+        clipboard.editedSelection = 3
+        let shortcut = clipboard.clipboardShortcutToken
+        clipboard.noteClipboardShortcut(.quickLook)
+        expect(clipboard.clipboardShortcutToken != shortcut, "a new clipboard command is delivered")
+        expect(clipboard.editedSelection == 3, "a preview preserves the edited entry")
+        clipboard.query = "new search"
+        expect(clipboard.editedSelection == nil, "a new query chooses its own landing row")
+        clipboard.editedSelection = 1
+        clipboard.clipboardFilter = .image
+        expect(clipboard.editedSelection == nil, "a filter change chooses a new landing row")
+
         openingDisarmed()
         deliberateMovementArms()
         scrollingDisarms()

@@ -189,12 +189,12 @@ Precedence, asserted by the harness:
    prefix
 3. `UF_IMMUTABLE` → `.userLocked` (its own case: the user can clear it in Get Info)
 4. a TCC-gated path without Full Disk Access → `.needsFullDiskAccess`
-5. parent not writable → `.parentNotWritable`
-6. sticky parent _and_ not owned by the current user → `.notOwned`
-7. → `.removable`
+5. An unwritable parent yields `.parentNotWritable`.
+6. An unwritable directory that is itself a candidate yields `.directoryNotWritable`.
+7. A sticky parent and an item belonging to another user yield `.notOwned`.
+8. Remaining items qualify as `.removable` unless another installation shares them.
 
-Steps 5 and 6 are the whole ownership story, and the order is deliberate. Removing a directory entry
-is governed by write permission on the **enclosing directory**, not by who owns the item: a root-owned
+The extra directory check skips symlinks. Parent writability still governs ordinary files, so a root-owned
 file inside a folder you can write is yours to remove. Checking ownership first — as an earlier
 revision did — grayed out rows that trash perfectly well. Ownership decides exactly one case, a
 sticky parent (`S_ISVTX`, the `/tmp` rule), where only an owner may unlink.
@@ -217,11 +217,10 @@ checkable while the five `Containers` rows beside them are locked. Note that _li
 not the test: both container roots enumerate fine and still refuse the trash. Re-measure before
 adding an entry.
 
-**Full Disk Access is detected, never requested.** The probe opens
-`~/Library/Application Support/com.apple.TCC/TCC.db` — TCC denies that read _silently_, with no
-prompt, which is what makes it usable under the rule that this feature asks for no permissions. It
-runs once per scan, not once per candidate, and can only under-report (a per-folder grant reads as
-"no access"), which just leaves a row locked.
+**Full Disk Access** is advisory. The scan and Settings → Permissions check whether the process
+can open `/Library/Application Support/com.apple.TCC/TCC.db` read-only, closing it immediately
+without reading any records. A per-folder grant can still leave a row locked. No uninstall step
+prompts for Full Disk Access.
 
 Symlinks are never followed: `lstat`, and no descent when sizing. A symlinked candidate is judged and
 trashed as the link.
@@ -271,10 +270,11 @@ Finder. There is no launcher keybinding for Uninstall — it is a menu action on
 trade); the two Finder actions hand focus to Finder and so hide the palette. Show Info has no AppKit
 route and drives Finder over Apple events, which raises the system Automation prompt on first use.
 
-`UninstallCoordinator.performUninstall()` is the one funnel, so neither ↵ nor the menu row can skip the
-confirmation. It quits the app first if it's running, trashes, and **only clears the app's hotkey,
-alias, visibility and ranking when the bundle itself went** — a leftovers-only cleanup leaves the
-app installed. The bundle is trashed last: either order can leave a partial state, but with the
+`UninstallCoordinator.performUninstall()` confirms the selection and waits up to five seconds for
+all processes running the selected installation to quit. A refusal, timeout, relaunch or abandoned
+session stops the operation before anything moves. A second copy with the same bundle ID locks
+shared leftovers. Tinycast checks again after quitting and preserves the alias, shortcuts,
+visibility and ranking while another installation remains. The bundle is trashed last: either order can leave a partial state, but with the
 bundle still in place the user can re-run the uninstall to retry, and once it's gone the launcher
 entry that reaches this screen is gone with it. Success shows the message pill; partial failure names
 what stayed behind.

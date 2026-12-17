@@ -110,6 +110,11 @@ Applying an import writes through `AppSettings` like any other change, so featur
 the launcher through the normal observation path. An import reports a summary of what it applied — it is
 not silent, because a settings file that quietly changes hotkeys is hostile.
 
+The import summary in onboarding and Settings can point out missing or limited access for paste,
+window commands and camera shortcuts, plus keyboard setup for imported Hyper or Meh keys. The
+notes do not request permissions. Clipboard import scans the mapped JSONL file one line at a time,
+skips invalid lines and accepts a final line without a newline.
+
 Per category:
 
 - **Settings** merge field by field.

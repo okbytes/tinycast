@@ -12,6 +12,11 @@ struct CalcValue {
     var isPercent = false
     var isBoolean = false
 
+    var isCurrency: Bool {
+        if case .currency = kind { return true }
+        return false
+    }
+
     var effective: Double {
         isPercent ? amount / 100 : amount
     }

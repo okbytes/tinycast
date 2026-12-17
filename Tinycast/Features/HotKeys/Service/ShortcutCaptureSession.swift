@@ -192,7 +192,7 @@ final class ShortcutCaptureSession {
     }
 
     private func commit(_ binding: HotKeyBinding, action: HotKeyAction, hotKeys: HotKeyManager) {
-        if let owner = hotKeys.conflictOwner(of: binding, excluding: action) {
+        if let owner = hotKeys.recordingConflict(binding, for: action) {
             flashConflict(Conflict(binding: binding, owner: owner))
             return
         }

@@ -4,7 +4,8 @@ import AppKit
 @MainActor
 @Observable
 final class RunningAppsMonitor {
-    private(set) var runningBundleIDs: Set<String> = []
+    private(set) var runningPaths: Set<String> = []
+    @ObservationIgnored private var resolved: [URL: String] = [:]
     @ObservationIgnored private var observers: [NotificationToken] = []
 
     init() {
@@ -21,16 +22,20 @@ final class RunningAppsMonitor {
         }
     }
 
-    /// True while the entry's bundle runs; drives the running dot and the Quit action.
     func isRunning(_ app: AppEntry) -> Bool {
-        guard let bundleID = app.bundleID else { return false }
-        return runningBundleIDs.contains(bundleID)
+        guard app.kind == .application else { return false }
+        return runningPaths.contains(app.installationPath ?? app.url.path)
     }
 
-    /// Helpers and agents fire these too, so republish only on a real change.
     private func refresh() {
-        let next = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
-        guard next != runningBundleIDs else { return }
-        runningBundleIDs = next
+        var current: [URL: String] = [:]
+        for app in NSWorkspace.shared.runningApplications where !app.isTerminated {
+            guard let url = app.bundleURL, current[url] == nil else { continue }
+            current[url] = resolved[url] ?? AppLauncher.installationPath(url)
+        }
+        resolved = current
+        let next = Set(current.values)
+        guard next != runningPaths else { return }
+        runningPaths = next
     }
 }

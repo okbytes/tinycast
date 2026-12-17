@@ -11,7 +11,9 @@ struct ClipboardScreen: PaletteScreen {
 
     var rows: [ClipboardItem] { store.search(vm.query, filter: vm.clipboardFilter) }
 
-    var landingSelection: Int { store.landingIndex(in: vm.query, filter: vm.clipboardFilter) }
+    var landingSelection: Int {
+        vm.editedSelection ?? store.landingIndex(in: vm.query, filter: vm.clipboardFilter)
+    }
 
     var primaryActionTitle: String {
         let defaultAction = core.settings.clipboardDefaultAction
@@ -45,6 +47,14 @@ struct ClipboardScreen: PaletteScreen {
             return true
         case .pin: return pin(at: selection)
         case .pinSlot(let index): return activatePinned(at: index)
+        case .editEntry:
+            guard let item = item(at: selection), item.kind == .text else { return false }
+            Task { await core.clipboardCoordinator.editClip(item) }
+            return true
+        case .quickLook:
+            guard let item = item(at: selection), item.offersQuickLook else { return false }
+            core.clipboardCoordinator.toggleQuickLook(item)
+            return true
         case .copyText:
             guard let item = item(at: selection), item.offersTextExtraction else { return false }
             core.clipboardCoordinator.copyImageText(item)
@@ -149,6 +159,8 @@ struct ClipboardScreen: PaletteScreen {
                     .fill(Theme.Colors.separator)
                     .frame(width: 1)
                 ClipboardPreview(item: selected)
+                    .onChange(of: selected?.id) { core.clipboardCoordinator.closeQuickLook() }
+                    .onDisappear { core.clipboardCoordinator.closeQuickLook() }
             }
         }
     }
@@ -185,6 +197,18 @@ enum ClipboardActionsMenu {
             ) {
                 core.clipboardCoordinator.pasteKeepingWindowOpen(item)
             })
+        if item.kind == .text {
+            items.append(
+                PopoverMenuItem(title: "Edit Entry", systemImage: "pencil", shortcut: "⌘E") {
+                    Task { await core.clipboardCoordinator.editClip(item) }
+                })
+        }
+        if item.offersQuickLook {
+            items.append(
+                PopoverMenuItem(title: "Quick Look", systemImage: "eye", shortcut: "⌘Y") {
+                    core.clipboardCoordinator.toggleQuickLook(item)
+                })
+        }
         if item.isPinned {
             items.append(
                 PopoverMenuItem(
@@ -273,5 +297,14 @@ extension ClipboardDefaultAction {
     func title(pastingInto target: PasteTarget?) -> String {
         guard let target, self != .copy else { return title }
         return "\(title) to \(target.name)"
+    }
+}
+
+extension ClipboardItem {
+    var offersQuickLook: Bool {
+        guard let path = imagePath ?? filePath else { return false }
+        let url = URL(filePath: path, directoryHint: .inferFromPath)
+        guard QuickLookPolicy.supports(url) else { return false }
+        return kind == .image || (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory != true
     }
 }

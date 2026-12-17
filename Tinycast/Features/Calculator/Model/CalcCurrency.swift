@@ -12,6 +12,7 @@ struct CurrencyRates: Codable, Equatable, Sendable {
     let rates: [String: Double]
     /// When this was downloaded: drives staleness, and doubles as the memo key in `CalcMemo`.
     let fetchedAt: Date
+    var asOf: Date?
 
     func rate(for code: String) -> Double? {
         if let rate = rates[code], rate > 0, rate.isFinite { return rate }
@@ -150,7 +151,6 @@ enum CalcCurrency {
         ("XRP", "XRP", ["ripple"])
     ]
 
-    /// `CurrencyRateStore` builds its request from this, so the two lists cannot drift apart.
     static let cryptoCodes: [String] = crypto.map(\.code)
 
     /// Lookup by lowercased ident, generated data first so the hand-written tables above win.

@@ -152,31 +152,40 @@ run launcher-settings-file-test \
                            Tinycast/Features/WindowManagement/Model/WindowCommand.swift
 run folder-command-test    Tinycast/Features/CommandFolder/Model/*.swift
 run calc-test              Tinycast/Features/Calculator/Model/*.swift
+run currency-rate-test     Tinycast/Features/Calculator/Model/*.swift \
+                           Tinycast/Features/Calculator/Service/CurrencyRateStore.swift \
+                           Tinycast/Platform/AppPaths.swift
 run index calc-performance Tinycast/Features/Calculator/Model/*.swift
 run calendar-test          Tinycast/Features/Calendar/Model/*.swift
+DERIVATIVE=Tinycast/Platform/Images/ImageDerivative.swift
 run clipboard-test         Tinycast/Features/Clipboard/Model/ClipboardStore.swift \
                            Tinycast/Features/Clipboard/Model/ClipboardFilter.swift \
                            Tinycast/Features/Clipboard/Model/ClipboardFileKind.swift \
                            Tinycast/Features/Clipboard/Model/ColorValue.swift \
                            Tinycast/Features/Clipboard/Model/ColorFormat.swift \
-                           Tinycast/Features/Clipboard/Model/ColorSpaces.swift
+                           Tinycast/Features/Clipboard/Model/ColorSpaces.swift $DERIVATIVE
 run pin-slots-test         Tinycast/Features/Clipboard/Model/PinSlots.swift
 # `LINK` is the URL detector a drag payload builds its link with, rather than a second one.
 LINK=Tinycast/Platform/LinkDestination.swift
-run clipboard-search-test  Tinycast/Features/Clipboard/Model/*.swift $LINK
-run paste-sequence-test    Tinycast/Features/Clipboard/Model/*.swift $LINK
-run clipboard-text-test    Tinycast/Features/Clipboard/Model/*.swift $LINK \
+run clipboard-search-test  Tinycast/Features/Clipboard/Model/*.swift $LINK $DERIVATIVE
+run paste-sequence-test    Tinycast/Features/Clipboard/Model/*.swift $LINK $DERIVATIVE
+run clipboard-text-test    Tinycast/Features/Clipboard/Model/*.swift $LINK $DERIVATIVE \
                            Tinycast/Features/Clipboard/Service/ClipboardTextExtractor.swift \
                            Tinycast/Features/Clipboard/Service/ClipboardTextIndexer.swift \
                            Tinycast/Features/Clipboard/Service/ClipboardTextWorker.swift \
                            Tinycast/Platform/ProcessExit.swift
-run pasteboard-test        Tinycast/Platform/PasteboardFiles.swift \
+run image-thumbnail-test   Tinycast/Platform/Images/ImageThumbnail.swift $DERIVATIVE \
+                           Tinycast/Platform/Images/ThumbnailCache.swift Tinycast/Platform/ProcessExit.swift \
+                           Tinycast/Features/Clipboard/Service/ImageThumbnailWriter.swift
+run quick-look-test        Tinycast/Platform/QuickLookPolicy.swift
+run pasteboard-test        Tinycast/Features/Clipboard/UI/ClipboardEditField.swift \
+                           Tinycast/Platform/PasteboardFiles.swift \
                            Tinycast/Features/Clipboard/Model/ClipboardStore.swift \
                            Tinycast/Features/Clipboard/Model/ClipboardFilter.swift \
                            Tinycast/Features/Clipboard/Model/ClipboardFileKind.swift \
                            Tinycast/Features/Clipboard/Model/ColorValue.swift \
                            Tinycast/Features/Clipboard/Model/ColorFormat.swift \
-                           Tinycast/Features/Clipboard/Model/ColorSpaces.swift \
+                           Tinycast/Features/Clipboard/Model/ColorSpaces.swift $DERIVATIVE \
                            Tinycast/Features/Clipboard/Service/ClipboardManager.swift \
                            Tinycast/Features/Clipboard/Service/Paster.swift
 run index clipboard-file-performance \
@@ -186,7 +195,7 @@ run index clipboard-file-performance \
                            Tinycast/Features/Clipboard/Model/ClipboardFileKind.swift \
                            Tinycast/Features/Clipboard/Model/ColorValue.swift \
                            Tinycast/Features/Clipboard/Model/ColorFormat.swift \
-                           Tinycast/Features/Clipboard/Model/ColorSpaces.swift \
+                           Tinycast/Features/Clipboard/Model/ColorSpaces.swift $DERIVATIVE \
                            Tinycast/Features/Clipboard/Service/ClipboardManager.swift
 run emoji-test             Tinycast/Features/Emoji/Model/EmojiCatalog.swift \
                            Tinycast/Features/Emoji/Model/EmojiGridGeometry.swift \
@@ -225,6 +234,7 @@ run palette-escape-test    Tinycast/Palette/PaletteMode.swift \
                            Tinycast/Palette/CommandEscapeTap.swift \
                            Tinycast/Features/Settings/EscapeKeyBehavior.swift
 run palette-navigation-test Tinycast/Palette/PaletteState.swift \
+                           Tinycast/Palette/PaletteShortcut.swift \
                            Tinycast/DesignSystem/Scrolling/ScrollIntent.swift \
                            Tinycast/Palette/PaletteMode.swift \
                            Tinycast/Palette/HoverArming.swift \
@@ -234,7 +244,7 @@ run palette-navigation-test Tinycast/Palette/PaletteState.swift \
                            Tinycast/Features/Clipboard/Model/ClipboardFileKind.swift \
                            Tinycast/Features/Clipboard/Model/ColorValue.swift \
                            Tinycast/Features/Clipboard/Model/ColorFormat.swift \
-                           Tinycast/Features/Clipboard/Model/ColorSpaces.swift
+                           Tinycast/Features/Clipboard/Model/ColorSpaces.swift $DERIVATIVE
 run palette-filter-test    Tinycast/Palette/PaletteMode.swift \
                            Tinycast/Palette/PaletteFilterAction.swift
 run action-menu-search-test Tinycast/Palette/ActionMenuSearchQuery.swift \
@@ -243,7 +253,10 @@ run palette-shortcut-test  Tinycast/Palette/PaletteShortcut.swift
 run ascii-layout-test      Tinycast/Platform/ASCIIKeyboardLayout.swift
 run palette-tab-test       Tinycast/Palette/PaletteMode.swift \
                            Tinycast/Palette/PaletteTabAction.swift
-run key-remap-test         Tinycast/Features/KeyRemap/Model/*.swift
+run command-escape-tap-test Tinycast/Palette/CommandEscapeTap.swift
+run key-remap-test         Tinycast/Features/KeyRemap/Model/*.swift \
+                           Tinycast/Features/KeyRemap/Helper/HelperMailbox.swift \
+                           Tinycast/Features/HotKeys/Model/HyperKey.swift
 run dictionary-test        Tinycast/Features/Dictionary/Model/DictionaryEntry.swift \
                            Tinycast/Features/Dictionary/Model/DictionaryMarkup.swift
 run hotkey-test            Tinycast/Features/HotKeys/Model/DoubleTapModifier.swift \
@@ -259,6 +272,17 @@ run hotkey-test            Tinycast/Features/HotKeys/Model/DoubleTapModifier.swi
                            Tinycast/Features/Launcher/Model/CommandID.swift \
                            Tinycast/Features/SystemActions/Model/SystemAction.swift \
                            Tinycast/Features/WindowManagement/Model/WindowCommand.swift
+run hotkey-registration-test Tinycast/Features/HotKeys/Model/*.swift \
+                           Tinycast/Features/HotKeys/Service/KeyShortcut.swift \
+                           Tinycast/Features/HotKeys/Service/HotKeyCenter.swift \
+                           Tinycast/Features/HotKeys/Service/HotKeyManager.swift \
+                           Tinycast/Features/HotKeys/Service/ShortcutCaptureSession.swift \
+                           Tinycast/Features/HotKeys/Service/ModifierTapMonitor.swift \
+                           Tinycast/Platform/ASCIIKeyboardLayout.swift Tinycast/Platform/HealthTicker.swift \
+                           Tinycast/Platform/NotificationToken.swift Tinycast/Features/Launcher/Model/CommandID.swift \
+                           Tinycast/Features/CommandFolder/Model/FolderCommand.swift \
+                           Tinycast/Features/SystemActions/Model/SystemAction.swift \
+                           Tinycast/Features/WindowManagement/Model/WindowCommand.swift
 run callout-test          Tinycast/Platform/Appearance.swift \
                            Tinycast/DesignSystem/Theme.swift \
                            Tinycast/Features/HotKeys/UI/CalloutPlacement.swift
@@ -271,9 +295,13 @@ run system-action-test     Tinycast/Features/SystemActions/Model/SystemAction.sw
 run window-command-test    Tinycast/Features/WindowManagement/Model/WindowCommand.swift \
                            Tinycast/Features/WindowManagement/Model/WindowPlacementEngine.swift \
                            Tinycast/Features/WindowManagement/Model/WindowActionMemory.swift
+run dock-recovery-test     Tinycast/Features/WindowManagement/Model/WindowCommand.swift \
+                           Tinycast/Features/WindowManagement/Model/WindowPlacementEngine.swift \
+                           Tinycast/Features/WindowManagement/Service/AXWindowAccess.swift
 run window-file-test       Tinycast/Features/WindowManagement/Model/WindowCommand.swift \
                            Tinycast/Features/WindowManagement/Model/WindowManagementFileFormat.swift \
                            Tinycast/Features/Settings/Model/SettingsFileJSON.swift
+run app-installation-test  Tinycast/Features/Launcher/Service/AppLauncher.swift
 run uninstall-test         Tinycast/Features/Uninstall/Model/UninstallTarget.swift \
                            Tinycast/Features/Uninstall/Model/UninstallSearchRoot.swift \
                            Tinycast/Features/Uninstall/Model/UninstallRules.swift \

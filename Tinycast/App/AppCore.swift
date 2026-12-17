@@ -159,9 +159,12 @@ final class AppCore {
             hotKeys.displayName = { [weak self] action in self?.hotKeyDisplayName(for: action) }
             hotKeys.allowsAction = { [weak self] action in
                 guard let self, visibility.allowsHotKey(action) else { return false }
-                // A disabled feature drops its commands from the launcher; their shortcuts go too.
-                guard case .command(let id) = action else { return true }
-                return appIndex.isCommandEnabled(id)
+                switch action {
+                case .command(let id): return appIndex.isCommandEnabled(id)
+                case .windowCommand: return settings.windowManagementEnabled
+                case .folderCommand(let id): return folderCommandCoordinator.name(of: id) != nil
+                default: return true
+                }
             }
             KeyShortcut.displayedHyperChord = { [settings] in
                 guard settings.hyperKey != .none else { return nil }
@@ -340,6 +343,10 @@ final class AppCore {
     }
 
     // MARK: - Dialogs, routed here so `dialogs` stays the single owner
+
+    func editClipboardText(_ text: String) async -> String? {
+        await dialogs.editClipboardText(text)
+    }
 
     func showNotice(title: String, message: String, symbol: String, tone: DialogTone) async {
         await dialogs.notice(title: title, message: message, symbol: symbol, tone: tone)

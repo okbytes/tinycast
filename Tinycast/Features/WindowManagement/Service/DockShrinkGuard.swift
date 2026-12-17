@@ -229,9 +229,17 @@ final class DockShrinkGuard {
         guard notification != kAXUIElementDestroyedNotification else { return drop(watch) }
         // Minimizing or hiding is not a resize away from the tile; wait until it returns.
         if AXWindowAccess.isMinimized(watch.window) { return }
-        guard let current = AXWindowAccess.frame(of: watch.window) else {
+        let current: CGRect
+        do {
+            current = try AXWindowAccess.readFrame(of: watch.window)
+        } catch {
             if NSRunningApplication(processIdentifier: watch.pid)?.isHidden == true { return }
-            return drop(watch)
+            if retry(error, pid: watch.pid, finalPass: false) {
+                if watch.settle == nil { scheduleRestore(watch, retryingRead: true) }
+            } else {
+                drop(watch)
+            }
+            return
         }
 
         switch WindowPlacementEngine.heldFrameChange(
@@ -255,9 +263,17 @@ final class DockShrinkGuard {
     private func checkWatch(_ watch: Watch) {
         guard watch.settle == nil,
             AXScreens.bottomDockReservation(for: watch.held) == 0,
-            !AXWindowAccess.isMinimized(watch.window),
-            let current = AXWindowAccess.frame(of: watch.window),
-            WindowPlacementEngine.heldFrameChange(
+            let app = NSRunningApplication(processIdentifier: watch.pid), Permissions.canControl(app),
+            !AXWindowAccess.isMinimized(watch.window)
+        else { return }
+        let current: CGRect
+        do {
+            current = try AXWindowAccess.readFrame(of: watch.window)
+        } catch {
+            if retry(error, pid: watch.pid, finalPass: false) { scheduleRestore(watch, retryingRead: true) }
+            return
+        }
+        guard WindowPlacementEngine.heldFrameChange(
                 from: watch.held, to: current, tolerance: AXWindowAccess.clampTolerance)
                 == .dockShrink
         else { return }
@@ -265,7 +281,7 @@ final class DockShrinkGuard {
         scheduleRestore(watch)
     }
 
-    private func scheduleRestore(_ watch: Watch) {
+    private func scheduleRestore(_ watch: Watch, retryingRead: Bool = false) {
         watch.settle?.cancel()
         watch.settle = Task { [weak self] in
             try? await Task.sleep(for: Self.settleDelay)
@@ -273,13 +289,13 @@ final class DockShrinkGuard {
                 if !Task.isCancelled { watch.settle = nil }
                 return
             }
-            var outcome = restore(watch, finalPass: false)
+            var outcome = restore(watch, finalPass: false, retryingRead: retryingRead)
             if outcome == .mouseHeld {
                 guard await Self.waitUntilMouseUp() else {
                     if !Task.isCancelled { watch.settle = nil }
                     return
                 }
-                outcome = restore(watch, finalPass: false)
+                outcome = restore(watch, finalPass: false, retryingRead: retryingRead)
             }
             guard outcome == .verify else {
                 if !Task.isCancelled { watch.settle = nil }
@@ -297,13 +313,21 @@ final class DockShrinkGuard {
         }
     }
 
-    private func restore(_ watch: Watch, finalPass: Bool) -> RestoreOutcome {
+    private func restore(
+        _ watch: Watch, finalPass: Bool, retryingRead: Bool = false
+    ) -> RestoreOutcome {
         guard isEnabled, watches.contains(where: { $0 === watch }),
-            Permissions.isAccessibilityTrusted(),
-            AXScreens.bottomDockReservation(for: watch.held) == 0,
-            !AXWindowAccess.isMinimized(watch.window),
-            let current = AXWindowAccess.frame(of: watch.window),
-            WindowPlacementEngine.heldFrameChange(
+            let app = NSRunningApplication(processIdentifier: watch.pid), Permissions.canControl(app),
+            AXScreens.bottomDockReservation(for: watch.held) == 0
+        else { return .done }
+        let current: CGRect
+        do {
+            guard try AXWindowAccess.canRestore(watch.window) else { return .done }
+            current = try AXWindowAccess.readFrame(of: watch.window)
+        } catch {
+            return retry(error, pid: watch.pid, finalPass: finalPass || retryingRead) ? .verify : .done
+        }
+        guard WindowPlacementEngine.heldFrameChange(
                 from: watch.held, to: current, tolerance: AXWindowAccess.clampTolerance)
                 == .dockShrink
         else { return .done }
@@ -324,10 +348,6 @@ final class DockShrinkGuard {
             return .done
         }
         watch.restores.append(now)
-        let lift = Int(watch.held.maxY - current.maxY)
-        logger.notice(
-            "Restored pid \(watch.pid, privacy: .public)'s window, lifted \(lift, privacy: .public) pt for the Dock"
-        )
         let landed = write(
             watch.held, anchor: watch.anchor, to: watch.window, pid: watch.pid, current: current,
             canResize: watch.canResize)
@@ -351,8 +371,34 @@ final class DockShrinkGuard {
         let application = AXWindowAccess.application(for: pid)
         let restoreEnhancedUI = AXWindowAccess.suppressEnhancedUserInterface(on: application)
         defer { restoreEnhancedUI() }
-        return AXWindowAccess.write(
+        guard NSEvent.pressedMouseButtons == 0 else { return nil }
+        let landed = AXWindowAccess.write(
             frame, anchor: anchor, to: window, current: current, canResize: canResize, canvas: nil)
+        let detail = "pid \(pid) from \(current) requested \(frame)"
+        do {
+            let actual: CGRect
+            if let landed {
+                actual = landed
+            } else {
+                actual = try AXWindowAccess.readFrame(of: window)
+            }
+            let matched = actual.approximatelyEquals(frame, tolerance: AXWindowAccess.clampTolerance)
+            let result = "\(detail) actual \(actual) matched \(matched)"
+            logger.notice("Dock restore \(result, privacy: .public)")
+        } catch {
+            let failure = "\(detail) actual unavailable, \(error.attribute) AX \(error.status.rawValue)"
+            logger.notice("Dock restore \(failure, privacy: .public)")
+        }
+        return landed
+    }
+
+    private func retry(
+        _ error: AXWindowAccess.ReadFailure, pid: pid_t, finalPass: Bool
+    ) -> Bool {
+        let retry = error.retry(finalPass: finalPass)
+        let detail = "pid \(pid) \(error.attribute) AX \(error.status.rawValue), retry \(retry)"
+        logger.notice("Dock read failed \(detail, privacy: .public)")
+        return retry
     }
 
     // MARK: - Episodes
@@ -515,8 +561,7 @@ final class DockShrinkGuard {
                 needsEpisodeRestorePass = false
                 try? await Task.sleep(for: Self.settleDelay)
                 guard !Task.isCancelled, isEnabled, await Self.waitUntilMouseUp() else { break }
-                let wrote = restoreShortened(finalPass: false)
-                if wrote {
+                if restoreShortened(finalPass: false) {
                     try? await Task.sleep(for: Self.verifyDelay)
                     guard !Task.isCancelled, isEnabled, await Self.waitUntilMouseUp() else { break }
                     _ = restoreShortened(finalPass: true)
@@ -532,17 +577,24 @@ final class DockShrinkGuard {
         shortened = shortened.filter { now.timeIntervalSince($0.value.notedAt) <= Self.shortenedExpiry }
         guard !shortened.isEmpty else { return false }
 
-        let existing = Self.existingWindowIDs()
+        guard let existing = Self.existingWindowIDs() else {
+            logger.notice("Dock restore could not read the WindowServer list")
+            return !finalPass
+        }
         shortened = shortened.filter { existing.contains($0.key) }
         guard !shortened.isEmpty else { return false }
 
         let onScreen = Self.onScreenWindows()
         let tolerance = AXWindowAccess.clampTolerance
-        var wroteAny = false
+        var needsVerification = false
 
         for (id, var entry) in shortened {
             // Off-Space, minimized or hidden: keep waiting until activation or a Space switch.
             guard let live = onScreen[id] else { continue }
+            guard live.pid == entry.pid else {
+                shortened.removeValue(forKey: id)
+                continue
+            }
             guard AXScreens.bottomDockReservation(for: entry.before) == 0 else { continue }
 
             switch WindowPlacementEngine.heldFrameChange(
@@ -563,31 +615,46 @@ final class DockShrinkGuard {
                     shortened.removeValue(forKey: id)
                     continue
                 }
-                let candidates = Self.axWindows(pid: entry.pid, framed: live.frame)
-                guard let element = candidates.first(where: { !isWatched($0) }) else {
-                    if candidates.isEmpty {
-                        logger.notice(
-                            "No window of pid \(entry.pid, privacy: .public) sits where the shortened one was; left alone"
-                        )
-                    }
+                guard let app = NSRunningApplication(processIdentifier: entry.pid),
+                    Permissions.canControl(app)
+                else {
+                    logger.notice("Dock restore skipped, no access to pid \(entry.pid, privacy: .public)")
                     shortened.removeValue(forKey: id)
                     continue
                 }
+                let element: AXUIElement
+                do {
+                    guard let window = try AXWindowAccess.episodeWindow(
+                        pid: entry.pid, id: id, frame: live.frame)
+                    else {
+                        logger.notice("No unique AX match for Dock window \(id, privacy: .public)")
+                        shortened.removeValue(forKey: id)
+                        continue
+                    }
+                    guard !isWatched(window) else {
+                        shortened.removeValue(forKey: id)
+                        continue
+                    }
+                    element = window
+                } catch {
+                    if retry(error, pid: entry.pid, finalPass: finalPass) {
+                        needsVerification = true
+                    } else {
+                        shortened.removeValue(forKey: id)
+                    }
+                    continue
+                }
+                let canResize = AXWindowAccess.isSettable(kAXSizeAttribute, on: element)
                 guard NSEvent.pressedMouseButtons == 0 else {
-                    wroteAny = true
+                    needsVerification = true
                     if finalPass { needsEpisodeRestorePass = true }
                     continue
                 }
                 entry.restores.append(now)
-                let lift = Int(entry.before.maxY - live.frame.maxY)
-                logger.notice(
-                    "Put back pid \(entry.pid, privacy: .public)'s window once the Dock let go, \(lift, privacy: .public) pt"
-                )
-                let canResize = AXWindowAccess.isSettable(kAXSizeAttribute, on: element)
                 let landed = write(
                     entry.before, anchor: .topLeading, to: element, pid: entry.pid,
                     current: live.frame, canResize: canResize)
-                wroteAny = true
+                needsVerification = true
                 let settled =
                     landed.map {
                         WindowPlacementEngine.heldFrameChange(
@@ -600,7 +667,7 @@ final class DockShrinkGuard {
                 }
             }
         }
-        return wroteAny
+        return needsVerification
     }
 
     private func isWatched(_ window: AXUIElement) -> Bool {
@@ -647,11 +714,11 @@ final class DockShrinkGuard {
     }
 
     /// Window numbers that still exist across Spaces, hidden apps and minimized tiles.
-    private static func existingWindowIDs() -> Set<Int> {
+    private static func existingWindowIDs() -> Set<Int>? {
         guard
             let list = CGWindowListCopyWindowInfo(
                 [.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
-        else { return [] }
+        else { return nil }
         var ids = Set<Int>()
         for info in list {
             if info[kCGWindowLayer as String] as? Int == 0,
@@ -661,15 +728,5 @@ final class DockShrinkGuard {
             }
         }
         return ids
-    }
-
-    /// The app's eligible windows sitting where the shortened one was seen.
-    private static func axWindows(pid: pid_t, framed frame: CGRect) -> [AXUIElement] {
-        let application = AXWindowAccess.application(for: pid)
-        return AXWindowAccess.windows(in: application).filter { window in
-            guard AXWindowAccess.isEligible(window), let current = AXWindowAccess.frame(of: window)
-            else { return false }
-            return current.approximatelyEquals(frame, tolerance: AXWindowAccess.clampTolerance)
-        }
     }
 }

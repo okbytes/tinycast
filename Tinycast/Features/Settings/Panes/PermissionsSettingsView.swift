@@ -3,7 +3,8 @@ import SwiftUI
 
 struct PermissionsSettingsView: View {
     @Environment(AppCore.self) private var core
-    @State private var accessibilityTrusted = Permissions.isAccessibilityTrusted()
+    @State private var appControl = Permissions.appControlAccess()
+    @State private var fullDiskAccess = false
     @State private var calendarAccess = Permissions.calendarAccess()
     private let refreshTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -18,10 +19,10 @@ struct PermissionsSettingsView: View {
                             Text(accessibilityStatus.title)
                         }
                         .foregroundStyle(accessibilityStatus.tint)
-                        Button(accessibilityTrusted ? "Open…" : "Grant Access…") {
+                        Button(appControl == .notGranted ? "Grant Access…" : "Open…") {
                             Permissions.openAccessibilitySettings()
                         }
-                        .help("Opens Privacy & Security › Accessibility.")
+                        .help("Opens Privacy & Security › \(Permissions.appControlName).")
                     }
                 } label: {
                     HStack(spacing: Theme.Spacing.lg) {
@@ -31,13 +32,43 @@ struct PermissionsSettingsView: View {
                         )
                         VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
                             SettingsRowTitle(.permissionsAccessibility, "Accessibility")
-                            Text("Pastes into the app you were using.")
+                            Text("Allow paste and window management in \(Permissions.appControlName).")
                                 .foregroundStyle(.secondary)
                         }
                     }
                 }
             } header: {
                 SettingsSectionHeader(.permissionsAccessibility)
+            }
+
+            Section {
+                LabeledContent {
+                    HStack(spacing: Theme.Spacing.lg) {
+                        Label(
+                            fullDiskAccess ? "Granted" : "Not granted",
+                            systemImage: fullDiskAccess ? "checkmark.circle.fill" : "minus.circle"
+                        )
+                        .foregroundStyle(fullDiskAccess ? Color.green : .secondary)
+                        Button("Open Privacy Settings…") {
+                            Permissions.openFullDiskAccessSettings()
+                        }
+                        .help("Open Privacy & Security and select Full Disk Access.")
+                    }
+                } label: {
+                    HStack(spacing: Theme.Spacing.lg) {
+                        Image(systemName: "internaldrive.fill")
+                            .font(.title2)
+                            .frame(width: SettingsListMetrics.iconSize, height: SettingsListMetrics.iconSize)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
+                            SettingsRowTitle(.permissionsFullDiskAccess, "Full Disk Access")
+                            Text("Optional. Lets Uninstall find protected app files.")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } header: {
+                SettingsSectionHeader(.permissionsFullDiskAccess)
             }
 
             Section {
@@ -79,16 +110,22 @@ struct PermissionsSettingsView: View {
         }
         .formStyle(.grouped)
         .settingsScrollTarget(.permissions)
-        .onAppear(perform: refresh)
+        .onAppear {
+            refresh()
+            fullDiskAccess = Permissions.hasFullDiskAccess()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            fullDiskAccess = Permissions.hasFullDiskAccess()
+        }
         .onReceive(refreshTimer) { _ in refresh() }
     }
 
     private var calendarNeedsPrompt: Bool { calendarAccess == .notDetermined }
 
     private var accessibilityStatus: (title: String, symbol: String, tint: Color) {
-        accessibilityTrusted
-            ? ("Granted", "checkmark.circle.fill", .green)
-            : ("Not granted", "exclamationmark.triangle.fill", .orange)
+        appControl == .granted
+            ? (appControl.rawValue, "checkmark.circle.fill", .green)
+            : (appControl.rawValue, "exclamationmark.triangle.fill", .orange)
     }
 
     private var calendarStatus: (title: String, symbol: String, tint: Color) {
@@ -100,8 +137,8 @@ struct PermissionsSettingsView: View {
     }
 
     private func refresh() {
-        let trusted = Permissions.isAccessibilityTrusted()
-        if trusted != accessibilityTrusted { accessibilityTrusted = trusted }
+        let control = Permissions.appControlAccess()
+        if control != appControl { appControl = control }
         let access = Permissions.calendarAccess()
         if access != calendarAccess { calendarAccess = access }
     }

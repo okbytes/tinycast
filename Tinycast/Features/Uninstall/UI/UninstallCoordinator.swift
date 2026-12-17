@@ -46,7 +46,8 @@ final class UninstallCoordinator {
         let others = appIndex.apps.filter { $0.kind == .application && $0.id != app.id }
         session.begin(
             app: app, otherAppNames: others.map(\.name),
-            otherBundleIDs: others.compactMap(\.bundleID), isRunning: runningApps.isRunning(app))
+            otherBundleIDs: others.compactMap(\.bundleID), isRunning: runningApps.isRunning(app),
+            hasOtherInstallation: appIndex.hasOtherInstallation(of: app))
         paletteCoordinator.navigate(to: .uninstall)
     }
 
@@ -55,7 +56,11 @@ final class UninstallCoordinator {
         guard let app = session.app, let plan = session.plan, session.canConfirm else { return }
         let items = session.selectedCandidates
         guard !items.isEmpty else { return }
+        let sessionID = session.id
+        session.setTrashing(true)
         Task {
+            defer { if session.id == sessionID { session.setTrashing(false) } }
+            guard session.id == sessionID else { return }
             let running = plan.isTargetRunning || runningApps.isRunning(app)
             let size = MeasuredSize(bytes: items.reduce(0) { $0 + ($1.size?.bytes ?? 0) }).formatted
             let count = items.count == 1 ? "1 item" : "\(items.count) items"
@@ -67,15 +72,33 @@ final class UninstallCoordinator {
                     symbol: "trash", confirmTitle: "Move to Trash")
             else { return }
 
-            if running, let bundleID = app.bundleID { _ = AppLauncher.quit(bundleID: bundleID) }
-            session.setTrashing(true)
-            let report = await UninstallRunner.moveToTrash(items)
-            session.setTrashing(false)
-
-            if report.removedBundle {
-                removeUninstalledReferences(app)
-                await appIndex.refresh()
+            guard session.id == sessionID else { return }
+            guard await AppLauncher.quitAwaitingExit(at: app.url) else {
+                guard session.id == sessionID else { return }
+                await core.showNotice(
+                    title: "Nothing Was Moved",
+                    message: "\(app.name) didn’t quit. Finish saving your work and quit it, then try again.",
+                    symbol: "trash", tone: .danger)
+                return
             }
+            guard session.id == sessionID, !Task.isCancelled else { return }
+            if items.contains(where: { $0.evidence != .bundle }), appIndex.hasOtherInstallation(of: app) {
+                await core.showNotice(
+                    title: "Nothing Was Moved",
+                    message: "Another copy of \(app.name) was found. Reopen Uninstall to review shared files.",
+                    symbol: "trash", tone: .danger)
+                return
+            }
+            let report = await UninstallRunner.moveToTrash(items)
+            if report.removedBundle {
+                await appIndex.refresh()
+                if !appIndex.hasOtherInstallation(of: app),
+                    app.bundleID.flatMap({ appIndex.installedApplication(bundleID: $0) }) == nil
+                {
+                    removeUninstalledReferences(app)
+                }
+            }
+            guard session.id == sessionID else { return }
             if !palette.pop() { palette.prepare(mode: .launcher) }
             await presentUninstallReport(report)
         }

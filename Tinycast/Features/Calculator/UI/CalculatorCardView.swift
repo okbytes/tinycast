@@ -38,6 +38,7 @@ struct CalculatorCard: View {
     @Environment(AppCore.self) private var core
     let result: CalcResult
     let selected: Bool
+    let onActivate: () -> Void
 
     var body: some View {
         let result = core.calcNumberFormat.localized(result)
@@ -70,7 +71,52 @@ struct CalculatorCard: View {
         }
         .padding(.horizontal, Theme.Spacing.xl)
         .padding(.vertical, Theme.Spacing.xxxl)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onActivate)
+        .overlay(alignment: .bottomTrailing) {
+            if result.isCurrency { RatesFreshness() }
+        }
         .leadCard(selected: selected)
+    }
+}
+
+private struct RatesFreshness: View {
+    @Environment(CurrencyRateStore.self) private var currencyRates
+
+    private static let formatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.timeZone = .gmt
+        formatter.dateStyle = .medium
+        return formatter
+    }()
+
+    var body: some View {
+        HStack(spacing: Theme.Spacing.xs) {
+            if currencyRates.refreshFailed {
+                Text("Refresh failed")
+            }
+            if let rates = currencyRates.rates {
+                if let day = rates.asOf {
+                    Text("Rates as of \(day, formatter: Self.formatter)")
+                } else {
+                    Text("Downloaded \(rates.fetchedAt, formatter: Self.formatter)")
+                }
+            }
+            Button("Refresh Exchange Rates", systemImage: "arrow.clockwise") {
+                Task { await currencyRates.refresh() }
+            }
+            .buttonStyle(.plain)
+            .labelStyle(.iconOnly)
+            .focusable(false)
+            .disabled(currencyRates.isRefreshing)
+            .symbolEffect(.rotate, options: .repeat(.continuous), isActive: currencyRates.isRefreshing)
+            .help("Refresh Exchange Rates")
+        }
+        .font(Theme.Typography.compactKeyCap)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .padding(.trailing, Theme.Spacing.xl)
+        .padding(.bottom, Theme.Spacing.sm)
     }
 }
 
@@ -105,6 +151,7 @@ private enum CalcSyntax {
     private static let connectors: Set<String> = [
         "to", "of", "off", "on", "as", "from", "ago", "at", "tip", "ratio", "average", "avg",
         "mean", "sum", "total", "round", "nearest", "and", "is", "what", "the", "next", "last",
+        "plus", "minus", "times", "over", "divided", "multiplied", "by", "split", "between",
         "+", "-", "×", "÷", "^", "→", "->", "mod"
     ]
 }

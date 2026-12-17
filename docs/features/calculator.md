@@ -48,18 +48,23 @@ in (see Currency below).
 Single ASCII words return immediately: a bare app name, constant or date keyword never earns a card.
 The one exception is the five words that name the current moment or its neighbours — see grammar G.
 
+A final `?` and question prefixes such as `what is` or `calculate` wrap the same evaluation.
+The engine canonicalizes localized numbers before evaluating the question.
+
 1. Natural-language date/time (`CalcDateTime`, e.g. `hrs till 9am`, `days till 9april`,
    `today + 3 weeks`)
 2. **Time zones** (`CalcTimeZone`, e.g. `time in Tokyo`, `5pm ldn in sf`) — before tokenizing,
    because a zone phrase is words rather than calculator input
-3. Tokenize, then preserve the complete prefix of a trailing binary operator
+3. Tokenize, reduce conversion questions and bill splits, and keep the last complete prefix
+   while the user types a trailing binary operator
 4. Base conversion
 5. **Typed quantity arithmetic** (`10kg + 500g`, `$10 + €5`, `5m * 4m`,
    `100km / 2h to km/h`, `(1hr + 30min) to timespan`)
 6. Explicit unit conversion (`10km to mi`, `m to ft`, `day s`)
 7. Currency conversion (`1 euro to dollars`, `€20 to GBP`, `1 btc to eur`)
 8. Bare-unit auto-conversion (`1m` → feet + inches, `1hr` → 60 min)
-9. Natural-language percent, ratio and list forms (`CalcPercent`)
+9. Percent and ratio phrases, rounding and fractions, spoken math and lists
+   (`CalcPercent`, `CalcRounding`, `CalcSpokenMath` and `CalcStatistics`)
 
 `CalcExpressionParser` is the sole precedence-climbing evaluator, returning `CalcValue` for numbers,
 measurements, currencies and booleans. `CalcQuantity` turns those values into cards and applies display
@@ -436,9 +441,18 @@ composite `+` described above.
 
 ## Natural-language forms
 
-`CalcPercent` owns the phrasings the arithmetic parser can't see, all of which run after the unit
-and currency paths so a spelled-out word never outranks a measurement:
+`CalcTokenizer` recognizes operators after a value. The same precedence and unit rules apply to
+`10 plus 5 times 2` (20), `3 kg plus 500 g` (3,500 g), `10 over 2` (5) and `2 to the 10` (1,024).
+A fraction immediately before a unit belongs to that unit, so `1/2 in to mm` gives 12.7 mm.
+`CalcQuestion` accepts `what is 20% of 50?` and `how many feet in a mile?`. `CalcSplit` divides
+before rounding. Try `120 split 4 ways`, `split $120 between 4` or `25% off $60 split 3`.
 
+The fork keeps `10 % 3`, `100 c`, `32f` and a currency conversion followed by multiplication
+or division out of search results. Use `remainder of 10 divided by 3` for the remainder.
+
+- `1/3 to 2 dp` → 0.33, `0.625 as fraction` → 5/8
+- `5 choose 3` → 10, `is 97 prime?` → true
+- `median of 1, 2, 3 and 4` → 2.5
 - `20% off 500` → 400, and `50 as % of 200` → 25%
 - `15% tip on 42` → 6.3 — the tip alone, which is what the phrase asks for
 - `50 is what % of 200` → 25%, the spoken form of `as % of`
@@ -481,8 +495,8 @@ A leading sign is swapped back into amount-first order, so `€20 to GBP` and `2
 The table is **generated except for the judgement calls**. `bun scripts/gen-currencies.js` joins three
 sources on the ISO code and emits `CurrencyData.generated.swift`:
 
-- **The fiat rate feed** decides which currencies exist — the same feed the rates come from, so the
-  table can never list something the app can't price.
+- **The daily USD snapshot** supplies codes. The generator filters the mixed table against CLDR
+  names and the Crown Dependencies' pounds. A recognized code can be absent from a daily table.
 - **CLDR's supplemental currency data** decides which of those are still spent. The feed carries no
   retirement metadata and happily quotes codes their countries abandoned years ago, so a code CLDR
   marks live in some region is kept, a code CLDR retired everywhere is dropped, and a code CLDR never
@@ -519,12 +533,9 @@ it implies is carried here instead, with CLDR as its source. The standard code a
 
 ### Crypto
 
-`CalcCurrency.crypto` is the third hand-written table, and the only one with no external source at
-all: no standards body names a coin, and the feed silently omits any symbol it can't price, so it
-can't even report which exist. The list is therefore a product choice — and it is also the symbol
-list the fetch asks for, since `CurrencyRateStore` builds its request from `cryptoCodes`. The two
-cannot drift apart. A symbol the feed drops reports `No exchange rate for <CODE>.`, exactly like an
-unquoted fiat code, and starts working again on its own if the feed picks it back up.
+`CalcCurrency.crypto` lists the supported coins and aliases. `CurrencyFeed` matches those codes
+and the generated fiat codes against the same USD snapshot. An absent quote produces a specific
+missing-rate message until the feed supplies it again.
 
 Coins join the same `byName` table as `CurrencyDef`s, so every existing path — the sign tokenizer,
 the `BTC1K` prefix split, `parseConversion`, typed arithmetic — works on them unchanged. They are
@@ -565,38 +576,20 @@ erroring about a code the user never typed — an unresolvable region still name
 
 ### Exchange rates
 
-The fetch runs on a private **cacheless** `URLSession` (`.ephemeral`, `urlCache = nil`) rather than
-`URLSession.shared`, so `currency-rates.json` stays the only copy on disk. The feed serves the table
-`Cache-Control: public, max-age=…`, so the shared session would keep a second copy in the on-disk
-`URLCache` that deleting the snapshot doesn't touch.
+`CurrencyRateStore` downloads one daily [USD snapshot](https://latest.currency-api.pages.dev/v1/currencies/usd.min.json)
+from exchange-api, with [jsDelivr](https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.min.json)
+as fallback. The ephemeral session sends the same request for every query and region. Neither
+the expression nor the requested pair leaves the Mac. Quotes are units per USD, including coins.
 
-Rates come from `CurrencyRateStore` (`Calculator/Service/`, owned by `AppCore`), which issues two
-requests concurrently: the fiat table, keyed `<base><code>` with the base's own row omitted, and the
-coin table, which quotes the **inverse** — one coin priced in the base. `CurrencyFeed` folds both
-into the single units-per-base map `CurrencyRates` stores, inverting the coins on the way in and
-merging them last so a symbol both feeds quote takes the coin feed's own price. One flat table means
-`convert(_:from:to:)` cross-rates fiat against crypto with no special case anywhere downstream.
+`CurrencyFeed` requires a valid UTC date in the past week, at least 150 usable supported codes,
+USD at 1 and key fiat and crypto quotes. Neither host can replace a newer table with an older one.
+A failed refresh leaves the last good snapshot available offline. The only on-disk cache is
+`~/Library/Caches/<bundle-id>/currency-rates.json`.
 
-The fiat half is required; the coins are best-effort. A run that misses them still answers for the
-session but is **not** written to disk, and retries in **30 minutes** rather than waiting out the day.
-Both halves of that follow from the store scheduling off the newest _whole_ snapshot rather than off
-whatever `rates` currently holds: a partial one answers without resetting the clock, so it can neither
-park the loop for a day nor be reloaded at launch as though it were complete.
-
-The same rule absorbs a cached snapshot written before crypto existed. It still prices fiat, so it is
-served rather than discarded — but it counts as no age at all, so the store re-fetches immediately
-instead of trusting a `fetchedAt` that says the table is hours fresh. `CurrencyFeed.pricesCoins` is
-that test, and it is sound only because a partial snapshot is never persisted.
-
-The table is cached at `~/Library/Caches/<bundle-id>/currency-rates.json` and refreshed every 24h.
-The feed republishes about once a day, so a tighter interval would cost requests without returning
-newer numbers. Age is measured from the persisted `fetchedAt`, not from launch, so relaunching
-Tinycast never re-fetches a snapshot that is still fresh — a cold start with a same-day cache makes
-zero requests. Offline, the last snapshot keeps answering; with no snapshot at all the card says so
-rather than guessing, and a currency the feed doesn't quote reports `No exchange rate for <CODE>.`
-The store hands `CalcEngine.evaluate` a finished `CurrencyRates` value — the engine never fetches,
-which is what keeps it Foundation-only and testable. `CalcMemo` keys its memo on the snapshot's
-`fetchedAt` and the region currency, so either changing re-evaluates without diffing every rate.
+The app checks at launch and refreshes every 24 hours from the last successful download, retrying
+failed scheduled requests after 30 minutes. The currency card shows the feed date in UTC. Its
+refresh button shares any in-flight fetch and stays available even before the first successful one.
+`CalcMemo` uses the download time to invalidate the previous answer. The engine itself has no network I/O.
 
 Money rounds to two decimals (`CalcFormatter.currency`), widening to four significant digits below a
 cent — in _plain_ notation, deliberately not `%g`, so `1 IDR to USD` reads `0.00005539 USD` rather

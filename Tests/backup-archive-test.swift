@@ -123,6 +123,13 @@ struct BackupArchiveTest {
         check(
             "one line per clip, whatever the clip contains",
             raw.split(separator: 0x0A, omittingEmptySubsequences: true).count == items.count)
+
+        var interrupted = Data("\ninvalid\n\n".utf8)
+        interrupted.append(raw.dropLast())
+        try? interrupted.write(to: bundle.clipboardItemsURL)
+        let sequence = bundle.clipboardItems()
+        check("a prefix can stop after the first valid clip", Array(sequence.prefix(1)) == [items[0]])
+        check("blank and damaged lines do not hide the final unterminated clip", Array(sequence) == items)
     }
 
     /// The analogue of settings-backup-test's `calendarEnabled` check: this file leaves the Mac.

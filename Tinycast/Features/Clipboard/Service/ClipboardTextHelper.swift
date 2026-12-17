@@ -3,6 +3,9 @@ import Foundation
 @main
 nonisolated enum ClipboardTextHelper {
     static func main() async {
+        if CommandLine.arguments.count == 5, CommandLine.arguments[1] == "thumbnail" {
+            exit(ImageThumbnailWriter.run(CommandLine.arguments) ? 0 : 1)
+        }
         guard CommandLine.arguments.count == 3,
             ["image", "pdf"].contains(CommandLine.arguments[1])
         else { exit(2) }

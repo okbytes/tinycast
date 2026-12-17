@@ -18,6 +18,8 @@ the Mac's cameras and copies a photo to the clipboard.
 - **Escape, click-away and the shot all end the same way.** Every route goes through
   `CameraCoordinator.close()`, which drops the panel and stops the session. Taking a photo closes
   too — the command is done, so the camera goes out with it rather than idling for a second shot.
+- A fade completion stops the session only if no new panel has opened or begun opening. A photo
+  arriving after its panel closes cannot dismiss a reopened camera or replace the clipboard.
 - **System UI is not a click away.** `CameraPanel` owns click-away and reports it as the same
   `.cancel` as Esc. Losing key counts, unless the window under the pointer sits at the
   Dock's level or above — the menu bar, what it drops down, the Dock — so reframing from Control

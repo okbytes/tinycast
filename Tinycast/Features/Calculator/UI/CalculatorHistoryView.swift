@@ -65,9 +65,7 @@ struct CalculatorHistoryList: View {
                         case .header(let title):
                             SectionHeader(title: title, isFirst: row.id == rows.first?.id)
                         case .calc(let result):
-                            CalculatorCard(result: result, selected: calcSelected)
-                                .contentShape(Rectangle())
-                                .onTapGesture(perform: onActivateCalc)
+                            CalculatorCard(result: result, selected: calcSelected, onActivate: onActivateCalc)
                                 .onRightClick(perform: onCalcActions)
                                 .padding(.bottom, Theme.Spacing.xs)
                                 .selectionFrame(calcSelected)

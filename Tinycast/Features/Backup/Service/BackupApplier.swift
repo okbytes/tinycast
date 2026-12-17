@@ -5,6 +5,7 @@ import Foundation
 enum BackupApplier {
     struct Summary: Sendable {
         var settings: SettingsBackup.ApplySummary?
+        var setup: [String] = []
         var clipboard = 0
         var learning = 0
     }
@@ -17,6 +18,7 @@ enum BackupApplier {
             let backup = try? SettingsBackup(json: data)
         {
             summary.settings = backup.apply(to: core)
+            summary.setup = setupNotes(for: backup, core: core)
         }
         if categories.contains(.clipboard) {
             summary.clipboard = await importClipboard(bundle, into: core.clipboardStore)
@@ -26,6 +28,36 @@ enum BackupApplier {
             summary.learning = applyLearning(bundle, to: core)
         }
         return summary
+    }
+
+    private static func setupNotes(for backup: SettingsBackup, core: AppCore) -> [String] {
+        var notes: [String] = []
+        let settings = backup.settings
+        let commands = backup.hotkeys?.commands ?? [:]
+        func restored(_ id: CommandID) -> Bool {
+            guard let binding = commands[id.rawValue] else { return false }
+            return core.hotKeys.binding(for: .command(id)) == binding
+        }
+        let paste = restored(.searchEmoji) || settings?.clipboardEnabled == true
+            || (core.settings.clipboardEnabled && (restored(.pasteSequentially) || restored(.clipboardHistory)))
+        let windows = settings?.windowManagementEnabled == true
+            || (core.settings.windowManagementEnabled && backup.hotkeys?.windowCommands?.isEmpty == false)
+        if paste || windows {
+            let features = paste && windows ? "paste and window commands" : (paste ? "paste" : "window commands")
+            switch Permissions.appControlAccess() {
+            case .notGranted: notes.append("Allow \(features) in Settings › Permissions.")
+            case .limited: notes.append("Only selected apps allow \(features) on this Mac.")
+            case .granted: break
+            }
+        }
+        if restored(.openCamera), Permissions.cameraAccess() == .denied {
+            notes.append("Allow camera access in System Settings to use Open Camera.")
+        }
+        let remaps = [settings?.hyperKey, settings?.mehKey].compactMap { $0 }.compactMap(HyperKeyPhysicalKey.init)
+        if remaps.contains(where: { $0 != .none }), core.keyRemap.status != .active {
+            notes.append("Check keyboard setup in Settings › General on this Mac.")
+        }
+        return notes
     }
 
     // MARK: - Parts

@@ -53,7 +53,8 @@ in `Features/Settings/` (`Model/`, `Service/`, `SettingsFileSchema.swift`), the 
 `~/.config/tinycast/settings.json` on stable; another channel suffixes the folder, so Dev uses
 `tinycast-dev` and a fork its bundle ID. `$XDG_CONFIG_HOME` is not read, because an app opened from
 Finder never sees the shell's environment. A symlink is followed and kept: the write lands in its
-target, so a file linked from a dotfiles repository stays linked.
+target, so a file linked from a dotfiles repository stays linked. If a link’s target disappears
+during a save, the monitor retries once per second until it can watch the restored file.
 
 ## Sync
 

@@ -11,6 +11,17 @@ spares Tinycast a DriverKit entitlement: the driver's commands only have to come
 
 [driver]: https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice
 
+## Keyboard Diagnostics
+
+Hyper and Meh can use Caps Lock or either Control, Shift, Option or Command key on the built-in
+keyboard. **Settings → General → Keyboard Diagnostics** lists the seized keyboard, the last
+decoded driver reply and why the helper last released the keyboard. No keystrokes are recorded.
+
+**Restart Remapping** requests a new driver connection. The helper releases the physical device
+and held virtual keys first. A request ID prevents the one-second health check from replaying a
+restart before the worker acknowledges it. The app bounds unanswered XPC requests and discards
+late replies from a replaced connection. External keyboards remain outside the remap.
+
 ## Invariants
 
 - **The helper holds the keyboard only while every report can reach the virtual one.** It seizes once

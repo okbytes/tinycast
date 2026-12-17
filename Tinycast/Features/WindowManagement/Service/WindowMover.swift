@@ -176,13 +176,21 @@ final class WindowMover {
             return FocusedWindow(surface: .own(window), key: .own(ObjectIdentifier(window)))
         case .external(let app):
             // Invoked from an explicit user gesture, so prompting for the grant is right here.
-            guard Permissions.ensureAccessibility() else { return nil }
             guard !app.isTerminated,
-                app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+                app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
+                Permissions.canControl(app, prompt: true)
             else { return nil }
 
             let application = AXWindowAccess.application(for: app.processIdentifier)
-            guard let window = AXWindowAccess.targetWindow(in: application) else { return nil }
+            let window: AXUIElement
+            do {
+                guard let target = try AXWindowAccess.targetWindow(in: application) else { return nil }
+                window = target
+            } catch {
+                let detail = "pid \(app.processIdentifier) \(error.attribute) AX \(error.status.rawValue)"
+                Self.logger.notice("Window command failed to read \(detail, privacy: .public)")
+                return nil
+            }
             AXUIElementSetMessagingTimeout(window, AXWindowAccess.messagingTimeout)
             return FocusedWindow(
                 surface: .external(application: application, window: window),

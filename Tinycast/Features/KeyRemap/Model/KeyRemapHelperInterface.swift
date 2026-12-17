@@ -17,8 +17,15 @@ enum KeyRemapHelperInterface {
         appBundleIdentifier + labelSuffix
     }
 
-    /// Tinycast sends its `KeyRemapConfiguration` every second; each is answered with a `Status`.
+    enum ReleaseReason: String, Codable, Sendable {
+        case deviceRemoved, sessionEnded, disconnected, timedOut, notReady, restarted, replaced
+    }
+
     struct Status: Codable, Equatable, Sendable {
+        var keyboardNames: [String] = []
+        var lastDriverReply: Date?
+        var lastRelease: ReleaseReason?
+        var restartID: UUID?
         /// pqrs's daemon binary is on disk, i.e. the driver package is installed.
         var driverInstalled = false
         /// The daemon's socket accepted the helper.

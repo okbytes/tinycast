@@ -87,6 +87,7 @@ enum BackupActions {
         if !imported.isEmpty {
             parts.append("Imported " + imported.joined(separator: ", ") + ".")
         }
+        parts.append(contentsOf: summary.setup)
         return parts.isEmpty ? nothingImportedText : parts.joined(separator: " ")
     }
 

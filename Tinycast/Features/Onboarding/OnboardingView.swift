@@ -10,7 +10,8 @@ struct OnboardingView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(HotKeyManager.self) private var hotKeys
 
-    @State private var accessibilityTrusted = Permissions.isAccessibilityTrusted()
+    @State private var appControl = Permissions.appControlAccess()
+    private var accessibilityTrusted: Bool { appControl != .notGranted }
     private let refreshTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private static let lastStep = 3
@@ -46,10 +47,10 @@ struct OnboardingView: View {
         // Onboarding's shortcut step has a recorder too, and it isn't inside a `SettingsPane`.
         .shortcutRecorderPopoverHost()
         .animation(.easeInOut(duration: 0.2), value: step)
-        .onAppear { accessibilityTrusted = Permissions.isAccessibilityTrusted() }
+        .onAppear { appControl = Permissions.appControlAccess() }
         .onReceive(refreshTimer) { _ in
-            let trusted = Permissions.isAccessibilityTrusted()
-            if trusted != accessibilityTrusted { accessibilityTrusted = trusted }
+            let access = Permissions.appControlAccess()
+            if access != appControl { appControl = access }
         }
     }
 
@@ -167,9 +168,9 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: Theme.Spacing.md) {
             OnboardingCard {
                 OnboardingRow(
-                    title: "Accessibility",
+                    title: Permissions.appControlName,
                     subtitle:
-                        "Allows pasting clipboard items into active apps.",
+                        "Allows pasting and window management in the apps you choose.",
                     systemImage: "accessibility", tint: .blue
                 ) {
                     statusBadge
@@ -331,7 +332,7 @@ struct OnboardingView: View {
             Image(
                 systemName: accessibilityTrusted
                     ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-            Text(accessibilityTrusted ? "Granted" : "Not granted")
+            Text(appControl.rawValue)
         }
         .font(.caption.weight(.semibold))
         .foregroundStyle(accessibilityTrusted ? Color.green : Color.orange)

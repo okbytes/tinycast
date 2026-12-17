@@ -21,6 +21,7 @@ final class PaletteState {
             return _query
         }
         set {
+            editedSelection = nil
             withMutation(keyPath: \.query) { _query = newValue }
             let empty = newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             if empty != queryIsEmpty { queryIsEmpty = empty }
@@ -46,7 +47,9 @@ final class PaletteState {
     /// True while an IME holds marked text, which leaves `query` empty. The panel publishes it.
     var isComposing = false
     /// The clipboard screen's type filter, reset with the rest of the screen state on each summon.
-    var clipboardFilter: ClipboardFilter = .all
+    var clipboardFilter: ClipboardFilter = .all {
+        didSet { editedSelection = nil }
+    }
     /// The emoji picker's visible category, reset with the rest of a freshly opened screen.
     var emojiCategoryFilter: EmojiCategoryFilter = .all
     /// Nil means `EmojiGridColumns.default`; zoom only overrides it for this picker session.
@@ -63,6 +66,9 @@ final class PaletteState {
     private(set) var queryRewriteToken = UUID()
     /// AppKit binds ⌘. to `cancelOperation:`, so the field editor eats it before `onKeyPress`.
     private(set) var pinChordToken = UUID()
+    private(set) var clipboardShortcutToken = UUID()
+    private(set) var clipboardShortcut: PaletteShortcut?
+    @ObservationIgnored var editedSelection: Int?
     /// Bumped when AppKit resolves ⌘1…⌘0 to a slot index from the physical number row.
     private(set) var pinSlotToken = UUID()
     /// The last slot index from `notePinSlot`, consumed by the SwiftUI layer.
@@ -165,6 +171,11 @@ final class PaletteState {
 
     /// Long enough that ⌘↵ or ⌘K never flashes the numbering, short enough to feel like a reveal.
     private static let commandHoldDelay = Duration.milliseconds(400)
+
+    func noteClipboardShortcut(_ shortcut: PaletteShortcut) {
+        clipboardShortcut = shortcut
+        clipboardShortcutToken = UUID()
+    }
 
     func notePinChord() {
         pinChordToken = UUID()

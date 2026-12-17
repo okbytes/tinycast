@@ -60,13 +60,23 @@ final class DialogController: NSObject, NSWindowDelegate {
         return await present(request) == recoveryIndex
     }
 
+    func editClipboardText(_ text: String) async -> String? {
+        let draft = ClipboardEditState(text)
+        let request = DialogRequest(
+            title: "Edit Entry", message: "Save updates the entry and copies it to the clipboard.", symbol: nil,
+            actions: [DialogAction(title: "Save"), DialogAction(title: "Cancel", role: .cancel)],
+            defaultIndex: 0, cancelIndex: 1, clipboardEdit: draft)
+        guard await present(request) == request.defaultIndex else { return nil }
+        return draft.text
+    }
+
     private func present(_ request: DialogRequest) async -> Int {
         // Keyed on the continuation, so a panel still fading can't swallow the next.
         guard continuation == nil else { return request.cancelIndex }
         return await withCheckedContinuation { continuation in
             self.continuation = continuation
             onPresentationChanged(true)
-            let width = Theme.Size.dialogWidth
+            let width = request.clipboardEdit == nil ? Theme.Size.dialogWidth : 510
             let content = hostingView(
                 DialogView(
                     request: request, width: width,
@@ -75,6 +85,7 @@ final class DialogController: NSObject, NSWindowDelegate {
                     }),
                 width: width)
             let panel = DialogPanel(content: content, cornerRadius: Theme.Radius.panel)
+            panel.editsText = request.clipboardEdit != nil
             panel.delegate = self
             panel.onKey = { [weak self] key in
                 guard let self else { return }
@@ -82,6 +93,7 @@ final class DialogController: NSObject, NSWindowDelegate {
                 case .cancel:
                     finish(request.cancelIndex)
                 case .confirm:
+                    guard request.clipboardEdit?.canSave != false else { return }
                     finish(request.defaultIndex)
                 }
             }

@@ -16,7 +16,7 @@ final class FolderCommandCoordinator {
     private let paletteCoordinator: PaletteCoordinator
     private unowned let core: AppCore
     /// Nil until a read succeeds, so the first one after launch always sweeps.
-    @ObservationIgnored private var commands: [FolderCommand]?
+    private var commands: [FolderCommand]?
     @ObservationIgnored private var monitor: CommandFolderMonitor?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     /// When the last successful read ended; a summon inside `AppIndex.rescanInterval` keeps it.

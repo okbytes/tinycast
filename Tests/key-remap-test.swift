@@ -19,7 +19,9 @@ struct KeyRemapTests {
         expect(actual == expected, "\(message) — got \(actual), want \(expected)")
     }
 
-    static func main() {
+    static func main() throws {
+        physicalChoices()
+        try restartMailbox()
         wireFrames()
         frameDecoding()
         reportPacking()
@@ -33,6 +35,55 @@ struct KeyRemapTests {
     }
 
     // MARK: - Wire format
+
+    static func physicalChoices() {
+        let keys: [HyperKeyPhysicalKey] = [
+            .leftControl, .leftShift, .leftOption, .leftCommand,
+            .rightControl, .rightShift, .rightOption, .rightCommand
+        ]
+        for (offset, choice) in keys.enumerated() {
+            let usage = UInt16(0xE0 + offset)
+            expect(choice.hidUsage, usage, "HID code for \(choice.title)")
+            for modifiers: UInt8 in [0x0F, 0x0D, 0x07] {
+                var config = KeyRemapConfiguration.off
+                config.bindings = [.init(usage: usage, modifiers: modifiers, quickPress: .none)]
+                var engine = KeyRemapEngine(configuration: config, topRow: TopRowMap(actions: [:]))
+                expect(engine.handle(key(usage, true)), [.keyboard(modifiers: modifiers, keys: [])], "chord")
+                expect(engine.releaseAll(), [.keyboard(modifiers: 0, keys: [])], "restart lifts chord")
+                expect(engine.handle(key(usage, false)), [], "late release is harmless")
+            }
+        }
+    }
+
+    static func restartMailbox() throws {
+        let mailbox = HelperMailbox()
+        let session = mailbox.openSession()
+        var config = KeyRemapConfiguration.off
+        config.bindings = [.init(usage: 0xE0, modifiers: 7, quickPress: .none)]
+        let nonce = UUID()
+        config.restartID = nonce
+        mailbox.apply(config, session: session)
+        mailbox.apply(config, session: session)
+        let start = mailbox.desired(after: 0)!
+        expect(start.restartID, nonce, "coalesced heartbeats retain a request")
+        expect(start.configuration.restartID == nil, "restart is outside the engine state")
+        mailbox.apply(config, session: session)
+        let duplicate = mailbox.desired(after: start.generation)!
+        expect(duplicate.restartID == nil, "a heartbeat cannot restart twice")
+        let later = mailbox.openSession()
+        mailbox.apply(config, session: later)
+        mailbox.closeSession(session)
+        expect(mailbox.desired(after: duplicate.generation)?.configuration.bindings, config.bindings,
+            "closing a stale session preserves the active mapping")
+        let report = KeyRemapHelperInterface.Status(
+            keyboardNames: ["Built-in"], lastDriverReply: Date(timeIntervalSince1970: 100),
+            lastRelease: .restarted, restartID: nonce, seizedKeyboards: 1)
+        let data = try JSONEncoder().encode(report)
+        mailbox.publish(try JSONDecoder().decode(KeyRemapHelperInterface.Status.self, from: data))
+        expect(mailbox.status, report, "XPC status round trip")
+        mailbox.closeSession(later)
+        expect(mailbox.desired(after: duplicate.generation)?.configuration, .off, "owner closing releases")
+    }
 
     static func wireFrames() {
         expect(VirtualHIDWireFormat.heartbeat, [0, 0, 0, 1, 0], "a heartbeat is a bare kind byte")

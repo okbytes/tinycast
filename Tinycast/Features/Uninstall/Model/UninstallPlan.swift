@@ -26,7 +26,7 @@ struct UninstallCandidate: Identifiable, Hashable, Sendable {
     let isDirectory: Bool
     /// Nil until a directory's walk lands; a file's size comes straight from its `lstat`.
     var size: MeasuredSize?
-    let protection: UninstallProtection
+    var protection: UninstallProtection
 
     var id: String { path }
     var url: URL { URL(fileURLWithPath: path) }
@@ -39,6 +39,12 @@ struct UninstallPlan: Equatable, Sendable {
     let target: UninstallTarget
     var candidates: [UninstallCandidate]
     let isTargetRunning: Bool
+
+    mutating func protectSharedData() {
+        for index in candidates.indices where candidates[index].evidence != .bundle && !candidates[index].isLocked {
+            candidates[index].protection = .sharedInstallation
+        }
+    }
 
     var removableIDs: Set<UninstallCandidate.ID> {
         Set(candidates.lazy.filter { !$0.isLocked }.map(\.id))

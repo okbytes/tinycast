@@ -1,158 +1,130 @@
 import AppKit
 import Carbon.HIToolbox
 
+@MainActor
 enum Paster {
-    /// Covers the gap between `activate()` returning and the target app accepting a keystroke.
-    private static let activationDelay: TimeInterval = 0.08
+    enum Delivery {
+        case activate, inPlace
+    }
 
-    /// Shorter: no activation to wait on, only the pasteboard write reaching the target's process.
-    private static let directPostDelay: TimeInterval = 0.05
-
-    /// Write the item and paste it into `previousApp`, activating it so ⌘V lands there.
-    @MainActor @discardableResult
-    static func paste(
-        _ item: ClipboardItem, store: ClipboardStore, previousApp: NSRunningApplication?
+    @discardableResult
+    static func copy(
+        _ item: ClipboardItem, store: ClipboardStore, to pb: NSPasteboard = .general
     ) -> Bool {
-        guard write(item, store: store) else { return false }
-        store.promote(item)
-        previousApp?.activate()
-        DispatchQueue.main.asyncAfter(deadline: .now() + activationDelay) {
-            postCommandV()
-        }
-        return true
-    }
-
-    /// Paste only the item's text, so a file arrives as its path and the receiver's style applies.
-    @MainActor @discardableResult
-    static func pastePlainText(
-        _ item: ClipboardItem, store: ClipboardStore, previousApp: NSRunningApplication?
-    ) -> Bool {
-        guard let text = item.plainText else { return false }
-        pasteString(text, previousApp: previousApp)
+        guard write(item, store: store, to: pb) else { return false }
         store.promote(item)
         return true
     }
 
-    /// Put the item on the pasteboard without pasting; the marker stops re-capture.
-    @MainActor @discardableResult
-    static func copy(_ item: ClipboardItem, store: ClipboardStore) -> Bool {
-        guard write(item, store: store) else { return false }
-        store.promote(item)
-        return true
-    }
-
-    /// Put a string on the pasteboard unmarked, so it enters history like any other copy.
-    @MainActor @discardableResult
-    static func copyPlainText(_ text: String) -> Bool {
-        let pb = NSPasteboard.general
+    @discardableResult
+    static func copyPlainText(_ text: String, to pb: NSPasteboard = .general) -> Bool {
         pb.clearContents()
-        pb.declareTypes([.string], owner: nil)
         return pb.setString(text, forType: .string)
     }
 
-    /// String counterpart of `paste`, marker-stamped so the text doesn't re-enter history.
-    @MainActor
-    static func pasteString(_ text: String, previousApp: NSRunningApplication?) {
-        writeString(text)
-        previousApp?.activate()
-        DispatchQueue.main.asyncAfter(deadline: .now() + activationDelay) {
-            postCommandV()
-        }
+    @discardableResult
+    static func copyString(_ text: String, to pb: NSPasteboard = .general) -> Bool {
+        let entry = NSPasteboardItem()
+        return entry.setString(text, forType: .string) && publish(entry, to: pb)
     }
 
-    /// String counterpart of `copy(_:store:)`.
-    @MainActor
-    static func copyString(_ text: String) {
-        writeString(text)
-    }
-
-    /// String counterpart of `pasteInPlace`; the palette stays frontmost.
-    @MainActor
-    static func pasteStringInPlace(_ text: String, into app: NSRunningApplication?) {
-        writeString(text)
-        guard let pid = app?.processIdentifier else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + directPostDelay) {
-            postCommandV(toPid: pid)
-        }
-    }
-
-    @MainActor
-    private static func writeString(_ text: String) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.declareTypes([.string, ClipboardManager.internalType], owner: nil)
-        pb.setString(text, forType: .string)
-        pb.setData(Data(), forType: ClipboardManager.internalType)
-    }
-
-    /// Paste into `app` without activating or promoting, so the palette and its rows hold still.
-    @MainActor @discardableResult
-    static func pasteInPlace(
-        _ item: ClipboardItem, store: ClipboardStore, into app: NSRunningApplication?
-    ) -> Bool {
-        guard write(item, store: store) else { return false }
-        if let pid = app?.processIdentifier {
-            DispatchQueue.main.asyncAfter(deadline: .now() + directPostDelay) {
-                postCommandV(toPid: pid)
-            }
-        }
-        return true
-    }
-
-    /// Whether anything was written; a vanished item leaves the pasteboard untouched.
-    @MainActor @discardableResult
+    @discardableResult
     static func write(
         _ item: ClipboardItem, store: ClipboardStore, to pb: NSPasteboard = .general
     ) -> Bool {
+        let entry = NSPasteboardItem()
         switch item.kind {
         case .text:
             guard let text = item.text else { return false }
-            pb.clearContents()
-            pb.declareTypes([.string, ClipboardManager.internalType], owner: nil)
-            pb.setString(text, forType: .string)
+            return copyString(text, to: pb)
         case .image:
             guard let url = store.imageURL(for: item),
-                let data = try? Data(contentsOf: url, options: .mappedIfSafe)
-            else {
-                return false
-            }
-            pb.clearContents()
-            pb.declareTypes([.png, ClipboardManager.internalType], owner: nil)
-            pb.setData(data, forType: .png)
+                let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+                entry.setData(data, forType: .png),
+                entry.setData(url.dataRepresentation, forType: .fileURL)
+            else { return false }
         case .file:
             guard let url = store.fileURL(for: item),
-                FileManager.default.fileExists(atPath: url.path)
+                FileManager.default.fileExists(atPath: url.path),
+                entry.setData(url.dataRepresentation, forType: .fileURL),
+                entry.setString(url.path, forType: .string)
             else { return false }
-            pb.clearContents()
-            pb.declareTypes([.fileURL, .string, ClipboardManager.internalType], owner: nil)
-            pb.setData(url.dataRepresentation, forType: .fileURL)
-            // Both types: a file-taking app receives the file, a text field receives the path.
-            pb.setString(url.path, forType: .string)
         }
-        pb.setData(Data(), forType: ClipboardManager.internalType)
-        return true
+        return publish(entry, to: pb)
     }
 
-    /// Synthesize ⌘V, to `pid` alone when given, else through the system tap.
-    @MainActor
-    static func postCommandV(toPid pid: pid_t? = nil) {
-        guard Permissions.ensureAccessibility() else { return }
+    private static func publish(_ entry: NSPasteboardItem, to pb: NSPasteboard) -> Bool {
+        guard entry.setData(Data(), forType: ClipboardManager.internalType) else { return false }
+        pb.clearContents()
+        return pb.writeObjects([entry])
+    }
+
+    static func pasteContents(
+        into target: NSRunningApplication?, delivery: Delivery,
+        on board: NSPasteboard = .general,
+        frontmost: @escaping @MainActor () -> NSRunningApplication? = {
+            NSWorkspace.shared.frontmostApplication
+        },
+        activate: @MainActor (NSRunningApplication) -> Bool = { $0.activate() },
+        isCurrent: @escaping @MainActor (NSRunningApplication) -> Bool = {
+            !$0.isTerminated && $0 != .current
+                && NSRunningApplication(processIdentifier: $0.processIdentifier) == $0
+        },
+        canPost: @escaping @MainActor (NSRunningApplication, Bool) -> Bool = {
+            !IsSecureEventInputEnabled() && Permissions.canControl($0, prompt: $1)
+        },
+        post: @escaping @MainActor (pid_t) -> Bool = postCommandV,
+        completion: @escaping @MainActor (Bool, Int) -> Void
+    ) {
+        let count = board.changeCount
+        let initial = frontmost()
+        let canActivate = delivery == .activate && (initial == nil || initial == .current)
+        guard let app = target, isCurrent(app), initial == app || canActivate,
+            canPost(app, true), board.changeCount == count
+        else { return completion(false, count) }
+        if initial != app {
+            guard frontmost() == initial, activate(app) else { return completion(false, count) }
+        }
+        Task {
+            let deadline = ContinuousClock.now + .milliseconds(350)
+            var ready = initial == app
+            repeat {
+                // Let the palette relinquish key status before the receiving app handles ⌘V.
+                try? await Task.sleep(for: .milliseconds(ready || delivery == .inPlace ? 50 : 15))
+                guard board.changeCount == count, isCurrent(app) else {
+                    return completion(false, count)
+                }
+                let front = frontmost()
+                if delivery == .inPlace {
+                    guard front == initial else { return completion(false, count) }
+                    break
+                }
+                if front == app {
+                    if ready { break }
+                    ready = true
+                } else if ready || (front != nil && front != initial) {
+                    return completion(false, count)
+                }
+                guard ContinuousClock.now < deadline else { return completion(false, count) }
+            } while true
+            guard canPost(app, false), board.changeCount == count, isCurrent(app),
+                frontmost() == (delivery == .activate ? app : initial)
+            else { return completion(false, count) }
+            completion(post(app.processIdentifier), count)
+        }
+    }
+
+    private static func postCommandV(toPid pid: pid_t) -> Bool {
+        guard !IsSecureEventInputEnabled() else { return false }
         let source = CGEventSource(stateID: .combinedSessionState)
         let key = CGKeyCode(kVK_ANSI_V)
-
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
             let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false)
-        else { return }
-
+        else { return false }
         down.flags = .maskCommand
         up.flags = .maskCommand
-
-        if let pid {
-            down.postToPid(pid)
-            up.postToPid(pid)
-        } else {
-            down.post(tap: .cghidEventTap)
-            up.post(tap: .cghidEventTap)
-        }
+        down.postToPid(pid)
+        up.postToPid(pid)
+        return true
     }
 }

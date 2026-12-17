@@ -46,11 +46,16 @@ Findings from the initial survey that still shape the plan:
 - Cherry-picked upstream through #1481 (`da2c4e4`): 14 of 24 taken; the rest were for removed
   features, plus #1451, whose posture rewrite would loosen latest-only.
 
+- Reviewed [upstream through #2128](https://github.com/abue-ammar/tinycast/tree/a66b9601f5fec87b8f9687b512e150d3de5a639c).
+  Adapted clipboard and thumbnail work (#1565, #1602, #1677, #1772, #2116), shortcut and permission
+  handling (#1646, #1944, #1996, #2117, #2118), uninstall safeguards (#1617, #1624, #1635),
+  spoken arithmetic and rate freshness (#1648, #1771, #1823, #1928), plus small input and lifecycle fixes.
+  Both iCloud sync and launcher widgets remain deferred.
+
 ## Calculator — fluidity
 
-- Spoken operators: `plus`, `minus`, `times`, `x`, `divided by`, `over`, `squared`, `to the`.
 - `ans` and `_` for the previous result; simple variables (`rent = 1800`, then `rent * 12`).
-- Forgiving input: auto-close parens, ignore a dangling operator, accept `what is`, `=` and `?`.
+- Auto-close unmatched opening parentheses when the result is unambiguous.
 - Later: a multi-line scratch mode on the history screen. Numbat and Qalculate are the grammars
   to crib from.
 
@@ -64,15 +69,9 @@ Findings from the initial survey that still shape the plan:
 
 ## Clipboard
 
-- Capture and paste back rich text (RTF/HTML), not just the plain string.
+- Preserve formatting when pasting RTF and HTML. Capture currently extracts the text.
 - Restore the previous clipboard after a paste-back; dedupe images by hash.
 - A size cap alongside the age-based retention.
-- Replace the fixed 80 ms sleep before the synthetic ⌘V with a wait on the target app activating.
-
-## Hotkeys
-
-- Surface a failed registration (another app owns the chord) instead of showing it as bound.
-- Check against system shortcuts via `CopySymbolicHotKeys` before recording.
 
 ## Key remapping
 
@@ -136,6 +135,10 @@ in Rectangle prevents the re-fit or undoes it, and its maintainer calls it a mac
   Dock looks like what clears it. Chrome and OpenCode stayed short until re-placed by hand.
 - Unknown: whether a reveal always clears it, and whether the trigger needs the click or only the
   pointer in the Dock's zone at activation.
+- Recovery records the requested and observed window frames and the Accessibility status on a
+  failed read. Check the next live episode for a transient failure, a clamped height, or a first
+  snapshot taken after the shrink. A window already short at the first observation still needs
+  an earlier tile watch to supply its full height.
 - Running: `DockReservationMonitor` records every `didChangeScreenParameters`, `visibleFrame`
   change, Dock reveal, app switch, space change and bottom-edge shrink to the unified log, and
   Settings › Window Management › Dock log › Save… exports the last three days to a file; see

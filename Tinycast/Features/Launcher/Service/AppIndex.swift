@@ -72,6 +72,8 @@ struct AppEntry: Identifiable, Hashable, Sendable {
     var iconStamp: Int = 0
     /// When it landed on disk, so a fresh install can be suggested before its first open.
     var installedAt: Date?
+    var installationPath: String?
+    var otherInstallations: [URL] = []
     /// The searchable form of every field above, built at publish by `buildSearchProfile`.
     var search = SearchProfile.unnamed
 
@@ -372,6 +374,17 @@ final class AppIndex {
             .first { Self.isInstalled(at: $0) }
     }
 
+    func hasOtherInstallation(of app: AppEntry) -> Bool {
+        guard let bundleID = app.bundleID else { return false }
+        let target = AppLauncher.installationPath(app.url)
+        let registered = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID)
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .compactMap(\.bundleURL)
+        return (app.otherInstallations + registered + running).contains {
+            AppLauncher.installationPath($0) != target && Self.isInstalled(at: $0)
+        }
+    }
+
     func removeUninstalledAliases() {
         let missing = aliases.aliases.keys.filter { key in
             if key.hasPrefix("/") {
@@ -405,6 +418,7 @@ final class AppIndex {
                 // Dedup by bundle id; the first scope wins, but a renamed copy lends its name.
                 if let bundleID, let first = indexByBundleID[bundleID] {
                     result[first].addAlternateTitle(fileName)
+                    result[first].otherInstallations.append(url)
                     continue
                 }
 
@@ -421,6 +435,7 @@ final class AppIndex {
                     keywords: declared, iconStamp: FileIconStamp.value(for: url),
                     installedAt: try? url.resourceValues(forKeys: [.addedToDirectoryDateKey])
                         .addedToDirectoryDate)
+                entry.installationPath = AppLauncher.installationPath(url)
                 entry.addAlternateTitle(fileName)
                 if let bundleID { indexByBundleID[bundleID] = result.count }
                 result.append(entry)

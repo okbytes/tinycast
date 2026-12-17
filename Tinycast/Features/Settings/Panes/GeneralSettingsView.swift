@@ -138,6 +138,19 @@ struct GeneralSettingsView: View {
                     SettingsRowTitle(.generalHyperKey, "Meh Key")
                     Text(mehSubtitle)
                 }
+
+                if settings.hyperKey != .none || settings.mehKey != .none {
+                    if settings.hyperKey == settings.mehKey {
+                        Text("Hyper and Meh use the same key. Only Hyper will work.")
+                            .foregroundStyle(.orange)
+                    }
+                    ForEach(HyperKeyPhysicalKey.allCases.filter { $0 == settings.hyperKey || $0 == settings.mehKey }) { key in
+                        if let warning = core.hotKeys.remappedKeyConflict(key) {
+                            Text(warning).foregroundStyle(.orange)
+                        }
+                    }
+                    KeyboardDiagnostics(manager: keyRemap)
+                }
             } header: {
                 SettingsSectionHeader(.generalHyperKey)
             }
@@ -210,6 +223,64 @@ struct GeneralSettingsView: View {
     }
 }
 
+private struct KeyboardDiagnostics: View {
+    let manager: KeyRemapManager
+
+    var body: some View {
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                LabeledContent("Active keyboard", value: activeKeyboard)
+                LabeledContent("Last driver reply") {
+                    if let date = manager.report?.lastDriverReply {
+                        Text(date.formatted(date: .abbreviated, time: .standard)).monospacedDigit()
+                    } else {
+                        Text("No reply yet")
+                    }
+                }
+                LabeledContent("Last release", value: releaseReason)
+                HStack {
+                    Text("Restarting briefly releases the built-in keyboard and reconnects the driver.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Restart Remapping") { manager.restartRemapping() }
+                        .disabled(manager.isRestarting)
+                }
+            }
+            .padding(.vertical, Theme.Spacing.sm)
+        } label: {
+            HStack {
+                SettingsRowTitle(.generalHyperKey, "Keyboard Diagnostics")
+                Spacer()
+                switch manager.status {
+                case .active: Text("Active").foregroundStyle(.green)
+                case .starting: Text("Connecting…").foregroundStyle(.secondary)
+                default: Text("Inactive").foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var activeKeyboard: String {
+        guard manager.status == .active, let names = manager.report?.keyboardNames, !names.isEmpty else {
+            return "None"
+        }
+        return names.joined(separator: ", ")
+    }
+
+    private var releaseReason: String {
+        switch manager.report?.lastRelease {
+        case nil: "None this session"
+        case .sessionEnded: "Remapping session ended"
+        case .deviceRemoved: "Keyboard disconnected"
+        case .disconnected: "Driver disconnected"
+        case .timedOut: "Driver stopped responding"
+        case .notReady: "Virtual keyboard unavailable"
+        case .restarted: "Manual restart"
+        case .replaced: "Helper updated"
+        }
+    }
+}
 
 /// What still stands between a bound key and a working remap, with the button that fixes it.
 private struct KeyRemapStatusRow: View {

@@ -15,6 +15,8 @@ final class RemapWorker {
     private var engine: KeyRemapEngine?
     private var configuration = KeyRemapConfiguration.off
     private var generation: UInt64 = 0
+    private var lastRelease: KeyRemapHelperInterface.ReleaseReason?
+    private var restartID: UUID?
     private var lastSeizeAttempt: TimeInterval = -.infinity
     private var idleSince: TimeInterval?
     private var lastAccessCheck: TimeInterval = -.infinity
@@ -48,11 +50,16 @@ final class RemapWorker {
         let now = ProcessInfo.processInfo.systemUptime
         mailbox.lastTick.store(clock_gettime_nsec_np(CLOCK_UPTIME_RAW), ordering: .relaxed)
         client.tick(at: now)
-        if seizer.takeRemoval() { releaseKeyboard() }
+        if seizer.takeRemoval() { releaseKeyboard(.deviceRemoved) }
         var needsReconcile = client.takeChange()
         if let update = mailbox.desired(after: generation) {
             generation = update.generation
             configuration = update.configuration
+            if let request = update.restartID {
+                restartID = request
+                releaseKeyboard(.restarted)
+                client.reconnect()
+            }
             needsReconcile = true
         }
         if needsReconcile || (wantsKeyboard && !seizer.isSeized) { reconcile() }
@@ -93,7 +100,15 @@ final class RemapWorker {
     private func reconcile() {
         defer { publishStatus() }
         guard wantsKeyboard else {
-            releaseKeyboard()
+            if configuration.bindings.isEmpty {
+                releaseKeyboard(.sessionEnded)
+            } else if client.timedOut {
+                releaseKeyboard(.timedOut)
+            } else if !client.isConnected {
+                releaseKeyboard(.disconnected)
+            } else {
+                releaseKeyboard(.notReady)
+            }
             return
         }
         if seizer.isSeized {
@@ -114,10 +129,11 @@ final class RemapWorker {
     }
 
     /// Hands the physical keyboard back first, then lifts whatever the virtual one still holds.
-    private func releaseKeyboard() {
+    private func releaseKeyboard(_ reason: KeyRemapHelperInterface.ReleaseReason) {
         guard seizer.isSeized || engine != nil else { return }
         mailbox.isSeized.store(true, ordering: .relaxed)
         seizer.release()
+        lastRelease = reason
         if let reports = engine?.releaseAll() { post(reports) }
         client.reset()
         engine = nil
@@ -131,7 +147,7 @@ final class RemapWorker {
     private func exitIfIdleOrReplaced(at now: TimeInterval) {
         if Self.executableIdentity() != launchedExecutable {
             logger.info("the helper was replaced; exiting so launchd starts the new one")
-            releaseKeyboard()
+            releaseKeyboard(.replaced)
             exit(EXIT_SUCCESS)
         }
         guard configuration.bindings.isEmpty, !seizer.isSeized else {
@@ -158,6 +174,10 @@ final class RemapWorker {
     private func publishStatus() {
         mailbox.publish(
             KeyRemapHelperInterface.Status(
+                keyboardNames: seizer.keyboardNames,
+                lastDriverReply: client.lastDriverReply,
+                lastRelease: lastRelease,
+                restartID: restartID,
                 driverInstalled: VirtualHIDClient.isDriverInstalled,
                 daemonReachable: client.isConnected,
                 driverActivated: client.statuses[.driverActivated] == true,

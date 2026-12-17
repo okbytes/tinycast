@@ -6,6 +6,8 @@ struct PathFacts: Hashable, Sendable {
     var exists = true
     /// Never followed: sizing through one could walk the whole disk.
     var isSymbolicLink = false
+    var isDirectory = false
+    var isWritable = true
     var volumeIsReadOnly = false
     /// `SF_RESTRICTED` / `SF_IMMUTABLE` — SIP.
     var isSystemRestricted = false
@@ -32,6 +34,8 @@ enum UninstallProtection: String, Hashable, Sendable, CaseIterable {
     case notOwned
     case needsFullDiskAccess
     case parentNotWritable
+    case directoryNotWritable
+    case sharedInstallation
     case missing
 
     var isRemovable: Bool { self == .removable }
@@ -50,6 +54,10 @@ enum UninstallProtection: String, Hashable, Sendable, CaseIterable {
         case .needsFullDiskAccess:
             return "Needs Full Disk Access, which Tinycast doesn’t request. "
                 + "Grant it in System Settings › Privacy & Security to include this item."
+        case .directoryNotWritable:
+            return "You don’t have permission to write to this folder."
+        case .sharedInstallation:
+            return "Another installation of this app may use this item."
         case .parentNotWritable:
             return "Its enclosing folder isn’t writable by you, and Tinycast never asks for an "
                 + "administrator password."
@@ -72,6 +80,7 @@ enum UninstallProtectionRules {
         }
         // Trashing renames out of the parent, so its write bit decides, not the item's owner.
         if !facts.parentIsWritable { return .parentNotWritable }
+        if facts.isDirectory, !facts.isSymbolicLink, !facts.isWritable { return .directoryNotWritable }
         // The one case where ownership does decide: a sticky parent lets only an owner unlink.
         if facts.parentIsSticky, !facts.isOwnedByCurrentUser { return .notOwned }
         return .removable

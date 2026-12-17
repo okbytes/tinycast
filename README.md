@@ -28,7 +28,7 @@ source, and staying that way.
 - **Per-app hotkeys** — bind a key to an app; press it to focus the app, launching it if needed.
 - **Dictionary** — look a word up with the Define Word command, read from the Mac's own dictionaries.
 - **Clipboard history** — text and images, searchable, pasted back into the app you were using.
-- **Calculator** — do math, unit, live currency and crypto conversions inline, right in the palette.
+- **Calculator** — do math, unit, daily currency and crypto conversions inline, right in the palette.
 - **Command folder** — scripts and link files in a folder become launcher commands, with aliases and
   global hotkeys.
 - **Window management** — Rectangle-style actions: Half and Quarter, which cycle on repeat,
@@ -55,9 +55,9 @@ are in [docs/signing.md](docs/signing.md); a Dev build from the checkout is
 
 ## Permissions
 
-**Accessibility** — needed when Tinycast pastes text into another app. You're prompted when you
-first use a feature that needs it; grant access in **System Settings → Privacy & Security →
-Accessibility**.
+Tinycast needs **Accessibility** to paste into another app or move its windows. Check
+**Settings → Permissions** to see whether macOS allows all apps or only selected ones. Keyboard
+remapping has separate [driver and Input Monitoring requirements](docs/features/key-remap.md).
 
 ## Using it
 
@@ -65,6 +65,12 @@ Accessibility**.
 2. Press it anywhere → the palette floats in. Type to filter, **↵** to launch.
 3. **Tab** switches between Apps and Clipboard; **↑/↓** move, **Esc** dismisses.
 4. **Settings → Applications** or **Commands** — record a global shortcut for any row.
+
+In Clipboard History, **⌘E** edits a text entry and **⌘Y** opens Quick Look for an image or
+supported file. A copied screenshot includes a temporary file URL for terminals that accept paths.
+
+Try `3 kg plus 500 g`, `what is 20% of 50?` or `120 split 4 ways` in the launcher.
+Currency answers include the date of the rates and a refresh button.
 
 ## Building from source
 

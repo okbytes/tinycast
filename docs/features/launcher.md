@@ -440,6 +440,11 @@ message rather than a per-action icon, since the message already names the state
 their own confirmation, such as Show Desktop, Hide Others,
 Quit All and the power actions, return nothing.
 
+The appearance toggle asks System Events to read the new dark-mode state before confirming.
+Finder’s hidden-files switch and Stage Manager use Core Foundation to read the preference.
+An absent key starts off. A value macOS cannot interpret as a boolean stops the toggle. Both
+actions verify the saved preference before reporting success.
+
 **Nothing-to-do is an outcome, not a failure.** Empty Trash asks Finder for `count items of trash`
 first and reports `Trash Is Already Empty`, because Finder raises an error when told to empty an empty
 Trash. The count deliberately goes through Finder instead of reading `~/.Trash` directly: that folder
@@ -559,10 +564,9 @@ else that takes an app. `AppEntry.canDragOut` — `KindDescriptor.canDragOut`, t
 alone — is the one rule: a shortcut dropped on another app opens nothing there,
 and every new kind has to say so to build.
 
-The list has **one** press catcher (`listPressCatcher` from `DesignSystem/Interaction/RowClick.swift`),
-not one per row: every row and the lead card publish their frame with `reportRowFrame`, and a press
-resolves the row under the point from those frames (`LauncherList.press(at:)`). It serves the left
-press, the right-click and the drag-out alike, where a row used to carry two AppKit views for them —
+The app rows publish their frames to one `listPressCatcher`. The lead card handles its own clicks
+so the exchange-rate button can refresh independently of the copy action. `LauncherList.press(at:)`
+resolves app clicks, right-clicks and drag-outs. The old per-row AppKit views were
 measured at ~13% of a keystroke's CPU, since every one of them was updated and laid out again on each
 result change. A launcher click launches rather than
 selects, so the press **activates on the release** — the one moment a press is known not to have
@@ -574,28 +578,25 @@ drop hides the palette through `PaletteCoordinator.dragLanded()`.
 
 ## Quitting and restarting apps
 
-`RunningAppsMonitor` (live from `NSWorkspace` launch/terminate notifications) drives both the row's
-running dot and the availability of the running-only actions:
+`RunningAppsMonitor` observes `NSWorkspace` launch and termination events. The running dot,
+app launch, quit and restart actions use the selected installation’s resolved path. A second
+copy with the same bundle identifier can keep running independently.
 
 - **Quit Application** — a row of an app's ⌘K Actions menu, shown only while that app is
   running, also bound to **⌃⇧Q** on the selected row. The chord guard mirrors the menu row's
   condition (an `.application` entry that `RunningAppsMonitor` reports running) so the key never
   swallows a press it won't act on, and it's skipped in the compact bar, which shows no selection.
-  `AppLauncher.quit(bundleID:)` terminates every instance of the bundle and reports whether
+  `AppLauncher.quit(at:)` asks every instance at that path to quit and reports whether
   anything was running; the palette only dismisses when something was, and it restores focus unless
   the app it just quit _was_ `previousApp`.
 - **Force Quit Application** — the row below it and **⌃⌥⇧Q**, on the same guard and
-  the same dismissal. `AppLauncher.quit(bundleID:force:)` sends `forceTerminate()` instead, so the
+  the same dismissal. `AppLauncher.quit(at:force:)` sends `forceTerminate()` instead, so the
   app gets no chance to save or refuse.
 - **Restart Application** — the row above Quit and **⌘R**, on the same guard: all three chords resolve
   their target through `LauncherScreen.runningApplication(at:)`, the single place that condition
-  lives. `AppLauncher.restart(bundleID:url:)` snapshots the running instances, subscribes to
-  `NSWorkspace.DidTerminateApplicationMessage` _before_ terminating so an instance that exits at
-  once can't outrun the wait, then reopens the bundle once every snapshotted PID has gone. The wait
-  is bounded by a five-second grace: a quit an app refuses, or one sitting behind a save sheet the
-  user leaves standing, relaunches nothing and leaves that app running. The palette dismisses the
-  moment the quit is asked for and never restores focus — either the relaunch takes it, or the app
-  that refused the quit is the one asking for it.
+  lives. `AppLauncher.restart(at:)` waits up to five seconds for all matching instances to exit.
+  A refusal, an open save sheet or a relaunch prevents a second launch.
+
 - **Quit All Applications** a system action. `AppLauncher.quitAllTargets()` is the
   policy (every `.regular` app except Finder — `terminate()` only relaunches it — and Tinycast,
   excluded by PID because Settings temporarily flips it to `.regular`). `SystemActionCoordinator.quitAllApps()`

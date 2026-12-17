@@ -42,7 +42,7 @@ final class CameraCoordinator {
         // The camera goes with the panel, not before it: tearing it down mid-fade blanks the feed.
         closing.fadeOut(duration: Theme.Duration.exit) { [weak self] in
             // Unless a panel raised inside the fade already owns the camera.
-            guard let self, !opening else { return }
+            guard let self, !opening, panel == nil else { return }
             session.stop()
         }
     }
@@ -53,10 +53,11 @@ final class CameraCoordinator {
 
     /// The panel goes with the shot: the command is done, and the camera light goes out with it.
     func takePhoto() {
-        guard case .live = feed else { return }
+        guard case .live = feed, let shooting = panel else { return }
         let mirrored = mirrored
         Task {
             let png = await session.capturePhoto(mirrored: mirrored)
+            guard panel === shooting else { return }
             close()
             guard let png else {
                 core.showMessage("Couldn't take the photo", tone: .danger)

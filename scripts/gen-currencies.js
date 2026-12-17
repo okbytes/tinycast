@@ -4,32 +4,18 @@
 // Usage: bun scripts/gen-currencies.js [rates.json cldr-currencies.json cldr-currency-data.json]
 // Downloads the sources when paths aren't given. Run occasionally, commit the output.
 //
-// Three sources, joined on the ISO code:
-//   - The fiat rate feed decides *which* currencies exist — the same feed CurrencyRateStore pulls
-//     rates from, so the table can never list a currency the app can't price.
-//   - CLDR's supplemental currency data decides which of those are still *in use*. The feed carries
-//     no retirement dates and happily quotes codes their countries abandoned years ago.
-//   - CLDR's `en` numbers data decides what humans *call* them: display name, currency sign, and the
-//     singular/plural noun. Read from the pinned cldr-json checkout rather than the host's `Intl`,
-//     whose output shifts with the local ICU version and would make this file unreproducible.
-//
-// Only unambiguous data is emitted. A sign or noun claimed by more than one currency is left out
-// and decided by hand in CalcCurrency.swift, because picking one is a product call, not a lookup.
-// Crypto is hand-written in CalcCurrency.swift too — no standards body names it.
+// CLDR distinguishes fiat codes from the coins in the shared USD snapshot.
 "use strict";
 
 const fs = require("fs");
 const path = require("path");
 
-const RATES = "https://backend.raycast.com/api/v1/currencies";
+const RATES = "https://latest.currency-api.pages.dev/v1/currencies/usd.min.json";
 const CLDR = "https://raw.githubusercontent.com/unicode-org/cldr-json/main/cldr-json";
 const CLDR_NAMES = `${CLDR}/cldr-numbers-full/main/en/currencies.json`;
 const CLDR_CURRENCY_DATA = `${CLDR}/cldr-core/supplemental/currencyData.json`;
 
-// The feed serves ~170 codes and ~159 survive the filter; well below that is a bad response.
 const MIN_EXPECTED = 150;
-// The crypto table in CalcCurrency.swift owns this one, and prices it from the dedicated feed.
-const CRYPTO_OWNED = new Set(["BTC"]);
 // CLDR carries no name for the Crown Dependencies' pounds, and the feed supplies no names at all.
 const UNNAMED = { GGP: "Guernsey Pound", IMP: "Isle of Man Pound", JEP: "Jersey Pound" };
 
@@ -99,29 +85,22 @@ async function main() {
   const feed = await load(RATES, process.argv[2]);
   const cldr = await load(CLDR_NAMES, process.argv[3]);
   const supplemental = await load(CLDR_CURRENCY_DATA, process.argv[4]);
-  const base = feed?.source;
-  const quotes = feed?.quotes;
-  // An error body arrives with HTTP 200, so the flag is the only thing that says the table is real.
-  if (feed?.success !== true) throw new Error("the rate feed reported failure");
-  if (!base || !quotes || typeof quotes !== "object")
-    throw new Error("unexpected feed shape: source/quotes missing");
+  const quotes = feed?.usd;
+  const asOf = feed?.date;
+  if (quotes?.usd !== 1 || !/^\d{4}-\d{2}-\d{2}$/.test(asOf))
+    throw new Error("expected a dated USD rate table");
   const names = cldr?.main?.en?.numbers?.currencies;
   if (!names) throw new Error("unexpected CLDR shape: main.en.numbers.currencies missing");
   if (!supplemental?.supplemental?.currencyData?.region)
     throw new Error("unexpected CLDR shape: supplemental.currencyData.region missing");
 
-  // Quotes are keyed "<base><code>" and omit the base's own row, so it has to be added back.
-  const quoted = new Set([base]);
-  for (const pair of Object.keys(quotes)) {
-    if (pair.length === 6 && pair.startsWith(base)) quoted.add(pair.slice(3));
-  }
-
+  const quoted = Object.entries(quotes)
+    .filter(([, rate]) => Number.isFinite(rate) && rate > 0)
+    .map(([code]) => code.toUpperCase())
+    .filter((code) => /^[A-Z]{3}$/.test(code) && (names[code] || UNNAMED[code]));
   const stillInUse = inUse(supplemental.supplemental.currencyData);
-  const codes = [...quoted]
-    .filter((code) => /^[A-Z]{3}$/.test(code) && !CRYPTO_OWNED.has(code) && stillInUse(code))
-    .sort();
-  const retired = quoted.size - CRYPTO_OWNED.size - codes.length;
-  const asOf = new Date((feed.timestamp || Date.now() / 1000) * 1000).toISOString().slice(0, 10);
+  const codes = quoted.filter(stillInUse).sort();
+  const retired = quoted.length - codes.length;
   if (codes.length < MIN_EXPECTED) throw new Error(`suspiciously few currencies: ${codes.length}`);
 
   const signClaims = new Map();

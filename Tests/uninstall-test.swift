@@ -439,6 +439,15 @@ struct UninstallTests {
         }
 
         expect(
+            classify(PathFacts(path: "/Applications/Locked.app", isDirectory: true, isWritable: false))
+                == .directoryNotWritable, "a protected app cannot be trashed even with a writable parent")
+        expect(
+            classify(PathFacts(path: "/tmp/file", isWritable: false)) == .removable,
+            "read-only files can still be renamed")
+        expect(
+            classify(PathFacts(path: "/tmp/link", isSymbolicLink: true, isDirectory: true, isWritable: false))
+                == .removable, "symlinks ignore the destination's permissions")
+        expect(
             classify(PathFacts(path: "/Applications/Test App.app")) == .removable,
             "an ordinary user-owned app is removable")
         expect(
@@ -534,6 +543,14 @@ struct UninstallTests {
         let target = UninstallTarget(
             bundleURL: URL(fileURLWithPath: "/Applications/Test App.app"),
             bundleID: "com.foo.Bar", displayName: "Test App", bundleName: nil)
+        var duplicate = UninstallPlan(
+            target: target,
+            candidates: [candidate("/bundle", evidence: .bundle), candidate("/shared"),
+                candidate("/locked", protection: .userLocked)],
+            isTargetRunning: false)
+        duplicate.protectSharedData()
+        expect(duplicate.defaultSelection.checked == ["/bundle"], "another install keeps shared files")
+        expect(duplicate.candidates[2].protection == .userLocked, "original protections survive")
         let free = candidate("/a", bytes: 10)
         let locked = candidate("/b", protection: .systemProtected, bytes: 20)
         let named = candidate("/c", evidence: .displayName, bytes: 40)

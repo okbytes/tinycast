@@ -2,9 +2,14 @@ import Foundation
 
 struct CalcExpressionParser {
     static func scalar(_ tokens: [CalcToken]) -> Double? {
-        var parser = CalcExpressionParser(tokens: tokens, rates: nil)
-        guard let value = parser.parse(), case .scalar = value.kind, !value.isBoolean else { return nil }
+        guard let value = value(tokens), case .scalar = value.kind else { return nil }
         return value.effective
+    }
+
+    static func value(_ tokens: [CalcToken]) -> CalcValue? {
+        var parser = CalcExpressionParser(tokens: tokens, rates: nil)
+        guard let value = parser.parse(), !value.isBoolean else { return nil }
+        return value
     }
 
     let tokens: [CalcToken]

@@ -249,10 +249,16 @@ zero background timers when none stand. When a bottom reservation appears, it no
 on-screen layer-0 windows touching the display's bottom Dock band (`touchesBottomDockZone`) and
 polls every 2 s only while that reservation lasts. Windows shortened without a pointer drag on the
 window (excluding held watches) are remembered and restored once their display's reservation clears,
-waiting for mouse-up plus the 500 ms settle and 1.2 s verification pass. Each shortened window is
-matched by its live on-screen frame; one that is off-Space, minimized or hidden stays passive until
-its Space or app returns (expiring after 10 minutes), while one closed or moved by hand is dropped.
-Each put-back is logged.
+waiting for mouse-up plus the 500 ms settle and 1.2 s verification pass. The guard checks the live PID, WindowServer number and
+frame before acting. It looks up the private `_AXUIElementGetWindow` symbol at runtime. If the
+symbol is absent, only a unique frame match within the target app is eligible. Off-Space, minimized
+or hidden windows stay passive until their Space or app returns, expiring after ten minutes.
+
+Background recovery checks access to the target without prompting. A transient Accessibility read
+failure (`cannotComplete` or `failure`) can use the next verification pass once. Denials and lost
+identities stop the attempt. The log includes the failed attribute and status, or the starting,
+requested and observed frames and whether the result matched. This cannot reconstruct the original
+height of an unwatched window that had already shrunk when first observed.
 
 The mover releases a window before every write and syncs episode frames afterwards, so the size →
 position → size sequence never reads as a shrink, and the guard drops a quit app's windows with the
@@ -325,7 +331,8 @@ every command × screen × preferences × step × degenerate window frame checki
 output, negative dimensions, off-screen results, non-determinism and drift on repeat.
 
 Everything runs headless because the layer is pure. `WindowMover` is not compiled into the harness
-and has no automated coverage — the AX path needs manual verification, particularly:
+and needs manual verification. `dock-recovery-test` covers ambiguous matches and the retry limit.
+Check the following on a Mac with a real target window.
 
 1. A non-resizable window (System Information) must fail silently, left untouched rather than
    half-moved.

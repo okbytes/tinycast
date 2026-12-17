@@ -172,6 +172,9 @@ preference lands on `.disabled` and `.today` rather than fighting them. `MenuBar
 `.disabled` is the one switch that takes the item out of the menu bar, and a second one would only
 disagree with it.
 
+A reload timestamps the attempt before checking access. With no grant, the normal ten-minute
+freshness interval still applies. Explicit requests can refresh access immediately.
+
 `CalendarStore.access` is a snapshot, refreshed on `start`, on every `reload` and after a request —
 TCC announces nothing when a grant changes in Settings. `refreshAccess()` is why anything that acts on
 `access` outside those three re-reads first: the enable path, so its guard cannot bounce off a stale

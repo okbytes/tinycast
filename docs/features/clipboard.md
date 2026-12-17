@@ -22,8 +22,8 @@
 - **Paste Sequentially never promotes, and its walk is frozen at the first press.** `PasteSequence`
   keeps every entry's id, newest first, and resolves each against the live history, so a promotion
   cannot repeat or skip an entry and a deleted one is passed over rather than pasted.
-- **`Model/ClipboardStore.swift` keeps to Foundation plus SQLite3 and no other app source**, so
-  `clipboard-test` can compile it standalone. It uses `isolated deinit` for its SQLite teardown.
+- `Model/ClipboardStore.swift` uses Foundation, SQLite3 and the Foundation-only `ImageDerivative`
+  helper. The store uses `isolated deinit` to close SQLite.
 - A database that cannot be opened is deleted and recreated. That is sound because a history is
   captured rather than authored, and there is no UI for an unavailable clipboard. It is **not** a
   licence to treat the file as disposable: it lives in Application Support precisely because nothing
@@ -51,6 +51,17 @@
   `ClipboardTextHelper` per item and reaps it, which is the whole reason Vision's and PDFKit's
   allocations do not accumulate in Tinycast. The helper is handed a path and answers with text.
 
+## Editing and previewing
+
+**Edit Entry** (⌘E) opens a plain-text editor for the selected text clip. Return inserts a line,
+⌘Return saves and Escape cancels. Saving updates the same row and its search index, preserves its
+source and pin, and copies the edit. The list keeps that entry selected, clearing a filter or query
+if necessary. Deleted entries stay deleted. Blank text and edits over 32,000 characters are rejected.
+
+**Quick Look** (⌘Y) toggles a preview for an image or a supported file. `QuickLookPolicy` filters
+file types. The panel closes when the selection changes or the palette closes, and moving focus
+between the two panels keeps the palette open.
+
 ## Poll-based capture
 
 **A file URL is read before the text**, because that is the whole of the bug this ordering fixes:
@@ -59,6 +70,11 @@ text-first poller records `IMG_1234.png` as prose. The read sits after the `inte
 sensitive-type guards, which stay unconditional — a secret must never be recorded whatever shape it
 arrives in. A bare screenshot carries no file URL and still falls through to the `.png`/`.tiff`
 branch untouched.
+
+With inline pixels present, the source app’s own sandbox container counts as temporary storage.
+If the board supplies no usable file, plain text or image, capture can extract text from RTF or
+UTF-8 HTML up to 256 KiB. The HTML reader skips scripts and styles, blocks external entities and
+does no web rendering. Captured entries contain plain text.
 
 `ClipboardManager.fileURLs(on:volatileRoots:)` takes both the pasteboard and the roots as
 parameters, so `pasteboard-test` can drive an `NSPasteboard.withUniqueName()` and its own scratch
@@ -90,8 +106,9 @@ who turns the feature off can still erase what it kept.
 ## Store
 
 `ClipboardStore` is SQLite-backed: rows plus a trigram FTS5 index in `clipboard.sqlite3`, with image
-blobs as loose PNG files, all under `~/Library/Application Support/<bundle-id>/`. The newest 1000 rows
-are mirrored in the observable `items` window; FTS search reaches older rows.
+blobs as loose PNG files, all under `~/Library/Application Support/<bundle-id>/`. The `items` window trims
+after each file in a batch, keeping up to 1,000 rows plus any pins that prevent further trimming.
+FTS search reaches older rows.
 
 **Application Support, not Caches.** `~/Library/Caches` is excluded from Time Machine and the system
 may reclaim it at any time without telling the app, so a history kept there survives neither a restore
@@ -102,7 +119,15 @@ in-memory history).
 
 Image capture (TIFF→PNG re-encode + blob write) runs off the main actor via detached tasks; row
 inserts, original-text search, and pruning stay on the main actor.
-Image copy uses Foundation’s `mappedIfSafe` hint before publishing the original PNG and marker.
+Clear and close both invalidate pending captures. A late write removes its blob without publishing a row.
+Image copy publishes the original PNG, a file URL and the private marker together, so compatible
+terminals can accept a path and image editors can use pixels. The path lasts only as long as the
+image in history. Save a separate copy for permanent use.
+
+For large images owned by Tinycast, `ClipboardTextHelper` creates 256 px and 1,080 px PNGs on
+demand under `.thumbnails`. Decoding falls back to the original if a copy fails. One queue orders
+generation and removal. Deleting the original schedules deletion of both copies, and a sweep at
+load removes orphans. Referenced files never get sidecars.
 
 **A backup reads the whole table, not `items`.** `forEachStoredItem(inDatabaseAt:)` is `nonisolated`
 and opens a second connection, because the resident window stops at 1000 rows while the table is
@@ -359,7 +384,7 @@ visible change.
 
 Paste and Keep Window Open (⌥↵) does not promote any entry. The rows hold still under the
 selection, so ↓ then ⌥↵ pastes a run of entries in order. `Paster.write` therefore only writes the
-pasteboard; `paste` and `copy` promote after it, and `pasteInPlace` does not.
+pasteboard. Normal paste and copy promote the entry. Keeping the window open skips promotion.
 
 `PinSlots` (`Clipboard/Model/PinSlots.swift`) gives the visible Pinned block ten palette slots:
 **⌘1…⌘9 then ⌘0**. A slot uses the current query and type filter, so its first entry is the first
@@ -477,7 +502,7 @@ session begins.
 ## Paste Sequentially
 
 A command, so it is bound in Settings ▸ Clipboard like any other. Each press pastes the next older
-entry — text, image or file — into `PaletteCoordinator.targetApp` through `Paster.pasteInPlace`:
+entry — text, image or file — into `PaletteCoordinator.targetApp` through `Paster.pasteContents` with `.inPlace`.
 ⌘V goes to that app's pid, and nothing is activated or promoted. An image or file gone from disk
 writes nothing, so the same press moves on to the next entry.
 
@@ -491,7 +516,10 @@ same; either starts the walk over from the newest entry. Past the oldest entry a
 **Nothing left to paste** rather than wrapping. The pasteboard keeps the last entry pasted, as after
 any other Tinycast paste.
 
+A blocked delivery leaves the entry on the clipboard and retries the same position on the next
+press if the clipboard is unchanged. A posted keystroke cannot confirm insertion in the target app.
+
 **A press within `PasteSequence.settleInterval` (0.25s) of the last paste is dropped, not queued.**
-`pasteInPlace` writes the pasteboard at once and posts ⌘V 50ms later, and the target reads the
+The command writes the pasteboard and waits 50 ms before sending ⌘V. The target reads the
 pasteboard only when it handles that ⌘V. A press inside that gap would swap the pasteboard first:
 one entry pasted twice, another skipped. A queue would replay a held shortcut as a burst.

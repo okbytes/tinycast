@@ -45,6 +45,10 @@ struct PaletteShortcutTests {
             resolve("c", command: true, shift: true, option: true, control: true), nil,
             "no second modifier makes ⌘C a row chord")
 
+        expect(resolve("e", command: true), .editEntry, "⌘E edits the selected text")
+        expect(resolve("y", command: true), .quickLook, "⌘Y previews the item")
+        expect(resolve("e", command: true, shift: true), nil, "a modified shortcut never edits")
+        expect(resolve("y", command: true, option: true), nil, "a modified shortcut never previews")
         expect(resolve("v", command: true), nil, "bare ⌘V stays with the search field")
         expect(resolve("t", command: true, shift: true), .copyText, "⇧⌘T copies an image's text")
         expect(resolve("t", command: true), nil, "bare ⌘T stays with the search field")
@@ -73,7 +77,7 @@ struct PaletteShortcutTests {
         expect(resolve("p", command: true), nil, "⌘P belongs to the header filter")
         expect(resolve("a"), nil, "typing is never a chord")
 
-        let expanded: [PaletteShortcut] = [.copyText, .hideFromSearch, .quit, .forceQuit, .restart]
+        let expanded: [PaletteShortcut] = [.copyText, .editEntry, .quickLook, .hideFromSearch, .quit, .forceQuit, .restart]
         let anywhere: [PaletteShortcut] = [
             .commandDelete, .delete, .deleteAll, .pin, .pinSlot(0), .copyCalculation
         ]
@@ -85,7 +89,7 @@ struct PaletteShortcutTests {
         }
 
         let closing: [PaletteShortcut] = [
-            .delete, .deleteAll, .copyText, .copyCalculation, .hideFromSearch
+            .delete, .deleteAll, .copyText, .copyCalculation, .hideFromSearch, .editEntry, .quickLook
         ]
         let leaving: [PaletteShortcut] = [
             .commandDelete, .quit, .forceQuit, .restart, .pin, .pinSlot(0)

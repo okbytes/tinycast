@@ -8,8 +8,6 @@ struct ShortcutRecorder: View {
     var isQuiet = false
 
     @Environment(HotKeyManager.self) private var hotKeys
-    /// Observed so a modifier-only binding surfaces its warning when the grant changes.
-    private var modifierTapMonitor: ModifierTapMonitor { hotKeys.modifierTapMonitor }
     @State private var hovered = false
 
     private var isRecording: Bool { hotKeys.recordingAction == action }
@@ -64,17 +62,21 @@ struct ShortcutRecorder: View {
 
     private func boundLabel(_ binding: HotKeyBinding) -> some View {
         HStack(spacing: Theme.Spacing.xs) {
-            // A modifier-only binding is dead without the grant, so say so where the binding is.
-            if binding.usesModifierTapMonitor, modifierTapMonitor.needsAccessibility {
-                Button {
-                    Permissions.openAccessibilitySettings()
-                } label: {
+            if let failure = hotKeys.registrationFailure(for: action) {
+                if binding.usesModifierTapMonitor {
+                    Button { Permissions.openInputMonitoringSettings() } label: {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open Input Monitoring settings")
+                    .help(failure)
+                } else {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
+                        .accessibilityLabel(failure)
+                        .help("\(failure). Click the shortcut to record another or retry.")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Open Accessibility settings")
-                .help("Modifier-only hotkeys need Accessibility access. Click to grant it.")
             }
             HStack(spacing: Theme.Spacing.xs) {
                 ForEach(Array(binding.recorderKeycaps.enumerated()), id: \.offset) { _, cap in

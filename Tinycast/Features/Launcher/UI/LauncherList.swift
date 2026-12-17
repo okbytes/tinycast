@@ -107,9 +107,8 @@ struct LauncherList: View {
                                 case .header(let title):
                                     SectionHeader(title: title, isFirst: row.id == rows.first?.id)
                                 case .card(let card):
-                                    LeadCardView(card: card, selected: cardSelected)
-                                        .contentShape(Rectangle())
-                                        .reportRowFrame(card.rowID, to: frames, in: Self.space)
+                                    LeadCardView(card: card, selected: cardSelected, onActivate: onActivateCard)
+                                        .onRightClick(perform: onCardActions)
                                         .padding(.bottom, Theme.Spacing.xs)
                                         .selectionFrame(cardSelected)
                                 case .app(let app):
@@ -124,7 +123,6 @@ struct LauncherList: View {
                                 }
                             }
                         }
-                        // One catcher for every row's click, right-click and drag-out.
                         .coordinateSpace(.named(Self.space))
                         .listPressCatcher(resolve: press(at:))
                         .padding(.horizontal, Theme.Spacing.md)
@@ -145,13 +143,8 @@ struct LauncherList: View {
 
     /// The row under a point in the list's space, as the press the one catcher performs for it.
     private func press(at point: CGPoint) -> RowPress? {
-        var ids = Set(results.map(\.id))
-        if let card { ids.insert(card.rowID) }
-        guard let id = frames.id(at: point, among: ids) else { return nil }
-        if let card, id == card.rowID {
-            return RowPress(
-                activation: .release, select: {}, activate: onActivateCard, actions: onCardActions)
-        }
+        // The card owns its clicks so Refresh never copies the answer.
+        guard let id = frames.id(at: point, among: Set(results.map(\.id))) else { return nil }
         guard let app = results.first(where: { $0.id == id }) else { return nil }
         return RowPress(
             activation: .release, select: {}, activate: { onActivate(app) },
@@ -171,13 +164,16 @@ struct LauncherList: View {
 private struct LeadCardView: View {
     let card: LauncherList.LeadCard
     let selected: Bool
+    let onActivate: () -> Void
 
     var body: some View {
         switch card {
         case .calc(let result):
-            CalculatorCard(result: result, selected: selected)
+            CalculatorCard(result: result, selected: selected, onActivate: onActivate)
         case .color(let color):
             ColorCard(color: color, selected: selected)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onActivate)
         }
     }
 }

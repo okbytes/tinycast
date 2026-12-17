@@ -25,6 +25,7 @@ struct PasteSequenceTests {
         clearedHistoryEndsTheWalk()
         ownPasteKeepsTheWalkGoing()
         newCopyEndsTheWalk()
+        retryOnlyTheBlockedEntry()
         pauseUnderTheTimeoutKeepsTheWalkGoing()
         pauseOfTheFullTimeoutEndsTheWalk()
         eachPasteRestartsTheTimeout()
@@ -33,6 +34,17 @@ struct PasteSequenceTests {
 
         print("\(passes)/\(passes + failures) passed")
         if failures > 0 { exit(1) }
+    }
+
+    static func retryOnlyTheBlockedEntry() {
+        var sequence = freshSequence()
+        _ = sequence.next(in: history)
+        sequence.recordPaste(changeCount: 9, at: start)
+        sequence.retryLastPaste(changeCount: 9)
+        expect(sequence.next(in: history)?.id == newest.id, "retry a blocked entry")
+        sequence.recordPaste(changeCount: 10, at: start)
+        sequence.retryLastPaste(changeCount: 9)
+        expect(sequence.next(in: history)?.id == image.id, "ignore a late failure")
     }
 
     static func walksEveryKindNewestFirst() {

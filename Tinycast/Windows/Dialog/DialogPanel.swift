@@ -9,6 +9,7 @@ final class DialogPanel: NSPanel {
     }
 
     var onKey: ((Key) -> Void)?
+    var editsText = false
 
     init(content: NSView, cornerRadius: CGFloat) {
         super.init(
@@ -41,14 +42,47 @@ final class DialogPanel: NSPanel {
             super.sendEvent(event)
             return
         }
+        if editsText, let editor = firstResponder as? NSTextView {
+            if editor.hasMarkedText() {
+                super.sendEvent(event)
+                return
+            }
+            if Self.editCommand(event, in: editor) { return }
+        }
         switch Int(event.keyCode) {
         case kVK_Escape:
             onKey(.cancel)
         case kVK_Return, kVK_ANSI_KeypadEnter:
-            onKey(.confirm)
+            if !editsText || event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command {
+                onKey(.confirm)
+            } else {
+                super.sendEvent(event)
+            }
         default:
             super.sendEvent(event)
         }
+    }
+
+    // The accessory app has no standard Edit menu to own these key equivalents.
+    private static func editCommand(_ event: NSEvent, in editor: NSTextView) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        guard flags == .command || flags == [.command, .shift] else { return false }
+        let key = ASCIIKeyboardLayout.character(for: event)?.lowercased()
+            ?? event.charactersIgnoringModifiers?.lowercased()
+        if flags.contains(.shift) {
+            guard key == "z" else { return false }
+            editor.undoManager?.redo()
+            return true
+        }
+        switch key {
+        case "a": editor.selectAll(nil)
+        case "c": editor.copy(nil)
+        case "v": editor.pasteAsPlainText(nil)
+        case "x": editor.cut(nil)
+        case "z": editor.undoManager?.undo()
+        default: return false
+        }
+        return true
     }
 
     override var canBecomeKey: Bool { true }
