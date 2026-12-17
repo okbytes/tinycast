@@ -34,8 +34,25 @@ function run([action, id, path]) {
 JXA
 }
 
+# Tinycast closes the command's output pipe when it quits.
+redirect_if_hosted() {
+    local parent=$PPID log="$HOME/Library/Logs/$BUNDLE_ID/install.log"
+    while [ "$parent" -gt 1 ]; do
+        if [ "$parent" -eq "$1" ]; then
+            mkdir -p "${log%/*}"
+            echo "▸ Continuing the update in $log"
+            exec >"$log" 2>&1
+            return
+        fi
+        parent=$(/bin/ps -p "$parent" -o ppid=) || break
+    done
+}
+
 quit_installed() {
     local pid remaining
+    pid=$(app_pid check)
+    [ -n "$pid" ] || return 0
+    redirect_if_hosted "$pid"
     pid=$(app_pid quit)
     [ -n "$pid" ] || return 0
     echo "▸ Waiting for Tinycast (PID $pid) to quit…"
@@ -52,7 +69,8 @@ quit_installed() {
 
 launch_installed() {
     local pid
-    open "$DEST"
+    pid=$(app_pid check)
+    [ -n "$pid" ] || open "$DEST"
     for _ in {1..50}; do
         pid=$(app_pid ready)
         if [ -n "$pid" ]; then
@@ -85,11 +103,15 @@ main() {
     fi
     version=$(plutil -extract CFBundleShortVersionString raw "$plist")
 
-    quit_installed
-    echo "▸ Installing $DEST"
-    mkdir -p "$HOME/Applications"
-    rm -rf "$DEST"
-    ditto "$app" "$DEST"
+    if [ -x "$DEST/Contents/MacOS/Tinycast" ] && diff -qr "$app" "$DEST" >/dev/null; then
+        echo "▸ Tinycast $version is already installed."
+    else
+        quit_installed
+        echo "▸ Installing $DEST"
+        mkdir -p "$HOME/Applications"
+        rm -rf "$DEST"
+        ditto "$app" "$DEST"
+    fi
     launch_installed "$version"
 }
 

@@ -49,6 +49,10 @@ Releases are notarized builds attached to this private repo's GitHub releases. O
 gh api repos/okbytes/tinycast/contents/scripts/install.sh -H "Accept: application/vnd.github.raw" | bash
 ```
 
+You can run this from a Tinycast command. If the installed files match the release, Tinycast
+keeps running. When Tinycast updates itself, the installer sends progress and errors to
+`~/Library/Logs/com.tinycast.app/install.log` before asking the app to quit.
+
 In a checkout, `./scripts/install.sh` does the same. Cutting a release and the one-time signing setup
 are in [docs/signing.md](docs/signing.md); a Dev build from the checkout is
 `./scripts/install-dev.sh` ([docs/development.md](docs/development.md)).
