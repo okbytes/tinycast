@@ -1,10 +1,5 @@
 #!/bin/bash
-# Install or update Tinycast from this repo's latest release, or from <tag>. Usage: install.sh [tag]
-#
-# Needs only `gh`, logged in to an account that can read the repo. On a Mac without a checkout:
-#   gh api repos/okbytes/tinycast/contents/scripts/install.sh \
-#     -H "Accept: application/vnd.github.raw" | bash -s [tag]
-# The install path is fixed because the Accessibility and Input Monitoring grants follow it.
+# Usage: ./scripts/install.sh [tag] or pipe this file from GitHub to bash -s [tag].
 set -euo pipefail
 
 REPO="okbytes/tinycast"
@@ -16,31 +11,87 @@ fail() {
     exit 1
 }
 
-command -v gh >/dev/null || fail "Install the GitHub CLI (brew install gh), then run: gh auth login"
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+# Target the installed app even when Launch Services knows about another copy.
+app_pid() {
+    /usr/bin/osascript -l JavaScript - "$1" "$BUNDLE_ID" "$DEST" <<'JXA'
+ObjC.import('AppKit')
+function run([action, id, path]) {
+    const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(id).js
+    if (!apps.length) return
+    const app = apps[0]
+    const target = $.NSURL.fileURLWithPathIsDirectory(path, true).URLByResolvingSymlinksInPath
+    if (apps.length !== 1) throw Error("Multiple copies of Tinycast are running. Quit them and retry.")
+    if (!app.bundleURL.URLByResolvingSymlinksInPath.isEqual(target)) {
+        throw Error("Quit the other copy at " + app.bundleURL.path.js + " and retry.")
+    }
+    const pid = app.processIdentifier
+    if (pid <= 0) throw Error("Cannot identify the running Tinycast process.")
+    if (action === 'quit' && !app.terminate && !app.terminated) {
+        throw Error("Could not quit Tinycast. Quit it from the menu bar and retry.")
+    }
+    if (action !== 'ready' || app.finishedLaunching) return pid
+}
+JXA
+}
 
-echo "▸ Downloading ${1:-the latest release}…"
-gh release download ${1:+"$1"} --repo "$REPO" --pattern 'Tinycast-*.zip' --dir "$WORK"
-ditto -x -k "$WORK"/Tinycast-*.zip "$WORK"
-APP="$WORK/Tinycast.app"
-spctl --assess --type execute "$APP" || fail "The download is not a notarized build."
-VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
-    "$APP/Contents/Info.plist")"
-
-if pgrep -qf "$DEST/Contents/MacOS/"; then
-    echo "▸ Quitting the running copy…"
-    osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
-    for _ in $(seq 1 50); do
-        pgrep -qf "$DEST/Contents/MacOS/" || break
+quit_installed() {
+    local pid remaining
+    pid=$(app_pid quit)
+    [ -n "$pid" ] || return 0
+    echo "▸ Waiting for Tinycast (PID $pid) to quit…"
+    for _ in {1..50}; do
+        kill -0 "$pid" 2>/dev/null || break
         sleep 0.1
     done
-    pkill -f "$DEST/Contents/MacOS/" 2>/dev/null || true
-fi
+    if kill -0 "$pid" 2>/dev/null; then
+        fail "Tinycast did not exit. Quit it from the menu bar and retry."
+    fi
+    remaining=$(app_pid check)
+    [ -z "$remaining" ] || fail "Tinycast reopened during the update. Quit it and retry."
+}
 
-echo "▸ Installing $DEST"
-mkdir -p "$HOME/Applications"
-rm -rf "$DEST"
-ditto "$APP" "$DEST"
-open "$DEST"
-echo "✓ Tinycast $VERSION is running"
+launch_installed() {
+    local pid
+    open "$DEST"
+    for _ in {1..50}; do
+        pid=$(app_pid ready)
+        if [ -n "$pid" ]; then
+            # A stale process can report the same path while still using the old executable.
+            /usr/sbin/lsof -nP -a -p "$pid" -d txt "$DEST/Contents/MacOS/Tinycast" >/dev/null ||
+                fail "Could not verify the installed executable for PID $pid. Quit Tinycast and retry."
+            echo "✓ Tinycast $1 is running (PID $pid)"
+            return
+        fi
+        sleep 0.2
+    done
+    fail "Tinycast $1 was installed but did not finish launching. Open $DEST manually."
+}
+
+main() {
+    local app plist version
+    command -v gh >/dev/null || fail "Install the GitHub CLI (brew install gh), then run: gh auth login"
+    WORK="$(mktemp -d)"
+    trap 'rm -rf "$WORK"' EXIT
+
+    echo "▸ Downloading ${1:-the latest release}…"
+    gh release download ${1:+"$1"} --repo "$REPO" --pattern 'Tinycast-*.zip' --dir "$WORK"
+    ditto -x -k "$WORK"/Tinycast-*.zip "$WORK"
+    app="$WORK/Tinycast.app"
+    spctl --assess --type execute "$app" || fail "The download is not a notarized build."
+    plist="$app/Contents/Info.plist"
+    if [ "$(plutil -extract CFBundleIdentifier raw "$plist")" != "$BUNDLE_ID" ] ||
+        [ ! -x "$app/Contents/MacOS/Tinycast" ]; then
+        fail "The download is missing the expected Tinycast app."
+    fi
+    version=$(plutil -extract CFBundleShortVersionString raw "$plist")
+
+    quit_installed
+    echo "▸ Installing $DEST"
+    mkdir -p "$HOME/Applications"
+    rm -rf "$DEST"
+    ditto "$app" "$DEST"
+    launch_installed "$version"
+}
+
+# With gh api | bash, children must never read the rest of the installer from stdin.
+main "$@" </dev/null
