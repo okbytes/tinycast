@@ -231,7 +231,7 @@ run scroll-reveal-test     Tinycast/DesignSystem/Scrolling/SelectionReveal.swift
 run keyboard-focus-test    Tinycast/DesignSystem/Interaction/KeyboardFocus.swift
 run palette-escape-test    Tinycast/Palette/PaletteMode.swift \
                            Tinycast/Palette/PaletteEscapeAction.swift \
-                           Tinycast/Palette/CommandEscapeTap.swift \
+                           Tinycast/Palette/CommandEscapeTap.swift Tinycast/Platform/KeyEventTap.swift \
                            Tinycast/Features/Settings/EscapeKeyBehavior.swift
 run palette-navigation-test Tinycast/Palette/PaletteState.swift \
                            Tinycast/Palette/PaletteShortcut.swift \
@@ -253,7 +253,7 @@ run palette-shortcut-test  Tinycast/Palette/PaletteShortcut.swift
 run ascii-layout-test      Tinycast/Platform/ASCIIKeyboardLayout.swift
 run palette-tab-test       Tinycast/Palette/PaletteMode.swift \
                            Tinycast/Palette/PaletteTabAction.swift
-run command-escape-tap-test Tinycast/Palette/CommandEscapeTap.swift
+run command-escape-tap-test Tinycast/Palette/CommandEscapeTap.swift Tinycast/Platform/KeyEventTap.swift
 run key-remap-test         Tinycast/Features/KeyRemap/Model/*.swift \
                            Tinycast/Features/KeyRemap/Helper/HelperMailbox.swift \
                            Tinycast/Features/HotKeys/Model/HyperKey.swift
@@ -277,6 +277,7 @@ run hotkey-registration-test Tinycast/Features/HotKeys/Model/*.swift \
                            Tinycast/Features/HotKeys/Service/HotKeyCenter.swift \
                            Tinycast/Features/HotKeys/Service/HotKeyManager.swift \
                            Tinycast/Features/HotKeys/Service/ShortcutCaptureSession.swift \
+                           Tinycast/Features/HotKeys/Service/SystemShortcutTap.swift Tinycast/Platform/KeyEventTap.swift \
                            Tinycast/Features/HotKeys/Service/ModifierTapMonitor.swift \
                            Tinycast/Platform/ASCIIKeyboardLayout.swift Tinycast/Platform/HealthTicker.swift \
                            Tinycast/Platform/NotificationToken.swift Tinycast/Features/Launcher/Model/CommandID.swift \

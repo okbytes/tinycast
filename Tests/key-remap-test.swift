@@ -27,6 +27,7 @@ struct KeyRemapTests {
         reportPacking()
         topRowParsing()
         engineChords()
+        engineEmojiShortcut()
         engineQuickPress()
         engineTopRow()
         engineRelease()
@@ -190,6 +191,42 @@ struct KeyRemapTests {
 
         expect(e.handle(key(0x01, true)), [], "rollover codes are not keys")
         expect(e.handle(.init(usage: .init(page: 0xFF00, usage: 3), isPressed: true, time: 0)), [], "unknown page")
+    }
+
+    static func engineEmojiShortcut() {
+        let mailbox = HelperMailbox()
+        let owner = mailbox.openSession()
+        let id = UUID()
+        var config = engine().configuration
+        config.emojiShortcutID = id
+        mailbox.apply(config, session: owner)
+        mailbox.setEmojiHandler(for: owner) { $0 == id }
+        expect(mailbox.desired(after: 0)?.configuration.emojiShortcutID == nil, "no remap reset")
+        var engine = KeyRemapEngine(configuration: config, topRow: .init(registryValue: builtInMap))
+        let space: UInt16 = 0x2C
+        let control: UInt16 = 0xE4
+        let command: UInt16 = 0xE3
+        _ = engine.handle(key(control, true))
+        _ = engine.handle(key(command, true))
+        var presses = 0
+        func deliver() -> Bool {
+            presses += 1
+            return mailbox.sendEmojiShortcut()
+        }
+        expect(engine.handle(key(space, true), sendEmoji: deliver), [], "swallow Ctrl Cmd Space")
+        expect(engine.handle(key(space, true), sendEmoji: deliver), [], "no repeats")
+        _ = engine.handle(key(control, false))
+        expect(engine.handle(key(space, false), sendEmoji: deliver), [], "pair Space up after Control up")
+        _ = engine.handle(key(control, true))
+        _ = engine.handle(key(leftShift, true))
+        expect(engine.handle(key(space, true), sendEmoji: deliver),
+            [.keyboard(modifiers: 0x1A, keys: [space])], "Shift passes through")
+        _ = engine.handle(key(space, false))
+        _ = engine.handle(key(leftShift, false))
+        expect(presses, 1, "one message for one exact chord")
+        mailbox.closeSession(owner)
+        expect(engine.handle(key(space, true), sendEmoji: deliver),
+            [.keyboard(modifiers: 0x18, keys: [space])], "pass through when delivery fails")
     }
 
     static func engineQuickPress() {

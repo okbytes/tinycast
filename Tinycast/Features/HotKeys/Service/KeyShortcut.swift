@@ -6,6 +6,8 @@ struct KeyShortcut: Hashable, Sendable {
     let carbonKeyCode: Int
     let carbonModifiers: Int
 
+    static let emojiAndSymbols = KeyShortcut(carbonKeyCode: kVK_Space, carbonModifiers: controlKey | cmdKey)
+
     init(carbonKeyCode: Int, carbonModifiers: Int) {
         self.carbonKeyCode = carbonKeyCode
         // Mask to the supported modifiers, so device bits can't throw equality off.

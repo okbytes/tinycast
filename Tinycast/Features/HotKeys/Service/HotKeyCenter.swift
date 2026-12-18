@@ -72,8 +72,12 @@ final class HotKeyCenter {
         if let eventHandler { RemoveEventHandler(eventHandler) }
     }
 
-    func externalConflict(_ shortcut: KeyShortcut) -> String? {
-        if backend.symbolic().contains(shortcut) { return "Used by macOS" }
+    var reservedShortcuts: Set<KeyShortcut> {
+        // AppKit also installs Emoji & Symbols directly in application menus.
+        backend.symbolic().union([.emojiAndSymbols])
+    }
+
+    func carbonConflict(_ shortcut: KeyShortcut) -> String? {
         guard !entries.values.contains(where: { $0.shortcut == shortcut && $0.ref != nil }) else {
             return nil
         }
@@ -105,7 +109,7 @@ final class HotKeyCenter {
     var isPaused = false {
         didSet {
             guard isPaused != oldValue else { return }
-            let reserved = isPaused ? [] : backend.symbolic()
+            let reserved = isPaused ? [] : reservedShortcuts
             for key in entries.keys {
                 if isPaused { deactivate(key) } else { activate(key, reserved: reserved) }
             }
@@ -119,7 +123,7 @@ final class HotKeyCenter {
         entries[id] = Entry(
             shortcut: shortcut, onKeyDown: onKeyDown, carbonID: nextCarbonID, ref: nil)
         idToKey[nextCarbonID] = id
-        if !isPaused { activate(id, reserved: backend.symbolic()) }
+        if !isPaused { activate(id, reserved: reservedShortcuts) }
     }
 
     func unregister(id: String) {

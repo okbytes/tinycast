@@ -124,6 +124,7 @@ final class AppCore {
 
             keyRemap.healthTicker = healthTicker
             hotKeys.modifierTapMonitor.healthTicker = healthTicker
+            hotKeys.systemTap.healthTicker = healthTicker
 
             hotKeys.onTogglePalette = { [weak self] in self?.paletteCoordinator.togglePalette() }
             hotKeys.onOpenApp = { [weak self] bundleID in
@@ -174,7 +175,7 @@ final class AppCore {
                 self?.systemActionCoordinator.presentSystemActionFailure(id: id, failure: failure)
             }
             hotKeys.start()
-            keyRemap.start(settings: settings)
+            keyRemap.start(settings: settings, systemTap: hotKeys.systemTap)
             dockReservationMonitor.start()
 
             observeFeatureSwitches()

@@ -116,9 +116,8 @@ final class ModifierTapMonitor: HealthCheckable {
             }
             input = .modifiers(modifiers, hasOtherModifiers: Self.hasOtherModifiers(in: flags))
         } else {
-            modifierDetector.cancel()
-            cancelPendingSingle()
-            input = .otherInput
+            cancelGesture()
+            return
         }
         guard let modifier = doubleTapDetector.handle(input, at: now),
             bound.contains(.doubleTap(modifier))
@@ -164,6 +163,13 @@ final class ModifierTapMonitor: HealthCheckable {
         pendingSingle?.cancel()
         pendingSingle = nil
         pendingBinding = nil
+    }
+
+    func cancelGesture() {
+        // A swallowed key-down never reaches this listen-only tap.
+        modifierDetector.cancel()
+        _ = doubleTapDetector.handle(.otherInput, at: ProcessInfo.processInfo.systemUptime)
+        cancelPendingSingle()
     }
 
     private func resetDetectors() {

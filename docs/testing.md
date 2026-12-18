@@ -84,7 +84,7 @@ If a change touches anything in the right column, the harness on the left is man
 | `currency-rate-test` | USD feed validation, host fallback, shared requests, disk cache and failed refreshes |
 | `app-installation-test` | Path-specific quit, cancellation, refusal, timeout and relaunch with fake processes |
 | `dock-recovery-test` | Window identity, ambiguous frame matches and bounded Accessibility retries |
-| `hotkey-registration-test` | Shortcut conflicts, disabled actions and listener health with injected backends |
+| `hotkey-registration-test` | Shortcut conflicts, override confirmation and delivery, disabled actions and listener health with injected backends |
 | `command-escape-tap-test` | Key-window worker lifetime, rapid reopen and stale callback rejection |
 | `image-thumbnail-test` | Helper generation, fallback, reuse and removal of disk thumbnails |
 | `quick-look-test` | Supported clipboard preview types and exclusions |
@@ -258,6 +258,18 @@ section.
 
 Run against the **Debug channel** (`Tinycast Dev.app`, `com.tinycast.app.dev`). It has its own prefs,
 caches, TCC grants and login item, so this cannot disturb an installed copy.
+
+### System shortcut overrides
+
+1. With Tinycast's Search Emoji shortcut clear, check what ⌃⌘Space does in Safari, Notes,
+   Zed and Chrome. A custom Emoji & Symbols menu equivalent can change this baseline.
+2. In a signed build with Accessibility access, record ⌃⌘Space for Search Emoji. Hold Space
+   through repeat, check that the warning remains, then release and press again. Relaunch.
+3. Focus an editable field in each app. Press ⌃⌘Space, release the modifiers first, then release
+   Space. Tinycast's emoji search should open once. Check that Character Viewer stays closed,
+   the field stays unchanged and plain Space still works after dismissal.
+4. Clear the binding and repeat in all four apps. Each should match its original behavior.
+   With the tap unavailable and remapping already active, repeat on the built-in keyboard.
 
 ### Upstream integration checks
 

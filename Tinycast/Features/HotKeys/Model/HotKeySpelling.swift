@@ -28,6 +28,7 @@ struct HotKeySpelling: Sendable {
     func text(for binding: HotKeyBinding) -> String {
         switch binding {
         case .combo(let shortcut): text(for: shortcut)
+        case .systemOverride(let shortcut): "override " + text(for: shortcut)
         case .doubleTap(let modifier): "double-tap " + Self.name(of: modifier)
         case .modifier(let key): Self.name(of: key)
         case .doubleModifier(let key): "double-tap " + Self.name(of: key)
@@ -39,6 +40,9 @@ struct HotKeySpelling: Sendable {
     /// Nil for anything the recorder would refuse, so the file can't bind what the app can't.
     func binding(from text: String) -> HotKeyBinding? {
         let spelled = text.trimmingCharacters(in: .whitespaces).lowercased()
+        if spelled.hasPrefix("override ") {
+            return shortcut(from: String(spelled.dropFirst("override ".count))).map(HotKeyBinding.systemOverride)
+        }
         if spelled == "globe" { return .globe }
         if let key = Self.modifierKey(named: spelled) { return key.singleBinding }
         if spelled.hasPrefix(Self.doubleTapPrefix) {

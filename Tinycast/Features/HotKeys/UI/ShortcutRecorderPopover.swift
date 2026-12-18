@@ -60,13 +60,19 @@ struct ShortcutRecorderPopover: View {
             width: Theme.Size.shortcutPopover.width, height: Theme.Size.shortcutPopover.height
         )
         .overlay(alignment: .topLeading) {
-            KeyCapChip(text: "esc", scale: .compact)
-                .opacity(0.7)
-                .padding(.leading, Theme.Spacing.md)
-                .padding(
-                    .top,
-                    Theme.Spacing.sm
-                        + (placement.caretEdge == .top ? Theme.Size.calloutCaretHeight : 0))
+            Group {
+                if case .system = capture.conflict {
+                    Text("Used by macOS")
+                        .font(Theme.Typography.compactKeyCap)
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    KeyCapChip(text: "esc", scale: .compact)
+                        .opacity(0.7)
+                        .padding(.leading, Theme.Spacing.md)
+                }
+            }
+            .padding(.top, Theme.Spacing.sm + (placement.caretEdge == .top ? Theme.Size.calloutCaretHeight : 0))
         }
         // Stock glass owns its elevation, as in `PopoverMenu` — no hand-tuned shadow.
         .glassEffect(
@@ -74,8 +80,13 @@ struct ShortcutRecorderPopover: View {
     }
 
     private var state: State {
-        if let conflict = capture.conflict {
-            return .binding(conflict.binding, label: conflict.owner, tint: .orange)
+        switch capture.conflict {
+        case .system(let shortcut):
+            return .binding(.combo(shortcut), label: "Press again to use", tint: .orange)
+        case .blocked(let binding, let owner):
+            return .binding(binding, label: owner, tint: .orange)
+        case nil:
+            break
         }
         if let key = capture.awaitingSecondModifier {
             let secondPress = capture.heldModifier == key

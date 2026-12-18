@@ -99,6 +99,9 @@ struct DoubleTapDetectorTests {
         roundTrips(combo(kVK_LeftArrow, controlKey | optionKey), as: "ctrl+option+left", plain)
         roundTrips(combo(kVK_ANSI_K, shiftKey | cmdKey), as: "shift+cmd+k", plain)
         roundTrips(combo(kVK_Space, optionKey), as: "option+space", plain)
+        roundTrips(.systemOverride(.emojiAndSymbols), as: "override ctrl+cmd+space", plain)
+        expect(HotKeyBinding.systemOverride(.emojiAndSymbols).conflicts(with: .combo(.emojiAndSymbols)),
+            "ordinary and overriding bindings share the same chord")
         roundTrips(combo(kVK_F5, 0), as: "f5", plain)
         roundTrips(combo(kVK_ANSI_Slash, cmdKey), as: "cmd+/", plain)
         roundTrips(combo(kVK_UpArrow, kEventKeyModifierFnMask | controlKey), as: "fn+ctrl+up", plain)

@@ -72,10 +72,13 @@ helper. Turning both keys off only closes the session — the registration, and 
 stays.
 
 Everything on the keyboard path lives on one thread, `RemapWorker`'s: the seized device's
-`IOHIDQueue`, the driver socket, the engine and a 250 ms tick. Nothing on it takes a lock or hops an
-actor, so a keystroke goes from the queue callback to the socket write without waiting on anything.
-`HelperMailbox` is the single place the XPC threads meet it — a configuration in, a status out — and
-the tick is what reads it, so a configuration lands within a quarter second.
+`IOHIDQueue`, the driver socket, the engine and a 250 ms tick. Ordinary input stays on that thread.
+`HelperMailbox` exchanges configuration and status with the XPC sessions on each tick.
+
+For the [⌃⌘Space fallback](hotkeys.md#overriding-a-macos-shortcut), the worker checks the current
+owner in the mailbox on that exact chord. It sends only the override identifier over the existing
+XPC session. A successful send consumes Space through release. A missing recipient or failed send
+lets Space through. Clearing the override invalidates the identifier without resetting held keys.
 
 The seize reads input through an `IOHIDQueue` over every input element: a device-level value callback
 received nothing once the built-in keyboard was seized.

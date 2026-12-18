@@ -35,7 +35,7 @@ final class RemapWorker {
 
     func run() -> Never {
         seizer.onInput = { [unowned self] input in
-            guard let reports = engine?.handle(input) else { return }
+            guard let reports = engine?.handle(input, sendEmoji: mailbox.sendEmojiShortcut) else { return }
             post(reports)
         }
         let timer = CFRunLoopTimerCreateWithHandler(

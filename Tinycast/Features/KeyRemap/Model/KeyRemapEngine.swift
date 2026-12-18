@@ -26,6 +26,7 @@ struct KeyRemapEngine {
     /// What each top-row key went out as, so its release matches its press if fn moves in between.
     private var sentTopRow: [UInt16: HIDUsage] = [:]
     private var globeHeld = false
+    private var swallowedSpace = false
     private var lastSent: [VirtualHIDReport.Kind: VirtualHIDReport] = [:]
 
     init(configuration: KeyRemapConfiguration, topRow: TopRowMap) {
@@ -34,7 +35,7 @@ struct KeyRemapEngine {
     }
 
     /// The reports to post, in order; empty when the input changes nothing the system can see.
-    mutating func handle(_ input: Input) -> [VirtualHIDReport] {
+    mutating func handle(_ input: Input, sendEmoji: () -> Bool = { false }) -> [VirtualHIDReport] {
         let usage = input.usage
         if usage.page == HIDUsage.keyboardPage {
             guard usage.usage >= HIDUsage.firstKeyUsage else { return [] }
@@ -45,6 +46,18 @@ struct KeyRemapEngine {
         guard let kind = Self.kind(forPage: usage.page) else { return [] }
         if input.isPressed { interruptHeld() }
         if usage == .globe { globeHeld = input.isPressed }
+        if usage == .space {
+            if swallowedSpace {
+                swallowedSpace = input.isPressed
+                return []
+            }
+            if input.isPressed, emojiModifiersHeld,
+                pressed[.keyboard]?.contains(usage.usage) != true, sendEmoji()
+            {
+                swallowedSpace = true
+                return []
+            }
+        }
         if let bit = usage.modifierBit {
             physicalModifiers = input.isPressed ? physicalModifiers | bit : physicalModifiers & ~bit
         } else if kind == .keyboard, let action = topRow.actions[usage.usage] {
@@ -55,6 +68,13 @@ struct KeyRemapEngine {
         return changedReports()
     }
 
+    private var emojiModifiersHeld: Bool {
+        let sides = outputModifiers
+        let modifiers = (sides | (sides >> 4)) & 0x0F
+        typealias Bit = KeyRemapConfiguration.ModifierBit
+        return !globeHeld && modifiers == (Bit.leftControl | Bit.leftCommand)
+    }
+
     /// Lifts everything as a seize ends; keys still physically down are ignored on release.
     mutating func releaseAll() -> [VirtualHIDReport] {
         physicalModifiers = 0
@@ -62,6 +82,7 @@ struct KeyRemapEngine {
         pressed = [:]
         sentTopRow = [:]
         globeHeld = false
+        swallowedSpace = false
         return changedReports()
     }
 

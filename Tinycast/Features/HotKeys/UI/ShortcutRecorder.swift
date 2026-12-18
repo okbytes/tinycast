@@ -63,13 +63,20 @@ struct ShortcutRecorder: View {
     private func boundLabel(_ binding: HotKeyBinding) -> some View {
         HStack(spacing: Theme.Spacing.xs) {
             if let failure = hotKeys.registrationFailure(for: action) {
-                if binding.usesModifierTapMonitor {
-                    Button { Permissions.openInputMonitoringSettings() } label: {
+                if binding.usesModifierTapMonitor || binding.overridesSystemShortcut {
+                    Button {
+                        if binding.usesModifierTapMonitor {
+                            Permissions.openInputMonitoringSettings()
+                        } else {
+                            Permissions.openAccessibilitySettings()
+                        }
+                    } label: {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Open Input Monitoring settings")
+                    .accessibilityLabel(binding.usesModifierTapMonitor
+                        ? "Open Input Monitoring settings" : "Open Accessibility settings")
                     .help(failure)
                 } else {
                     Image(systemName: "exclamationmark.triangle.fill")

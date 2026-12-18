@@ -10,6 +10,7 @@ final class HelperMailbox: Sendable {
         var generation: UInt64 = 0
         var status = KeyRemapHelperInterface.Status()
         var lastRestartID: UUID?
+        var emojiHandlers: [UInt64: @Sendable (UUID) -> Bool] = [:]
     }
 
     private let state = Mutex(State())
@@ -26,6 +27,20 @@ final class HelperMailbox: Sendable {
         }
     }
 
+    func setEmojiHandler(for session: UInt64, _ send: @escaping @Sendable (UUID) -> Bool) {
+        state.withLock { $0.emojiHandlers[session] = send }
+    }
+
+    func sendEmojiShortcut() -> Bool {
+        let recipient = state.withLock { state -> (@Sendable (UUID) -> Bool, UUID)? in
+            guard let owner = state.owner, let send = state.emojiHandlers[owner],
+                let id = state.desired.emojiShortcutID else { return nil }
+            return (send, id)
+        }
+        guard let (send, id) = recipient else { return false }
+        return send(id)
+    }
+
     /// The newest session to send a configuration owns the keyboard.
     func apply(_ configuration: KeyRemapConfiguration, session: UInt64) {
         state.withLock { state in
@@ -38,6 +53,7 @@ final class HelperMailbox: Sendable {
     /// A stale session closing after a newer one took over must not release the newer one's keys.
     func closeSession(_ session: UInt64) {
         state.withLock { state in
+            state.emojiHandlers[session] = nil
             guard state.owner == session else { return }
             state.owner = nil
             state.desired = .off
@@ -55,6 +71,8 @@ final class HelperMailbox: Sendable {
         state.withLock { state in
             guard state.generation != generation else { return nil }
             var configuration = state.desired
+            // A recorder change must not reset held modifiers in the remapping engine.
+            configuration.emojiShortcutID = nil
             let request = configuration.restartID
             configuration.restartID = nil
             // A heartbeat repeats the request until the worker acknowledges it.

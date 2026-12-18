@@ -1,5 +1,55 @@
 import AppKit
 import Carbon.HIToolbox
+import Synchronization
+
+private final class OverrideKeyboard: Sendable {
+    private struct State: @unchecked Sendable {
+        var port: CFMachPort?
+        var callback: CGEventTapCallBack?
+        var context: UnsafeMutableRawPointer?
+        var locations: [CGEventTapLocation] = []
+        var enables = 0
+    }
+
+    private let state = Mutex(State())
+    var ready: Bool { state.withLock { $0.port.map(CFMachPortIsValid) == true } }
+    var enables: Int { state.withLock { $0.enables } }
+    var locations: [CGEventTapLocation] { state.withLock { $0.locations } }
+
+    var installer: KeyEventTap.Installer {
+        .init(
+            create: { [self] location, placement, options, mask, callback, context in
+                precondition(placement == .headInsertEventTap && options == .defaultTap)
+                for type in [CGEventType.keyDown, .keyUp, .flagsChanged] {
+                    precondition(mask & (1 << type.rawValue) != 0)
+                }
+                return state.withLock {
+                    $0.locations.append(location)
+                    guard location == .cgSessionEventTap else { return nil }
+                    var info = CFMachPortContext()
+                    $0.port = CFMachPortCreate(nil, { _, _, _, _ in }, &info, nil)
+                    $0.callback = callback
+                    $0.context = context
+                    return $0.port
+                }
+            },
+            enable: { [self] _, enabled in
+                if enabled { state.withLock { $0.enables += 1 } }
+            })
+    }
+
+    func send(
+        _ type: CGEventType, _ flags: CGEventFlags = [.maskControl, .maskCommand],
+        repeatKey: Bool = false, code: Int = kVK_Space
+    ) -> Bool {
+        let record = state.withLock { $0 }
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: type == .keyDown)!
+        event.flags = flags
+        event.setIntegerValueField(.keyboardEventAutorepeat, value: repeatKey ? 1 : 0)
+        let proxy = OpaquePointer(Unmanaged.passUnretained(record.port!).toOpaque())
+        return record.callback!(proxy, type, event, record.context) == nil
+    }
+}
 
 @MainActor
 @Observable
@@ -80,12 +130,12 @@ struct HotKeyRegistrationTests {
         center.isPaused = true
         precondition(keyboard.registrations.isEmpty)
         keyboard.symbolic.insert(chord)
-        precondition(manager.recordingConflict(binding, for: action) == "Used by macOS")
+        precondition(manager.recordingConflict(binding, for: action) == .system(chord))
         center.isPaused = false
         precondition(manager.registrationFailure(for: action) == "Used by macOS")
         keyboard.symbolic = []
         keyboard.occupied.insert(chord)
-        precondition(manager.recordingConflict(binding, for: action) == "Used by another app")
+        precondition(manager.recordingConflict(binding, for: action) == .blocked(binding, "Used by another app"))
         center.isPaused = true
         center.isPaused = false
         precondition(manager.registrationFailure(for: action) == "Used by another app")
@@ -123,6 +173,72 @@ struct HotKeyRegistrationTests {
         precondition(manager.remappedKeyConflict(.rightControl) == nil)
         manager.setBinding(nil, for: other)
         precondition(keyboard.registrations.isEmpty && !keyboard.listening)
+        await testOverride(defaults, keyboard)
+    }
+
+    private static func testOverride(_ defaults: UserDefaults, _ keyboard: Keyboard) async {
+        let source = OverrideKeyboard()
+        let tap = SystemShortcutTap(installer: source.installer, trusted: { true })
+        let manager = HotKeyManager(defaults: defaults, center: keyboard.center, systemTap: tap)
+        let emoji = HotKeyAction.command(.searchEmoji)
+        var commands: [CommandID] = []
+        manager.onRunCommand = { commands.append($0) }
+        manager.start()
+        manager.recordingAction = emoji
+        await wait { source.ready }
+        precondition(source.locations == [.cghidEventTap, .cgSessionEventTap])
+        precondition(source.send(.keyDown))
+        await wait { manager.capture.conflict == .system(.emojiAndSymbols) }
+        precondition(source.send(.keyDown, repeatKey: true))
+        precondition(source.send(.keyUp, []))
+        await Task.yield()
+        precondition(manager.binding(for: emoji) == nil && manager.recordingAction == emoji)
+        precondition(source.send(.keyDown))
+        await wait { manager.recordingAction == nil }
+        precondition(source.send(.keyUp))
+        precondition(manager.binding(for: emoji) == .systemOverride(.emojiAndSymbols))
+        precondition(commands.isEmpty && keyboard.registrations.isEmpty)
+        precondition(manager.conflictOwner(of: .combo(.emojiAndSymbols), excluding: .togglePalette) != nil)
+        await wait {
+            tap.healthCheck()
+            return tap.emojiFallbackID != nil && !tap.unavailable
+        }
+        precondition(!source.send(.keyDown, [.maskCommand, .maskControl, .maskShift]))
+        precondition(!source.send(.keyDown, [.maskCommand, .maskControl, .maskSecondaryFn]))
+        precondition(!source.send(.keyDown, [.maskCommand]))
+        precondition(!source.send(.keyDown, code: kVK_ANSI_A))
+        precondition(!source.send(.keyUp))
+        precondition(!source.send(.tapDisabledByTimeout) && !source.send(.tapDisabledByUserInput))
+        precondition(source.enables == 2)
+        precondition(source.send(.keyDown, [.maskControl, .maskCommand, .maskAlphaShift]))
+        precondition(source.send(.keyDown, [], repeatKey: true))
+        precondition(source.send(.keyUp, []))
+        await wait { commands == [.searchEmoji] }
+
+        let fallback = SystemShortcutTap(trusted: { false })
+        let restored = HotKeyManager(defaults: defaults, center: keyboard.center, systemTap: fallback)
+        restored.onRunCommand = { commands.append($0) }
+        restored.start()
+        precondition(restored.binding(for: emoji) == .systemOverride(.emojiAndSymbols))
+        precondition(restored.registrationFailure(for: emoji) != nil && keyboard.registrations.isEmpty)
+        let id = fallback.emojiFallbackID!
+        fallback.receiveEmojiShortcut(id)
+        precondition(commands == [.searchEmoji, .searchEmoji])
+        restored.setBinding(nil, for: emoji)
+        fallback.receiveEmojiShortcut(id)
+        precondition(fallback.emojiFallbackID == nil && commands.count == 2)
+        let alternate = KeyShortcut(carbonKeyCode: kVK_ANSI_A, carbonModifiers: controlKey | cmdKey)
+        keyboard.symbolic.insert(alternate)
+        manager.recordingAction = .togglePalette
+        precondition(source.send(.keyDown, code: kVK_ANSI_A))
+        precondition(source.send(.keyUp, code: kVK_ANSI_A))
+        await wait { manager.capture.conflict == .system(alternate) }
+        manager.recordingAction = nil
+        precondition(!source.send(.keyDown, code: kVK_ANSI_A) && manager.binding(for: .togglePalette) == nil)
+        precondition(source.send(.keyDown))
+        manager.setBinding(nil, for: emoji)
+        await wait { !source.ready }
+        precondition(commands.count == 2 && tap.targets.isEmpty && defaults.string(forKey: emoji.defaultsKey) == nil)
     }
 
     static func wait(_ condition: () -> Bool) async {

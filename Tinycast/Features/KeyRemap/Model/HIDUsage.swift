@@ -14,6 +14,7 @@ struct HIDUsage: Hashable, Sendable, CustomStringConvertible {
     /// The top-case usage Apple keyboards report for fn / Globe.
     static let globe = HIDUsage(page: appleVendorTopCasePage, usage: 0x03)
     static let escape = HIDUsage(page: keyboardPage, usage: 0x29)
+    static let space = HIDUsage(page: keyboardPage, usage: 0x2C)
     static let capsLock = HIDUsage(page: keyboardPage, usage: 0x39)
 
     /// Keyboard-page usages below this are error and rollover codes, never keys.

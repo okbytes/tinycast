@@ -1,6 +1,6 @@
 import Foundation
 
-/// Owns every binding: persistence, registration with both engines, conflicts and dispatch.
+/// Owns persistence, registration, conflicts and dispatch for every binding.
 @MainActor
 @Observable
 final class HotKeyManager {
@@ -16,7 +16,7 @@ final class HotKeyManager {
     /// Whether the action's launcher category is switched on. Set in `AppCore.start()`.
     var allowsAction: ((HotKeyAction) -> Bool)?
 
-    /// The recorder currently capturing, which also pauses both engines.
+    /// Recording suspends global dispatch.
     var recordingAction: HotKeyAction? {
         didSet {
             guard recordingAction != oldValue else { return }
@@ -28,10 +28,12 @@ final class HotKeyManager {
             } else {
                 capture.stop()
             }
+            updateOverrides()
         }
     }
 
     let modifierTapMonitor: ModifierTapMonitor
+    let systemTap: SystemShortcutTap
     /// Live state of the open recorder, read by its callout.
     let capture = ShortcutCaptureSession()
 
@@ -52,11 +54,12 @@ final class HotKeyManager {
 
     init(
         defaults: UserDefaults = .standard, center: HotKeyCenter = HotKeyCenter(),
-        monitor: ModifierTapMonitor = ModifierTapMonitor()
+        monitor: ModifierTapMonitor = ModifierTapMonitor(), systemTap: SystemShortcutTap = SystemShortcutTap()
     ) {
         self.defaults = defaults
         self.center = center
         modifierTapMonitor = monitor
+        self.systemTap = systemTap
     }
 
     func start() {
@@ -68,6 +71,15 @@ final class HotKeyManager {
             perform(action)
         }
         modifierTapMonitor.start()
+        systemTap.onTrigger = { [weak self] shortcut, target in
+            guard let self else { return }
+            if target.recording {
+                capture.captureReserved(shortcut, action: target.action, hotKeys: self)
+            } else {
+                modifierTapMonitor.cancelGesture()
+                perform(target.action)
+            }
+        }
         center.isPaused = true
         observeAllowance()
         center.isPaused = false
@@ -132,7 +144,7 @@ final class HotKeyManager {
     /// Include Shift redefines the chord, and a stored combo has the old one baked in.
     func retargetHyperBindings(includesShift: Bool) {
         for action in candidateActions {
-            guard let shortcut = bindings[action]?.shortcut else { continue }
+            guard case .combo(let shortcut) = bindings[action] else { continue }
             let retargeted = shortcut.retargetingHyper(includesShift: includesShift)
             guard retargeted != shortcut else { continue }
             let binding = HotKeyBinding.combo(retargeted)
@@ -191,13 +203,23 @@ final class HotKeyManager {
         return nil
     }
 
-    func recordingConflict(_ binding: HotKeyBinding, for action: HotKeyAction) -> String? {
-        if let owner = conflictOwner(of: binding, excluding: action) { return owner }
-        return binding.shortcut.flatMap { center.externalConflict($0) }
+    func recordingConflict(_ binding: HotKeyBinding, for action: HotKeyAction) -> ShortcutCaptureSession.Conflict? {
+        if let owner = conflictOwner(of: binding, excluding: action) { return .blocked(binding, owner) }
+        guard let shortcut = binding.shortcut else { return nil }
+        if center.reservedShortcuts.contains(shortcut) { return .system(shortcut) }
+        return center.carbonConflict(shortcut).map { .blocked(binding, $0) }
     }
 
     func registrationFailure(for action: HotKeyAction) -> String? {
         if let error = center.failures[action.defaultsKey] { return error }
+        if case .systemOverride(let shortcut) = binding(for: action),
+            systemTap.targets[shortcut]?.action == action, systemTap.unavailable
+        {
+            if shortcut == .emojiAndSymbols, systemTap.helperActive() {
+                return "Built-in keyboard only. Allow Accessibility to use external keyboards."
+            }
+            return "System shortcut unavailable. Check Accessibility in System Settings."
+        }
         if let binding = binding(for: action), binding.usesModifierTapMonitor,
             modifierTaps[binding] == action, modifierTapMonitor.needsAccessibility
         {
@@ -217,7 +239,7 @@ final class HotKeyManager {
 
     private func applyAllowance() {
         let allowed = bindings.filter { allowsAction?($0.key) ?? true }
-        let combos = allowed.compactMapValues(\.shortcut)
+        let combos = allowed.compactMapValues { $0.overridesSystemShortcut ? nil : $0.shortcut }
         for (action, old) in liveCombos where combos[action] != old {
             center.unregister(id: action.defaultsKey)
         }
@@ -227,12 +249,28 @@ final class HotKeyManager {
             }
         }
         liveCombos = combos
+        updateOverrides()
         var taps: [HotKeyBinding: HotKeyAction] = [:]
         for (action, binding) in allowed where binding.usesModifierTapMonitor { taps[binding] = action }
         if taps != modifierTaps {
             modifierTaps = taps
             modifierTapMonitor.update(bound: Set(taps.keys))
         }
+    }
+
+    private func updateOverrides() {
+        var targets: [KeyShortcut: SystemShortcutTap.Target] = [:]
+        if let recordingAction {
+            for shortcut in center.reservedShortcuts {
+                targets[shortcut] = .init(action: recordingAction, recording: true)
+            }
+        } else {
+            for (action, binding) in bindings {
+                guard case .systemOverride(let shortcut) = binding, allowsAction?(action) ?? true else { continue }
+                targets[shortcut] = .init(action: action, recording: false)
+            }
+        }
+        systemTap.update(targets)
     }
 
     private func perform(_ action: HotKeyAction) {

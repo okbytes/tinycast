@@ -5,10 +5,9 @@ import Carbon.HIToolbox
 @MainActor
 @Observable
 final class ShortcutCaptureSession {
-    /// A rejected binding and whoever already holds it.
-    struct Conflict: Equatable {
-        let binding: HotKeyBinding
-        let owner: String
+    enum Conflict: Equatable {
+        case blocked(HotKeyBinding, String)
+        case system(KeyShortcut)
     }
 
     private(set) var heldModifiers: NSEvent.ModifierFlags = []
@@ -39,6 +38,7 @@ final class ShortcutCaptureSession {
         if let monitor = NSEvent.addLocalMonitorForEvents(
             matching: .keyDown,
             handler: { [weak self, weak hotKeys] event in
+                guard !event.isARepeat else { return nil }
                 let keyCode = Int(event.keyCode)
                 let flags = event.modifierFlags
                 MainActor.assumeIsolated {
@@ -150,7 +150,16 @@ final class ShortcutCaptureSession {
             return
         }
         // Not a bindable combo (e.g. a bare letter): swallow it and keep recording.
-        guard let shortcut = KeyShortcut(keyCode: keyCode, modifierFlags: flags) else { return }
+        guard let shortcut = KeyShortcut(keyCode: keyCode, modifierFlags: flags) else {
+            conflict = nil
+            return
+        }
+        commit(.combo(shortcut), action: action, hotKeys: hotKeys)
+    }
+
+    func captureReserved(_ shortcut: KeyShortcut, action: HotKeyAction, hotKeys: HotKeyManager) {
+        detector.cancel()
+        cancelModifierCommit()
         commit(.combo(shortcut), action: action, hotKeys: hotKeys)
     }
 
@@ -192,11 +201,20 @@ final class ShortcutCaptureSession {
     }
 
     private func commit(_ binding: HotKeyBinding, action: HotKeyAction, hotKeys: HotKeyManager) {
-        if let owner = hotKeys.recordingConflict(binding, for: action) {
-            flashConflict(Conflict(binding: binding, owner: owner))
+        switch hotKeys.recordingConflict(binding, for: action) {
+        case .system(let shortcut):
+            guard conflict == .system(shortcut) else {
+                conflictReset?.cancel()
+                conflict = .system(shortcut)
+                return
+            }
+            hotKeys.setBinding(.systemOverride(shortcut), for: action)
+        case .blocked(let binding, let owner):
+            flashConflict(.blocked(binding, owner))
             return
+        case nil:
+            hotKeys.setBinding(binding, for: action)
         }
-        hotKeys.setBinding(binding, for: action)
         hotKeys.recordingAction = nil
     }
 

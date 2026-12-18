@@ -40,12 +40,16 @@ enum KeyboardHelper {
                 requirement: .isFromSameTeam(andMatchesSigningIdentifier: appBundleIdentifier)
             ) { request in
                 let session = mailbox.openSession()
-                return request.accept { (configuration: KeyRemapConfiguration) -> (any Encodable)? in
+                let (decision, peer) = request.accept { (configuration: KeyRemapConfiguration) -> (any Encodable)? in
                     mailbox.apply(configuration, session: session)
                     return mailbox.status
                 } cancellationHandler: { _ in
                     mailbox.closeSession(session)
                 }
+                mailbox.setEmojiHandler(for: session) { id in
+                    (try? peer.send(KeyRemapHelperInterface.EmojiShortcut(id: id))) != nil
+                }
+                return decision
             }
         } catch {
             logger.fault("could not listen on \(label): \(error.localizedDescription)")

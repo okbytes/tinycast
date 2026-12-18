@@ -17,6 +17,10 @@ enum KeyRemapHelperInterface {
         appBundleIdentifier + labelSuffix
     }
 
+    struct EmojiShortcut: Codable, Sendable {
+        let id: UUID
+    }
+
     enum ReleaseReason: String, Codable, Sendable {
         case deviceRemoved, sessionEnded, disconnected, timedOut, notReady, restarted, replaced
     }

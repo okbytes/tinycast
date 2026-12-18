@@ -3,9 +3,10 @@
 `Features/HotKeys/` holds:
 
 - `KeyShortcut` — Sendable model, Carbon keycode + modifiers, layout-aware glyphs via `UCKeyTranslate`.
-- `HotKeyBinding` — what an action is bound to: `.combo(KeyShortcut)`,
+- `HotKeyBinding` — what an action is bound to: `.combo(KeyShortcut)`, `.systemOverride(KeyShortcut)`,
   `.doubleTap(DoubleTapModifier)`, sided `.modifier` / `.doubleModifier`, `.globe`, or `.doubleGlobe`.
 - `HotKeyCenter` — the Carbon `RegisterEventHotKey` layer, pausable.
+- `SystemShortcutTap` — captures confirmed overrides before application menu handling.
 - `DoubleTapModifier` / `DoubleTapDetector` — the double-tap recognizer.
 - `ModifierKey` / `ModifierKeyDetector` — reported sides, lone presses, taps and holds.
 - `ModifierTapMonitor` — the shared modifier-only tap.
@@ -31,15 +32,12 @@ Carbon's dispatcher enters through an explicit `@MainActor` callback. The press 
   launcher row the palette is in `.launcher`, so the row always re-points instead.
 - **A per-app shortcut only ever brings its app forward.** `AppLauncher.focus(bundleID:)` launches or
   focuses and never hides, so a press aimed at the wrong app costs nothing.
-- **`HotKeyBinding` is the one thing an action is bound to, with two engines.** A
-  `.combo` is a Carbon registration; all modifier-only bindings are recognized by
-  `ModifierTapMonitor`, because Carbon cannot see a lone modifier at all. Its `Codable` is the
-  synthesised one.
+- **Each action has one `HotKeyBinding`.** Carbon registers ordinary combos. A confirmed
+  system override uses an active event tap. `ModifierTapMonitor` recognizes modifier-only bindings.
 - `KeyShortcut`'s hand-written `init(from:)` is a correctness seam, not a format one: it routes every
   decode through the initializer that masks device modifier bits off.
 - **The modifier-only detectors stay Foundation-only and pure** for `hotkey-test`, with the clock
-  injected as a parameter. Every `CGEvent` call lives in
-  `Service/ModifierTapMonitor.swift`, which is listen-only, installs *only* while a modifier-only
+  injected as a parameter. `Service/ModifierTapMonitor.swift` is listen-only, installs *only* while a modifier-only
   shortcut is bound, and never prompts for Accessibility.
 - **`KeyShortcut.hyperChord(includesShift:)` is the only spelling of the Hyper chord**, read by both the
   ✦ collapse and the re-point below. `KeyRemapConfiguration` states the same chord as HID modifier
@@ -88,9 +86,26 @@ not disable its shortcut, but disabling the feature does. `SettingsBackup.Hotkey
 
 System actions and window commands use `hotkey.systemAction.<raw-id>` and
 `hotkey.windowCommand.<raw-id>`. `HotKeyManager` observes category and feature switches and
-folder command availability. Disabling an action releases its Carbon chord or modifier binding
+folder command availability. Disabling an action releases its shortcut
 while keeping the stored shortcut. Re-enabling it attempts registration again. Hiding a result
 alone preserves its shortcut. Dispatch checks availability again before running a command.
+
+## Overriding a macOS shortcut
+
+In the **Search Emoji** recorder, press ⌃⌘Space. When **Used by macOS** appears, release Space and
+press the same shortcut again to confirm. Holding Space cannot confirm it. Escape cancels.
+Clear the shortcut to return it to macOS. Tinycast leaves system menu preferences untouched.
+Other Tinycast actions and conflicts reported by Carbon still block recording.
+
+Tinycast checks enabled symbolic shortcuts and also recognizes ⌃⌘Space because AppKit can supply
+Emoji & Symbols through the Edit menu. With Accessibility access, the recorder can intercept
+these chords before macOS handles them. Outside recording only confirmed, enabled overrides are
+intercepted. The worker tries a head-insert HID tap, then a session tap. Each press dispatches once.
+Repeats and the matching key-up are consumed even when the modifiers lift first.
+
+If the HID tap is unavailable, an active [keyboard helper](key-remap.md) handles ⌃⌘Space on
+the built-in keyboard ahead of the session tap. Other overrides and external keyboards require a tap. The warning
+icon opens Accessibility settings. An override stays on its exact chord when Include Shift changes.
 
 ## Modifier-only shortcuts
 
@@ -174,7 +189,7 @@ view body registers the `AppSettings` dependency, and every keycap re-renders th
 A `KeyShortcut` stores absolute Carbon modifiers, captured from the chord as it arrived, so a chord
 recorded under one Include Shift setting is stale under the other: it would stop collapsing to ✦ *and*
 stop firing, because Carbon is registered for ⌃⌥⌘ while the helper has started sending ⌃⌥⇧⌘. So flipping
-the toggle re-points every stored combo — `HotKeyManager.retargetHyperBindings`, driven by the same
+the toggle re-points ordinary combos — `HotKeyManager.retargetHyperBindings`, driven by the same
 `AppCore.track` observation the feature switches use, swapping the stale chord for the current one
 through `setBinding` so persistence and re-registration stay on one path. A re-point that would land on
 a chord another action already holds is skipped rather than clobbering it; that row keeps its literal
@@ -190,9 +205,9 @@ launch or restored from a backup stays visible with a warning in the recorder.
 
 The settings recorder (`Features/HotKeys/UI/ShortcutRecorder.swift`) is deliberately **not** a focusable
 control: the active recorder is `HotKeyManager.recordingAction` state, and keys are captured by local
-NSEvent monitors while both engines are paused. It records combos and single or double modifier taps,
+NSEvent monitors and, for reserved shortcuts, the active tap. Global dispatch pauses. It records combos and single or double modifier taps,
 including their reported side, by feeding its `.flagsChanged` / `.keyDown` monitors into the same pure detectors
-as the global monitor, so recording needs no event tap and no permission.
+as the global monitor. Local recording works without Accessibility access.
 
 Setting `recordingAction` is what starts and stops the capture, so there is exactly **one**
 `ShortcutCaptureSession` (`HotKeys/Service/`) for the app rather than one per row — which is what lets the

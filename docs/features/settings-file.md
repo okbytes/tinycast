@@ -127,6 +127,9 @@ plus key. Keyless bindings are `left|right ctrl|option|shift|cmd`, their `double
 `double-tap ctrl|option|shift|cmd`, `globe` and `double-tap globe`. The
 recorder's rule holds: a chord needs ⌘, ⌥, ⌃ or fn unless its key is an F-key.
 
+Confirmed [system shortcut overrides](hotkeys.md#overriding-a-macos-shortcut) have an explicit
+`override ` prefix, as in `"override ctrl+cmd+space"`. An ordinary chord keeps using Carbon.
+
 Every key clears the bindings it changes before any is set, and `HotKeySettingsFile.commit` sets them
 once all keys have applied, so a chord the file moves — even between sections — never collides with
 where it was. A chord another action still holds is reported, and the old binding stays.

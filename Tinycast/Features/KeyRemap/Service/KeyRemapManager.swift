@@ -45,6 +45,7 @@ final class KeyRemapManager: HealthCheckable {
 
     @ObservationIgnored weak var healthTicker: HealthTicker?
     @ObservationIgnored private var settings: AppSettings?
+    @ObservationIgnored private weak var systemTap: SystemShortcutTap?
     @ObservationIgnored private var session: XPCSession?
     /// Bumped per session, so a late reply or cancellation from an old one can't touch the new one.
     @ObservationIgnored private var sessionGeneration = 0
@@ -72,8 +73,10 @@ final class KeyRemapManager: HealthCheckable {
         Permissions.openInputMonitoringSettings()
     }
 
-    func start(settings: AppSettings) {
+    func start(settings: AppSettings, systemTap: SystemShortcutTap) {
         self.settings = settings
+        self.systemTap = systemTap
+        systemTap.helperActive = { [weak self] in self?.status == .active }
         observeSettings()
         observeUserSession()
         apply()
@@ -91,6 +94,7 @@ final class KeyRemapManager: HealthCheckable {
             _ = settings?.mehKey
             _ = settings?.hyperKeyIncludesShift
             _ = settings?.hyperKeyQuickPress
+            _ = systemTap?.emojiFallbackID
         } onChange: { [weak self] in
             Task { @MainActor in
                 self?.observeSettings()
@@ -137,7 +141,8 @@ final class KeyRemapManager: HealthCheckable {
         // Read per tick, so flipping it in System Settings reaches the helper within a second.
         let standard = UserDefaults.standard.bool(forKey: "com.apple.keyboard.fnState")
         return KeyRemapConfiguration(
-            bindings: bindings, restartID: pendingRestart, functionKeysAreStandard: standard)
+            bindings: bindings, restartID: pendingRestart, emojiShortcutID: systemTap?.emojiFallbackID,
+            functionKeysAreStandard: standard)
     }
 
     /// "Original key" is offered only for Caps Lock, but settings.json can pair it with any key.
@@ -218,7 +223,14 @@ final class KeyRemapManager: HealthCheckable {
         do {
             let session = try XPCSession(
                 machService: label, options: .privileged,
-                requirement: .isFromSameTeam(andMatchesSigningIdentifier: label)
+                requirement: .isFromSameTeam(andMatchesSigningIdentifier: label),
+                incomingMessageHandler: { [weak self] (event: KeyRemapHelperInterface.EmojiShortcut) -> (any Encodable)? in
+                    Task { @MainActor in
+                        guard let self, generation == self.sessionGeneration, self.session != nil else { return }
+                        self.systemTap?.receiveEmojiShortcut(event.id)
+                    }
+                    return nil
+                }
             ) { [weak self] _ in
                 Task { @MainActor in self?.sessionEnded(generation) }
             }
