@@ -29,6 +29,7 @@ final class AppCore {
     let currencyRates = CurrencyRateStore()
     let regionNumberFormat = RegionNumberFormatMonitor()
     let calendarStore = CalendarStore()
+    let googleTasksStore = GoogleTasksStore()
     let meetingClock = MeetingClock()
     let emojiIndex = EmojiIndex()
     let frequentEmoji = FrequentEmojiStore()
@@ -73,7 +74,8 @@ final class AppCore {
     @ObservationIgnored private(set) lazy var calculatorCoordinator = CalculatorCoordinator(
         calcHistory: calcHistory, paletteCoordinator: paletteCoordinator, core: self)
     @ObservationIgnored private(set) lazy var calendarCoordinator = CalendarCoordinator(
-        store: calendarStore, clock: meetingClock, settings: settings, core: self)
+        store: calendarStore, googleTasks: googleTasksStore, clock: meetingClock,
+        settings: settings, core: self)
     @ObservationIgnored private(set) lazy var cameraCoordinator = CameraCoordinator(core: self)
     @ObservationIgnored private(set) lazy var dictionaryCoordinator = DictionaryCoordinator(
         paletteCoordinator: paletteCoordinator)
@@ -236,6 +238,7 @@ final class AppCore {
     func prepareForTermination() {
         settingsFile?.flush()
         clipboardTextIndexer?.stop()
+        googleTasksStore.stop()
         keyRemap.prepareForTermination()
         inputSourceSwitcher.endSession()
     }
@@ -262,6 +265,7 @@ final class AppCore {
                 _ = $0.menuBarEvents
                 _ = $0.calendarMenuBarDisplay
                 _ = $0.menuBarLinkedEventsOnly
+                _ = $0.calendarShowTaskCountInMenuBar
                 _ = $0.hideCurrentEvent
             }, reproject: { $0.calendarCoordinator.applyClock() })
         // Not a feature switch, but the same re-projection: a combo has the chord's ⇧ bit baked in.

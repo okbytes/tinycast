@@ -157,6 +157,13 @@ run currency-rate-test     Tinycast/Features/Calculator/Model/*.swift \
                            Tinycast/Platform/AppPaths.swift
 run index calc-performance Tinycast/Features/Calculator/Model/*.swift
 run calendar-test          Tinycast/Features/Calendar/Model/*.swift
+run google-tasks-test      Tinycast/Features/Calendar/Model/*.swift \
+                           Tinycast/Features/Calendar/Service/GoogleKeychain.swift \
+                           Tinycast/Features/Calendar/Service/GoogleLoopbackServer.swift \
+                           Tinycast/Features/Calendar/Service/GoogleOAuthClient.swift \
+                           Tinycast/Features/Calendar/Service/GoogleTasksClient.swift \
+                           Tinycast/Features/Calendar/Service/GoogleTasksStore.swift \
+                           Tinycast/Platform/NotificationToken.swift
 DERIVATIVE=Tinycast/Platform/Images/ImageDerivative.swift
 run clipboard-test         Tinycast/Features/Clipboard/Model/ClipboardStore.swift \
                            Tinycast/Features/Clipboard/Model/ClipboardFilter.swift \

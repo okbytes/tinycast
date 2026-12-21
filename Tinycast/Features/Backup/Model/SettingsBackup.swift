@@ -43,6 +43,7 @@ struct SettingsBackup: Codable {
         var calendarMenuBarDisplay: Int?
         var menuBarLinkedEventsOnly: Bool?
         var calendarMenuBarHidesWhenEmpty: Bool?
+        var calendarShowTaskCountInMenuBar: Bool?
         var hideCurrentEvent: Int?
     }
 
@@ -101,6 +102,7 @@ extension SettingsBackup {
             calendarMenuBarDisplay: s.calendarMenuBarDisplay.rawValue,
             menuBarLinkedEventsOnly: s.menuBarLinkedEventsOnly,
             calendarMenuBarHidesWhenEmpty: s.calendarMenuBarHidesWhenEmpty,
+            calendarShowTaskCountInMenuBar: s.calendarShowTaskCountInMenuBar,
             hideCurrentEvent: s.hideCurrentEvent.rawValue)
 
         let hk = core.hotKeys
@@ -266,6 +268,10 @@ extension SettingsBackup {
         }
         if let flag = s.calendarMenuBarHidesWhenEmpty {
             settings.calendarMenuBarHidesWhenEmpty = flag
+            count += 1
+        }
+        if let flag = s.calendarShowTaskCountInMenuBar {
+            settings.calendarShowTaskCountInMenuBar = flag
             count += 1
         }
         if let raw = s.hideCurrentEvent, let hide = HideCurrentEvent(rawValue: raw) {

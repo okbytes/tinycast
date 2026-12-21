@@ -68,6 +68,8 @@ enum SettingsFileSchema {
         case .menuBarEvents: return bind(settings, \.menuBarEvents)
         case .menuBarLinkedEventsOnly: return bind(settings, \.menuBarLinkedEventsOnly)
         case .calendarMenuBarHidesWhenEmpty: return bind(settings, \.calendarMenuBarHidesWhenEmpty)
+        case .calendarShowTaskCountInMenuBar:
+            return bind(settings, \.calendarShowTaskCountInMenuBar)
         case .hideCurrentEvent: return bind(settings, \.hideCurrentEvent)
         }
     }

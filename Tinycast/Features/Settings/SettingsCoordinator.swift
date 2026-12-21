@@ -55,6 +55,7 @@ extension View {
             .environment(core.visibility)
             .environment(core.aliases)
             .environment(core.calendarStore)
+            .environment(core.googleTasksStore)
             .scrollContentBackground(.hidden)
     }
 }

@@ -40,6 +40,7 @@ enum SettingsFileKey: String, CaseIterable, Sendable {
     case menuBarEvents = "calendar.menuBarUpcomingEvents"
     case menuBarLinkedEventsOnly = "calendar.menuBarLinkedEventsOnly"
     case calendarMenuBarHidesWhenEmpty = "calendar.menuBarHidesWhenEmpty"
+    case calendarShowTaskCountInMenuBar = "calendar.menuBarShowTaskCount"
     case hideCurrentEvent = "calendar.hideCurrentEventAfterMinutes"
 
     /// The top-level object the key sits in.

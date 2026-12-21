@@ -32,6 +32,7 @@ enum AppSettingsKey: String, CaseIterable {
     case calendarMenuBarDisplay = "calendarMenuBarDisplay"
     case menuBarLinkedEventsOnly = "menuBarLinkedEventsOnly"
     case calendarMenuBarHidesWhenEmpty = "calendarMenuBarHidesWhenEmpty"
+    case calendarShowTaskCountInMenuBar = "calendarShowTaskCountInMenuBar"
     case hideCurrentEvent = "hideCurrentEvent"
     case settingsFileEnabled = "settingsFileEnabled"
 }

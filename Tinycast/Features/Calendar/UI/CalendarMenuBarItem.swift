@@ -5,25 +5,31 @@ struct CalendarMenuBarLabel: View {
     let appName: String
 
     private var display: CalendarMenuBarDisplay { AppCore.shared.settings.calendarMenuBarDisplay }
-    private var meeting: MeetingEvent? { AppCore.shared.calendarCoordinator.menuBarEvent }
+    private var coordinator: CalendarCoordinator { AppCore.shared.calendarCoordinator }
 
     var body: some View {
-        switch (display, meeting) {
-        case (.disabled, _):
+        switch (display, coordinator.menuBarEvent, coordinator.menuBarTaskSummary) {
+        case (.disabled, _, _):
             EmptyView()
-        case (.meetingIcon, let meeting?):
+        case (.meetingIcon, let meeting?, _):
             icon(meeting.link?.provider.sfSymbol ?? "calendar", describing: meeting.title)
-        case (.meetingTitle, let meeting?):
+        case (.meetingTitle, let meeting?, _):
             HStack(spacing: Theme.Spacing.xs) {
                 if let color = meeting.calendarColor {
                     Image(nsImage: color.menuBarDot).accessibilityHidden(true)
                 }
                 title(summary(for: meeting))
             }
-        case (.meetingTitle, nil)
-        where !AppCore.shared.calendarCoordinator.hasUpcomingMenuBarEvent:
+        case (.meetingIcon, nil, let summary?):
+            icon(summary.sfSymbol, describing: summary.titleText ?? "Google Tasks")
+        case (.meetingTitle, nil, let summary?):
+            HStack(spacing: Theme.Spacing.xs) {
+                Image(systemName: summary.sfSymbol).accessibilityHidden(true)
+                title(summary.titleText ?? "")
+            }
+        case (.meetingTitle, nil, nil) where !coordinator.hasUpcomingMenuBarEvent:
             title("No upcoming events")
-        case (_, nil):
+        case (_, nil, nil):
             icon("calendar", describing: "no current meeting")
         }
     }
@@ -59,7 +65,29 @@ struct CalendarMenuBarMenu: View {
                     }
                 }
             }
+            if coordinator.googleTasksNeedsReauth {
+                Section {
+                    Button("Reconnect Google Tasks…", systemImage: "exclamationmark.triangle") {
+                        AppCore.shared.settingsCoordinator.showSettings(tab: .calendar)
+                    }
+                }
+            }
             MenuBarAgenda()
+            if coordinator.googleTasksConnected {
+                Section {
+                    Button("Open Google Calendar", systemImage: "safari") {
+                        coordinator.openGoogleCalendar()
+                    }
+                    Button(
+                        coordinator.isRefreshingGoogleTasks
+                            ? "Refreshing Google Tasks…" : "Refresh Google Tasks",
+                        systemImage: "arrow.clockwise"
+                    ) {
+                        coordinator.refreshGoogleTasks()
+                    }
+                    .disabled(coordinator.isRefreshingGoogleTasks)
+                }
+            }
             Section {
                 Button("Calendar Settings…", systemImage: "gearshape") {
                     AppCore.shared.settingsCoordinator.showSettings(tab: .calendar)
@@ -71,11 +99,24 @@ struct CalendarMenuBarMenu: View {
     }
 }
 
-/// The span's remaining meetings by day; a click opens one in Calendar.
+/// The span's remaining meetings and Google Tasks by day.
 private struct MenuBarAgenda: View {
     var body: some View {
         let now = AppCore.shared.meetingClock.now
-        ForEach(AppCore.shared.calendarCoordinator.menuBarAgenda) { group in
+        let today = TaskDay.today(now: now, calendar: .current)
+        let agenda = AppCore.shared.calendarCoordinator.menuBarAgenda
+        if !agenda.overdueTasks.isEmpty {
+            Section("Overdue · \(agenda.overdueTasks.count)") {
+                ForEach(agenda.overdueTasks) { task in
+                    MenuBarTaskRow(
+                        task: task,
+                        dateLabel: task.overdueDay(relativeTo: today)?.shortLabel(
+                            calendar: .current),
+                        isOverdue: true)
+                }
+            }
+        }
+        ForEach(agenda.days) { group in
             Section(group.day.title(calendar: .current)) {
                 ForEach(group.meetings) { meeting in
                     Button {
@@ -90,6 +131,45 @@ private struct MenuBarAgenda: View {
                         }
                     }
                 }
+                ForEach(group.tasks) { task in
+                    MenuBarTaskRow(task: task, dateLabel: nil, isOverdue: false)
+                }
+            }
+        }
+    }
+}
+
+private struct MenuBarTaskRow: View {
+    let task: AgendaTask
+    let dateLabel: String?
+    let isOverdue: Bool
+
+    private var isCompleting: Bool {
+        AppCore.shared.googleTasksStore.completingTaskIDs.contains(task.id)
+    }
+
+    private var rowTitle: String {
+        guard let dateLabel else { return task.title }
+        return "\(task.title) · \(dateLabel)"
+    }
+
+    var body: some View {
+        Menu {
+            Button(
+                isCompleting ? "Completing…" : "Mark Complete",
+                systemImage: "checkmark.circle"
+            ) {
+                AppCore.shared.calendarCoordinator.completeTask(task)
+            }
+            .disabled(isCompleting)
+            Button("Open in Google Tasks", systemImage: "arrow.up.right.square") {
+                AppCore.shared.calendarCoordinator.openGoogleTask(task)
+            }
+        } label: {
+            Label {
+                Text(rowTitle)
+            } icon: {
+                Image(systemName: isOverdue ? "exclamationmark.square" : "square")
             }
         }
     }

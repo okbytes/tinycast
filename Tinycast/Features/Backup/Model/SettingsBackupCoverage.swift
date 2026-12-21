@@ -30,6 +30,7 @@ enum SettingsBackupCoverage {
         "calendarMenuBarDisplay": .calendarMenuBarDisplay,
         "menuBarLinkedEventsOnly": .menuBarLinkedEventsOnly,
         "calendarMenuBarHidesWhenEmpty": .calendarMenuBarHidesWhenEmpty,
+        "calendarShowTaskCountInMenuBar": .calendarShowTaskCountInMenuBar,
         "hideCurrentEvent": .hideCurrentEvent
     ]
 

@@ -4,6 +4,7 @@ struct CalendarSettingsView: View {
     @Environment(AppCore.self) private var core
     @Environment(AppSettings.self) private var settings
     @Environment(CalendarStore.self) private var store
+    @Environment(GoogleTasksStore.self) private var googleTasks
 
     var body: some View {
         @Bindable var settings = settings
@@ -13,8 +14,8 @@ struct CalendarSettingsView: View {
                     SettingsFeatureToggleLabel(
                         anchor: .calendarCalendar, title: "Enable calendar",
                         subtitle:
-                            "Reads \(settings.calendarSpan.possessivePhrase) events "
-                            + "for the menu bar. Nothing leaves this Mac.")
+                            "Reads \(settings.calendarSpan.possessivePhrase) events from macOS "
+                            + "Calendar for the menu bar. Nothing leaves this Mac.")
                 }
             }
             .settingsAnchor(.calendarCalendar)
@@ -40,6 +41,8 @@ struct CalendarSettingsView: View {
                     }
                 }
             }
+
+            GoogleTasksSettingsSection()
 
             Section {
                 Picker(selection: $settings.calendarMenuBarDisplay) {
@@ -77,6 +80,12 @@ struct CalendarSettingsView: View {
                 }
                 .toggleStyle(.checkbox)
                 .settingsEnabled(settings.calendarMenuBarDisplay != .disabled)
+                Toggle(isOn: $settings.calendarShowTaskCountInMenuBar) {
+                    SettingsRowTitle(.calendarMenuBar, "Show task count in menu bar")
+                }
+                .toggleStyle(.checkbox)
+                .settingsEnabled(
+                    settings.calendarMenuBarDisplay != .disabled && googleTasks.isConnected)
                 Picker(selection: $settings.hideCurrentEvent) {
                     ForEach(HideCurrentEvent.allCases) { hide in
                         Text(hide.title).tag(hide)
@@ -89,7 +98,7 @@ struct CalendarSettingsView: View {
             } header: {
                 SettingsSectionHeader(.calendarMenuBar)
             }
-            .settingsEnabled(settings.calendarEnabled)
+            .settingsEnabled(settings.calendarEnabled || googleTasks.isConnected)
 
             CalendarPickerSection()
                 .settingsEnabled(settings.calendarEnabled)
@@ -97,7 +106,7 @@ struct CalendarSettingsView: View {
         .formStyle(.grouped)
         .settingsScrollTarget(.calendar)
         .releasesFocusOnOutsideClick()
-        // The snapshot is only reloaded while the feature runs, so a grant made in Settings lands here.
+        // Snapshots reload only while running, so a grant made in Settings lands on appear.
         .onAppear { store.refreshAccess() }
     }
 
@@ -106,6 +115,141 @@ struct CalendarSettingsView: View {
         Binding(
             get: { settings.calendarEnabled },
             set: { core.calendarCoordinator.setCalendarEnabled($0) }
+        )
+    }
+}
+
+/// Optional per-Mac Google Tasks connection and task-list picker; never synced or backed up.
+private struct GoogleTasksSettingsSection: View {
+    @Environment(AppCore.self) private var core
+    @Environment(GoogleTasksStore.self) private var googleTasks
+
+    var body: some View {
+        Section {
+            connectionRow
+
+            if let error = googleTasks.lastError, !googleTasks.needsReauth {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            if googleTasks.isConnected {
+                if googleTasks.taskLists.isEmpty {
+                    Text(googleTasks.isRefreshing ? "Loading task lists…" : "No task lists found.")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                } else {
+                    ForEach(googleTasks.taskLists) { list in
+                        GoogleTaskListRow(list: list)
+                    }
+                }
+            }
+        } header: {
+            SettingsSectionHeader(.calendarGoogleTasks)
+        }
+    }
+
+    @ViewBuilder
+    private var connectionRow: some View {
+        if !googleTasks.hasCredentials {
+            SettingsRow(
+                title: "Connect with Google Cloud Personal mode",
+                subtitle:
+                    "Import a Desktop OAuth client JSON to show and complete Google Tasks in the "
+                    + "menu bar. macOS Calendar events never leave this Mac.",
+                subtitleLineLimit: 3
+            ) {
+                Button("Import OAuth JSON…") {
+                    core.calendarCoordinator.importGoogleCredentials()
+                }
+            }
+        } else if googleTasks.isConnecting {
+            SettingsRow(
+                title: "Waiting for Google sign-in…",
+                subtitle: googleTasks.clientIDPreview
+            ) {
+                HStack(spacing: Theme.Spacing.sm) {
+                    ProgressView().controlSize(.small)
+                    Button("Cancel") {
+                        core.calendarCoordinator.cancelGoogleTasksConnect()
+                    }
+                }
+            }
+        } else if googleTasks.isConnected {
+            SettingsRow(
+                title: googleTasks.needsReauth ? "Sign-in expired" : "Connected",
+                subtitle: connectedSubtitle,
+                subtitleLineLimit: 2
+            ) {
+                HStack(spacing: Theme.Spacing.sm) {
+                    if googleTasks.needsReauth {
+                        Button("Reconnect…") {
+                            core.calendarCoordinator.connectGoogleTasks()
+                        }
+                    } else {
+                        Button("Refresh") {
+                            core.calendarCoordinator.refreshGoogleTasks()
+                        }
+                        .disabled(googleTasks.isRefreshing)
+                    }
+                    Button("Disconnect") {
+                        core.calendarCoordinator.disconnectGoogleTasks()
+                    }
+                }
+            }
+        } else {
+            SettingsRow(
+                title: "OAuth credentials ready",
+                subtitle: googleTasks.clientIDPreview.map { "Client: \($0)" }
+                    ?? "Desktop OAuth JSON stored in Keychain.",
+                subtitleLineLimit: 2
+            ) {
+                HStack(spacing: Theme.Spacing.sm) {
+                    Button("Connect…") {
+                        core.calendarCoordinator.connectGoogleTasks()
+                    }
+                    Button("Replace JSON…") {
+                        core.calendarCoordinator.importGoogleCredentials()
+                    }
+                    Button("Remove") {
+                        core.calendarCoordinator.removeGoogleCredentials()
+                    }
+                }
+            }
+        }
+    }
+
+    private var connectedSubtitle: String {
+        if googleTasks.needsReauth {
+            return "Google sign-in expired. Reconnect to resume syncing tasks."
+        }
+        let count = googleTasks.tasks.count
+        let tasksText = count == 1 ? "1 active task" : "\(count) active tasks"
+        if let preview = googleTasks.clientIDPreview {
+            return "\(tasksText) · \(preview)"
+        }
+        return tasksText
+    }
+}
+
+private struct GoogleTaskListRow: View {
+    let list: GoogleTaskList
+    @Environment(GoogleTasksStore.self) private var googleTasks
+
+    var body: some View {
+        SettingsRow(title: list.title) {
+            Toggle("", isOn: binding)
+                .labelsHidden()
+                .toggleStyle(.checkbox)
+                .accessibilityLabel("Include \(list.title) in tasks")
+        }
+    }
+
+    private var binding: Binding<Bool> {
+        Binding(
+            get: { googleTasks.isEnabled(list) },
+            set: { googleTasks.setEnabled($0, for: list) }
         )
     }
 }
