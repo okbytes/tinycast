@@ -36,7 +36,6 @@ extension SettingsAnchor {
         tab: .clipboard, title: "Disabled Applications")
 
     static let calendarCalendar = Self(tab: .calendar, title: "Calendar")
-    static let calendarGoogleTasks = Self(tab: .calendar, title: "Google Tasks")
     static let calendarMenuBar = Self(tab: .calendar, title: "Menu Bar")
     static let calendarCalendars = Self(tab: .calendar, title: "Calendars")
 

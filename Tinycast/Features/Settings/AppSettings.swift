@@ -213,14 +213,6 @@ final class AppSettings {
         }
     }
 
-    var calendarShowTaskCountInMenuBar: Bool {
-        didSet {
-            defaults.set(
-                calendarShowTaskCountInMenuBar,
-                forKey: Key.calendarShowTaskCountInMenuBar.rawValue)
-        }
-    }
-
     var hideCurrentEvent: HideCurrentEvent {
         didSet { defaults.set(hideCurrentEvent.rawValue, forKey: Key.hideCurrentEvent.rawValue) }
     }
@@ -334,9 +326,6 @@ final class AppSettings {
             || defaults.bool(forKey: Key.menuBarLinkedEventsOnly.rawValue)
         calendarMenuBarHidesWhenEmpty =
             defaults.bool(forKey: Key.calendarMenuBarHidesWhenEmpty.rawValue)
-        calendarShowTaskCountInMenuBar =
-            defaults.object(forKey: Key.calendarShowTaskCountInMenuBar.rawValue) == nil
-            || defaults.bool(forKey: Key.calendarShowTaskCountInMenuBar.rawValue)
         hideCurrentEvent =
             defaults.object(forKey: Key.hideCurrentEvent.rawValue)
             .flatMap { $0 as? Int }

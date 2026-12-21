@@ -89,8 +89,7 @@ If a change touches anything in the right column, the harness on the left is man
 | `image-thumbnail-test` | Helper generation, fallback, reuse and removal of disk thumbnails |
 | `quick-look-test` | Supported clipboard preview types and exclusions |
 | `calc-test` | all of `Calculator/Model/` |
-| `calendar-test` | all of `Calendar/Model/` — link detection, the agenda and menu-bar windows, the day buckets, Google Tasks models, combined agenda, OAuth client JSON parsing |
-| `google-tasks-test` | `Calendar/Service/Google*.swift` — PKCE, loopback server, pagination, Keychain seam, 401 retry, `invalid_grant`, completion dedupe, backoff and disconnect isolation |
+| `calendar-test` | all of `Calendar/Model/` — link detection, the agenda and menu-bar windows, the day buckets |
 | `clipboard-search-test` | Ordinary and OCR result ordering, opt-in lifecycle, cancellation, pins and type filters |
 | `clipboard-text-test` | Apple Vision/PDF extraction, scheduling, retry backoff and recovery |
 | `paste-sequence-test` | `Clipboard/Model/PasteSequence.swift` — the walk's order, its end, and what starts it over |

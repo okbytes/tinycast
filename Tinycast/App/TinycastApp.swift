@@ -57,7 +57,7 @@ struct TinycastApp: App {
     /// Read in `body`, so Observation re-runs the scene when the coordinator's flag flips.
     private var isCalendarMenuBarHiddenWhenEmpty: Bool {
         AppCore.shared.settings.calendarMenuBarHidesWhenEmpty
-            && !AppCore.shared.calendarCoordinator.hasMenuBarContent
+            && !AppCore.shared.calendarCoordinator.hasMenuBarEvent
     }
 
     /// Declared, not assigned to `NSApp.mainMenu`: SwiftUI rebuilds the menu on any scene change.

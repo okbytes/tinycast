@@ -256,13 +256,10 @@ enum SettingsSearchCatalog {
     private static let calendar: [SettingsSearchEntry] = [
         .init(
             pane: .calendar,
-            keywords: ["meetings", "events", "menubar", "agenda", "schedule", "google", "tasks"]),
+            keywords: ["meetings", "events", "menubar", "agenda", "schedule"]),
         .init(
             .calendarCalendar, "Enable calendar",
             keywords: ["events", "access", "permission"]),
-        .init(
-            group: .calendarGoogleTasks, "Google Tasks",
-            keywords: ["tasks", "google", "oauth", "todo", "reminders", "lists", "connect"]),
         .init(
             .calendarMenuBar, "Calendar in Menu Bar",
             keywords: ["status item", "menubar", "date"]),
@@ -278,9 +275,6 @@ enum SettingsSearchCatalog {
         .init(
             .calendarMenuBar, "Hide when there are no upcoming events",
             keywords: ["empty", "idle", "menubar", "space"]),
-        .init(
-            .calendarMenuBar, "Show task count in menu bar",
-            keywords: ["tasks", "overdue", "google", "menubar", "count"]),
         .init(
             .calendarMenuBar, "Hide Current Event",
             keywords: ["started", "time left", "menubar"]),

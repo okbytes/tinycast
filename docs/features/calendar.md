@@ -1,20 +1,16 @@
 # Calendar
 
-One surface over the Mac's own calendar and, optionally, Google Tasks: a **menu-bar item** that
-shows what is coming up next at a glance, lists meetings and tasks on click, hands events to
-Calendar.app, and completes or opens Google Tasks.
+One surface over the Mac's own calendar: a **menu-bar item** that shows what is coming up next at a
+glance, lists the schedule on click, and hands any event to Calendar.app.
 
 ## Invariants
 
-- **Nothing polls, and there is one timer.** For EventKit, `.EKEventStoreChanged` is the reload
-  signal, held through the RAII `NotificationToken`, and `NSWorkspace.didWakeNotification` covers
-  the sleep it cannot. For Google Tasks (inert until connected on this Mac), refreshes piggyback
-  on the same minute clock (`reloadIfStale` every ten minutes with exponential backoff on failure)
-  plus wake and manual refresh. `MeetingClock` is the only timer: one tick on the minute boundary,
-  running **only while the menu bar shows the calendar item** and at least one source is enabled.
-  With `Calendar in Menu Bar` on Disabled, an idle Mac owns no timer and runs no Google refreshes.
-  `CalendarCoordinator.applyClock` is the one place that decides, and the clock's `Task` is stored
-  and cancelled in `stop()` and in an `isolated deinit`.
+- **Nothing polls, and there is one timer.** `.EKEventStoreChanged` is the reload signal, held
+  through the RAII `NotificationToken`, and `NSWorkspace.didWakeNotification` covers the sleep it
+  cannot. `MeetingClock` is the only timer: one tick on the minute boundary, running **only while the
+  menu bar shows the calendar item**. With `Calendar in Menu Bar` on Disabled, an idle Mac owns no
+  timer at all. `CalendarCoordinator.applyClock` is the one place that decides, and the clock's `Task`
+  is stored and cancelled in `stop()` and in an `isolated deinit`.
 - **Recurrence comes from `predicateForEvents(withStart:end:calendars:)`**, which expands occurrences
   itself. Masters are never fetched and recurrence is never hand-rolled.
 - **`MeetingSpan` narrows the fetch, never what the menu bar filters.** `calendarSpan` reaches EventKit
@@ -34,15 +30,13 @@ Calendar.app, and completes or opens Google Tasks.
   grants**, so a prompt that fails or is dismissed can never leave the feature reading as on with no
   access. Enabling is re-offered whenever access is anything but granted — by the Calendar pane and by
   the Permissions pane — so a TCC record lost after the setting was already on never strands it.
-- **Per-calendar and per-task-list toggles live on their stores, not `AppSettings`.** Calendar
-  identifiers, Google OAuth credentials, refresh tokens, and task-list exclusions are
-  machine-specific, so they stay strictly outside backups and `settings.json`.
+- **Per-calendar toggles live on `CalendarStore`, not `AppSettings`.** Calendar identifiers are
+  machine-specific, so they are deliberately outside the backup mirror.
 - **`MeetingEvent` carries only what the menu bar needs.** The event's URL, location and notes are
   scanned for a link and dropped, and attendees are read only for the user's own response, so a busy
   calendar's invites never sit in the snapshot every tick diffs.
 - **`Model/` stays Foundation-only**; `calendar-test` compiles the shipped sources. EventKit lives in
-  `Service/CalendarStore.swift`, Google OAuth/Tasks I/O lives in `Service/Google*.swift`, and
-  nothing platform- or transport-shaped leaves them.
+  `Service/CalendarStore.swift` and nothing EventKit-shaped leaves it.
 
 ## The pure layer
 
@@ -58,10 +52,6 @@ Calendar.app, and completes or opens Google Tasks.
   cuts the agenda into the menu's day sections.
 - **`MeetingSpan`** — how far ahead the store reads, and the phrasing that names those days.
 - **`MenuBarSummary`** — which event the menu bar carries, and for how long.
-- **`TaskDay`**, **`AgendaTask`**, **`GoogleTaskList`**, **`GoogleTasksFeed`**, **`TaskAgenda`** —
-  date-only Google Tasks models, v1 feed decoding, overdue classification, combined meeting+task
-  day groups (`CalendarAgenda`), and the menu-bar task summary (`TaskMenuBarSummary`).
-- **`GoogleOAuthConfig`** — parses and validates a Google Cloud Desktop OAuth client JSON file.
 
 ### Finding the link
 
@@ -128,50 +118,27 @@ glyph when nothing is due, so the calendar item never disappears out from under 
 Title** mode, once no event remains today it instead reads `No upcoming events`.
 
 **Hide when there are no upcoming events** instead takes the item out whenever it would show the bare
-glyph or that placeholder — whenever `menuBarEvent` and `menuBarTaskSummary` are both nil — so it
-follows `Show Upcoming Events`, `Only show events with meetings`, `Hide Current Event`, and
-`Show task count in menu bar` rather than adding a rule of its own: on *Today* it leaves after the
-day's last event and actionable tasks, on a minutes lead it also leaves between meetings when no
-tasks are due today or overdue. The scene has to read that fact, so
-`CalendarCoordinator.hasMenuBarContent` is **stored and written only when it flips** — a derived
-read would re-run `TinycastApp.body`, and the main menu with it, on every minute tick. SwiftUI writes
+glyph or that placeholder — whenever `menuBarEvent` is nil — so it follows `Show Upcoming Events`,
+`Only show events with meetings` and `Hide Current Event` rather than adding a rule of its own: on
+*Today* it leaves after the day's last event, on a minutes lead it also leaves between meetings. The
+scene has to read that fact, so `CalendarCoordinator.hasMenuBarEvent` is **stored and written only
+when it flips** — a derived read would re-run `TinycastApp.body`, and the main menu with it, on every
+minute tick. SwiftUI writes
 `false` back through `isInserted` when it removes the item itself, so the insertion setter ignores a
 removal while the item is hidden for being empty: only a drag-out turns the display to `.disabled`.
 
-When Google Tasks is connected and no meeting is currently displayed in the menu bar, **Show task
-count in menu bar** falls back to a compact summary (`N overdue` or `N task(s) today` in **Meeting
-Title** mode, `checklist` in **Meeting Icon** mode). Timed meetings always take precedence over the
-task summary.
+`CalendarMenuBarMenu` lists calendar actions only — `Open in Calendar` and `Dismiss Event` for the
+displayed event, then the agenda, then `Calendar Settings…` (⌘,) — so the two menus never repeat each
+other. Each block is a `Section`, so SwiftUI draws the separators and a missing block never leaves a
+stray one.
 
-`CalendarMenuBarMenu` lists calendar and task actions only — `Open in Calendar` and `Dismiss Event`
-for the displayed event, a reconnect prompt if Google sign-in expired, the combined agenda
-(**Overdue** followed by each day's meetings and tasks), Google quick actions (`Open Google Calendar`
-and `Refresh Google Tasks` when connected), then `Calendar Settings…` (⌘,) — so the two menus never
-repeat each other. Each block is a `Section`, so SwiftUI draws the separators and a missing block
-never leaves a stray one.
-
-The agenda is `CalendarCoordinator.menuBarAgenda`: `TaskAgenda.combined` merges
-`UpcomingWindow.agenda` over the span with Google Tasks due or deadlined in the same span, plus any
-overdue tasks in their own leading section. Timed meetings remain chronologically ordered with their
-calendar colour ring and click-to-open in Calendar.app; date-only Google Tasks appear beneath that
-day's meetings with a submenu offering **Mark Complete** and **Open in Google Tasks**.
-
-## Google Tasks
-
-Google's public Tasks REST API (`tasks.googleapis.com/tasks/v1`) strips scheduled time-of-day from
-`due` timestamps (normalising to `YYYY-MM-DDT00:00:00.000Z`), so `TaskDay` parses the leading
-Gregorian date without timezone conversion and never invents a midnight appointment or countdown.
-
-Authentication uses a user-imported Google Cloud **Personal mode** Desktop OAuth client JSON,
-PKCE (`CryptoKit`), and a one-shot ephemeral `127.0.0.1` loopback listener (`Network.framework`) in
-`GoogleLoopbackServer`. Both the imported OAuth client JSON and refresh token are stored in
-non-synchronizing Keychain items under `<bundleID>.google.tasks`, while non-sensitive connection
-markers and excluded task-list IDs live in machine-local `UserDefaults` so a disconnected Mac never
-touches Keychain or the network.
-
-The write scope (`https://www.googleapis.com/auth/tasks`) allows marking tasks complete directly
-from the menu bar via `PATCH`. Completions are deduplicated in-flight and guarded by a completion
-generation counter so an older refresh completing afterwards cannot resurrect a just-completed task.
+The agenda is `CalendarCoordinator.menuBarAgenda`: `UpcomingWindow.agenda` over the span, read off
+`MeetingClock`, so a meeting that ends leaves on the minute, then cut into one section per day by
+`MeetingDayGroup`. Each row reads `start – end title` beside a ring in its calendar's colour, filled
+while the meeting is under way, and a click opens that event in Calendar.app. **It is the schedule,
+not the title's candidate list**: it ignores `Only show events with meetings` and dismissals, which
+decide only what the item itself shows, and keeps the displayed event so the list never shifts
+under a handover.
 
 `Open in Calendar` and an agenda row go through one path, `CalendarCoordinator.openInCalendar`, which
 hands `ical://ekevent/<calendarItemID>?method=show&options=more` to Calendar.app.
