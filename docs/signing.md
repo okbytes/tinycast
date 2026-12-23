@@ -18,12 +18,25 @@ releases. A build signed some other way loses Hyper and asks for both grants aga
   makes the Apple Development certificate; `security find-identity -p codesigning -v` lists it.
 - **The Mac that cuts releases**, additionally:
   1. In Xcode, **Settings → Accounts → Manage Certificates → + → Developer ID Application**.
-  2. Store notarization credentials under the profile name `release.sh` expects, using an
-     app-specific password from appleid.apple.com:
+  2. Create an App Store Connect **Team** API key (not an Individual key — Apple blocks
+     Individual keys from `notarytool`) at **App Store Connect → Users and Access → Integrations →
+     App Store Connect API → Team Keys**, with the **Developer** role. Download
+     `AuthKey_<KEY_ID>.p8` and store it alongside its IDs outside the repo:
 
      ```sh
-     xcrun notarytool store-credentials tinycast --apple-id <apple-id> --team-id P4RDBS9676
+     mkdir -p -m 700 ~/.config/apple-notary
+     mv ~/Downloads/AuthKey_<KEY_ID>.p8 ~/.config/apple-notary/
+     cat <<'EOF' > ~/.config/apple-notary/config
+     NOTARY_KEY_ID=<KEY_ID>
+     NOTARY_ISSUER=<ISSUER_ID>
+     EOF
+     chmod 600 ~/.config/apple-notary/AuthKey_<KEY_ID>.p8 ~/.config/apple-notary/config
      ```
+
+     Passing `--key` / `--key-id` / `--issuer` directly avoids the macOS Data Protection keychain,
+     so notarization works with the lid closed or screen locked over a remote session, and the
+     same directory is shared across repos. `NOTARY_KEY`, `NOTARY_KEY_ID`, `NOTARY_ISSUER`,
+     `NOTARY_CONFIG`, and `NOTARY_PROFILE` override the defaults when set in the environment.
 
 - **Macs that only install** need neither: `scripts/install.sh` needs only `gh`, logged in.
 
@@ -37,8 +50,8 @@ releases. A build signed some other way loses Hyper and asks for both grants aga
 
 With no version, `release.sh` bumps the latest GitHub release's minor (v0.18.0 → 0.19.0), and
 stops if it can't read one. It refuses a dirty tree or a version already tagged, signs Release
-with Developer ID, runs `verify-signature.sh`, notarizes the zipped app with the `tinycast`
-profile and staples the ticket, so the published zip opens offline. It then pushes the tag and attaches the zip to a GitHub
+with Developer ID, runs `verify-signature.sh`, notarizes the zipped app with the App Store Connect
+API key and staples the ticket, so the published zip opens offline. It then pushes the tag and attaches the zip to a GitHub
 release on this private repo, with the commits since the last release as notes. The version it
 stamps shows at the foot of the Settings sidebar; a Debug build always reads 0.1.0. `install.sh`
 checks the download passes Gatekeeper before it replaces the installed copy, so a build that
