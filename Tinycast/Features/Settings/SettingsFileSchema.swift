@@ -63,12 +63,6 @@ enum SettingsFileSchema {
         case .clipboardDefaultAction: return bind(settings, \.clipboardDefaultAction)
         case .clipboardDisabledApps: return bind(settings, \.clipboardDisabledApps)
         case .clipboardCommands: return launcher.commandsBinding(for: key, owner: .clipboard)
-        case .calendarSpan: return bind(settings, \.calendarSpan)
-        case .calendarMenuBarDisplay: return bind(settings, \.calendarMenuBarDisplay)
-        case .menuBarEvents: return bind(settings, \.menuBarEvents)
-        case .menuBarLinkedEventsOnly: return bind(settings, \.menuBarLinkedEventsOnly)
-        case .calendarMenuBarHidesWhenEmpty: return bind(settings, \.calendarMenuBarHidesWhenEmpty)
-        case .hideCurrentEvent: return bind(settings, \.hideCurrentEvent)
         }
     }
 }
@@ -93,50 +87,6 @@ extension ClipboardRetention: SettingsFileToken {
         case .sixMonths: 180
         case .year: 365
         case .forever: "forever"
-        }
-    }
-}
-
-extension MeetingSpan: SettingsFileToken {
-    var settingsToken: SettingsFileJSON {
-        switch self {
-        case .today: "today"
-        case .todayAndTomorrow: "todayAndTomorrow"
-        case .nextSevenDays: "nextSevenDays"
-        }
-    }
-}
-
-extension CalendarMenuBarDisplay: SettingsFileToken {
-    var settingsToken: SettingsFileJSON {
-        switch self {
-        case .disabled: "disabled"
-        case .meetingIcon: "meetingIcon"
-        case .meetingTitle: "meetingTitle"
-        }
-    }
-}
-
-extension MenuBarEvents: SettingsFileToken {
-    var settingsToken: SettingsFileJSON {
-        switch self {
-        case .today: "today"
-        case .two: 2
-        case .five: 5
-        case .ten: 10
-        case .thirty: 30
-        }
-    }
-}
-
-extension HideCurrentEvent: SettingsFileToken {
-    var settingsToken: SettingsFileJSON {
-        switch self {
-        case .dontHide: "never"
-        case .automatically: 0
-        case .afterFive: 5
-        case .afterTen: 10
-        case .afterThirty: 30
         }
     }
 }

@@ -37,13 +37,6 @@ struct SettingsBackup: Codable {
         var windowCenterWidth: Int?
         // A `~` path, so it lands on the other Mac's home; the folder itself is not carried.
         var commandFolder: String?
-        // No `calendarEnabled`, so an import grants no access; the span only narrows what is read.
-        var calendarSpan: Int?
-        var menuBarEvents: Int?
-        var calendarMenuBarDisplay: Int?
-        var menuBarLinkedEventsOnly: Bool?
-        var calendarMenuBarHidesWhenEmpty: Bool?
-        var hideCurrentEvent: Int?
     }
 
     /// One entry per bindable action. docs/features/hotkeys.md#persistence
@@ -95,13 +88,7 @@ extension SettingsBackup {
             windowHalfStart: s.windowHalfStart.rawValue,
             windowQuarterStart: s.windowQuarterStart.rawValue,
             windowCenterWidth: s.windowCenterWidth,
-            commandFolder: s.commandFolder,
-            calendarSpan: s.calendarSpan.rawValue,
-            menuBarEvents: s.menuBarEvents.rawValue,
-            calendarMenuBarDisplay: s.calendarMenuBarDisplay.rawValue,
-            menuBarLinkedEventsOnly: s.menuBarLinkedEventsOnly,
-            calendarMenuBarHidesWhenEmpty: s.calendarMenuBarHidesWhenEmpty,
-            hideCurrentEvent: s.hideCurrentEvent.rawValue)
+            commandFolder: s.commandFolder)
 
         let hk = core.hotKeys
         var hotkeys = HotkeyBackup()
@@ -244,32 +231,6 @@ extension SettingsBackup {
         }
         if let path = s.commandFolder {
             settings.commandFolder = path
-            count += 1
-        }
-        if let raw = s.calendarSpan, let span = MeetingSpan(rawValue: raw) {
-            settings.calendarSpan = span
-            count += 1
-        }
-        if let raw = s.menuBarEvents, let lead = MenuBarEvents(rawValue: raw) {
-            settings.menuBarEvents = lead
-            count += 1
-        }
-        if let raw = s.calendarMenuBarDisplay,
-            let display = CalendarMenuBarDisplay(rawValue: raw)
-        {
-            settings.calendarMenuBarDisplay = display
-            count += 1
-        }
-        if let flag = s.menuBarLinkedEventsOnly {
-            settings.menuBarLinkedEventsOnly = flag
-            count += 1
-        }
-        if let flag = s.calendarMenuBarHidesWhenEmpty {
-            settings.calendarMenuBarHidesWhenEmpty = flag
-            count += 1
-        }
-        if let raw = s.hideCurrentEvent, let hide = HideCurrentEvent(rawValue: raw) {
-            settings.hideCurrentEvent = hide
             count += 1
         }
         return count

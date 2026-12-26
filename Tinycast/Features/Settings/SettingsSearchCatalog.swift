@@ -110,7 +110,7 @@ enum SettingsSearchCatalog {
     static let entries: [SettingsSearchEntry] =
         general + applications + systemActions + commands
         + clipboard + windowManagement
-        + calendar + permissions + backup
+        + permissions + backup
 
     private static let general: [SettingsSearchEntry] = [
         .init(pane: .general, keywords: ["preferences", "settings"]),
@@ -253,36 +253,6 @@ enum SettingsSearchCatalog {
             keywords: ["delete", "erase", "wipe"])
     ]
 
-    private static let calendar: [SettingsSearchEntry] = [
-        .init(
-            pane: .calendar,
-            keywords: ["meetings", "events", "menubar", "agenda", "schedule"]),
-        .init(
-            .calendarCalendar, "Enable calendar",
-            keywords: ["events", "access", "permission"]),
-        .init(
-            .calendarMenuBar, "Calendar in Menu Bar",
-            keywords: ["status item", "menubar", "date"]),
-        .init(
-            .calendarMenuBar, "Days to Show",
-            keywords: ["tomorrow", "week", "next 7 days", "range", "agenda", "schedule"]),
-        .init(
-            .calendarMenuBar, "Show Upcoming Events",
-            keywords: ["menubar", "next event", "title"]),
-        .init(
-            .calendarMenuBar, "Only show events with meetings",
-            keywords: ["links", "filter", "menubar"]),
-        .init(
-            .calendarMenuBar, "Hide when there are no upcoming events",
-            keywords: ["empty", "idle", "menubar", "space"]),
-        .init(
-            .calendarMenuBar, "Hide Current Event",
-            keywords: ["started", "time left", "menubar"]),
-        .init(
-            group: .calendarCalendars, "Calendars",
-            keywords: ["accounts", "sources", "choose", "icloud", "google"])
-    ]
-
     private static let permissions: [SettingsSearchEntry] = [
         .init(
             pane: .permissions,
@@ -293,10 +263,7 @@ enum SettingsSearchCatalog {
                 "device control and data access", "window management"]),
         .init(
             .permissionsFullDiskAccess, "Full Disk Access",
-            keywords: ["uninstall", "protected files", "privacy", "leftovers"]),
-        .init(
-            .permissionsCalendars, "Calendars",
-            keywords: ["events", "privacy", "grant", "eventkit"])
+            keywords: ["uninstall", "protected files", "privacy", "leftovers"])
     ]
 
     private static let backup: [SettingsSearchEntry] = [

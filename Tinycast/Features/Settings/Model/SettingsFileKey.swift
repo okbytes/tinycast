@@ -35,12 +35,6 @@ enum SettingsFileKey: String, CaseIterable, Sendable {
     case clipboardDefaultAction = "clipboard.defaultAction"
     case clipboardDisabledApps = "clipboard.disabledApps"
     case clipboardCommands = "clipboard.commands"
-    case calendarSpan = "calendar.span"
-    case calendarMenuBarDisplay = "calendar.menuBar"
-    case menuBarEvents = "calendar.menuBarUpcomingEvents"
-    case menuBarLinkedEventsOnly = "calendar.menuBarLinkedEventsOnly"
-    case calendarMenuBarHidesWhenEmpty = "calendar.menuBarHidesWhenEmpty"
-    case hideCurrentEvent = "calendar.hideCurrentEventAfterMinutes"
 
     /// The top-level object the key sits in.
     var section: String { String(rawValue.prefix { $0 != "." }) }

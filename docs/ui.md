@@ -294,7 +294,7 @@ sole owner rule) and is the only presenter, so every confirmation in the app loo
 - **Button role.** `DialogAction.Role` colors the label: a default `.standard` action uses
   `primaryAction`, another `.standard` uses `Color.primary`, `.destructive` uses
   `Theme.Colors.destructive`, and `.cancel` uses `textSecondary`. Because role is independent of tone, a
-  red-glyph security warning can carry a plain white button, and turning on Calendar is
+  red-glyph security warning can carry a plain white button, and enabling an opt-in feature is
   `.neutral` + `.standard` rather than a red alarm.
 - **Surface.** A dialog applies one system `.glassEffect(.regular)` to a
   `RoundedRectangle(panel 26)`. Every dialog is `dialogWidth 290` wide. `panelScrim` sits beneath the glass so the dialog

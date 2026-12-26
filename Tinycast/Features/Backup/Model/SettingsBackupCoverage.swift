@@ -24,13 +24,7 @@ enum SettingsBackupCoverage {
         "windowHalfStart": .windowHalfStart,
         "windowQuarterStart": .windowQuarterStart,
         "windowCenterWidth": .windowCenterWidth,
-        "commandFolder": .commandFolder,
-        "calendarSpan": .calendarSpan,
-        "menuBarEvents": .menuBarEvents,
-        "calendarMenuBarDisplay": .calendarMenuBarDisplay,
-        "menuBarLinkedEventsOnly": .menuBarLinkedEventsOnly,
-        "calendarMenuBarHidesWhenEmpty": .calendarMenuBarHidesWhenEmpty,
-        "hideCurrentEvent": .hideCurrentEvent
+        "commandFolder": .commandFolder
     ]
 
     /// The `SettingsData` fields no `AppSettings` key stands behind, and what they read instead.
@@ -44,8 +38,6 @@ enum SettingsBackupCoverage {
             "Background OCR is an opt-in processing choice on this Mac; a backup must not enable it.",
         AppSettingsKey.autoSwitchInputSource.rawValue:
             "Names a keyboard input source installed on this Mac; another Mac may not have it.",
-        AppSettingsKey.calendarEnabled.rawValue:
-            "Doubles as consent to read your calendar; an import must not grant calendar access.",
         AppSettingsKey.settingsFileEnabled.rawValue:
             "Lets a file on this Mac change its settings; an import must not hand that to another."
     ]

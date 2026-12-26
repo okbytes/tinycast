@@ -132,7 +132,7 @@ struct BackupArchiveTest {
         check("blank and damaged lines do not hide the final unterminated clip", Array(sequence) == items)
     }
 
-    /// The analogue of settings-backup-test's `calendarEnabled` check: this file leaves the Mac.
+    /// The analogue of settings-backup-test's exclusion check: this file leaves the Mac.
     static func noAbsolutePathsEscape(in root: URL) {
         let bundle = BackupBundle(root: root.appendingPathComponent("paths"))
         try? bundle.prepare([.clipboard])

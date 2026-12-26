@@ -25,13 +25,7 @@ enum SettingsFileCoverage {
         .windowHalfStart: .windowHalfStart,
         .windowQuarterStart: .windowQuarterStart,
         .windowCenterWidth: .windowCenterWidth,
-        .commandFolder: .commandFolder,
-        .calendarSpan: .calendarSpan,
-        .menuBarEvents: .menuBarEvents,
-        .calendarMenuBarDisplay: .calendarMenuBarDisplay,
-        .menuBarLinkedEventsOnly: .menuBarLinkedEventsOnly,
-        .calendarMenuBarHidesWhenEmpty: .calendarMenuBarHidesWhenEmpty,
-        .hideCurrentEvent: .hideCurrentEvent
+        .commandFolder: .commandFolder
     ]
 
     /// `SettingsFileKey` entries backed by stores other than `AppSettings`.
@@ -52,8 +46,6 @@ enum SettingsFileCoverage {
     static let deliberatelyExcluded: [AppSettingsKey: String] = [
         .clipboardTextSearchEnabled:
             "Background OCR is an opt-in processing choice; a file must not switch it on.",
-        .calendarEnabled:
-            "Doubles as consent to read your calendar; a file must not grant calendar access.",
         .settingsFileEnabled:
             "Enables syncing from settings.json; the file itself must never toggle its own sync."
     ]

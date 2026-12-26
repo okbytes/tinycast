@@ -26,12 +26,5 @@ enum AppSettingsKey: String, CaseIterable {
     case windowQuarterStart = "windowManagementQuarterStart"
     case windowCenterWidth = "windowManagementCenterWidth"
     case commandFolder = "commandFolder"
-    case calendarEnabled = "calendarEnabled"
-    case calendarSpan = "calendarSpan"
-    case menuBarEvents = "menuBarEvents"
-    case calendarMenuBarDisplay = "calendarMenuBarDisplay"
-    case menuBarLinkedEventsOnly = "menuBarLinkedEventsOnly"
-    case calendarMenuBarHidesWhenEmpty = "calendarMenuBarHidesWhenEmpty"
-    case hideCurrentEvent = "hideCurrentEvent"
     case settingsFileEnabled = "settingsFileEnabled"
 }

@@ -15,18 +15,18 @@ A backup carries three independently selectable categories, ticked on export and
   which are sourced from somewhere other than `UserDefaults`, and which are excluded **with a reason**.
   `settings-backup-test` fails when a key is none of those. Adding a setting means editing
   `SettingsBackupCoverage` in the same commit.
-- **`calendarEnabled` is excluded, and that is a security control.** It doubles as consent to read
-  the calendar, so an imported file must not be able to grant it. A `Mirror` or a macro is the wrong
-  answer: neither can be read to check what is covered.
+- **`clipboardTextSearchEnabled` is excluded, and that is a security control.** It opts in to
+  background OCR, so an imported file must not be able to enable it. A `Mirror` or a macro is the
+  wrong answer: neither can be read to check what is covered.
 - **A flag that grants a capability is never carried by a backup**, whether it is excluded from
-  `SettingsBackupCoverage` like `calendarEnabled` or kept out of `AppSettings` entirely. Importing a
-  config must not be able to grant something the user never granted. This change adds *content*,
-  never a capability.
+  `SettingsBackupCoverage` like `clipboardTextSearchEnabled` or kept out of `AppSettings` entirely.
+  Importing a config must not be able to grant something the user never granted. This change adds
+  *content*, never a capability.
 - **No absolute path may enter a `.tinycast`.** A clip's `imagePath` names a file on the Mac that wrote
   it, so `BackupClipboardItem` carries a bundle-relative `imageName` instead. `backup-archive-test`
   asserts the produced file contains neither `/Users` nor `/Library` — the analogue of
-  `settings-backup-test`'s `calendarEnabled` check, and for the same reason: this file gets sent to
-  people.
+  `settings-backup-test`'s `clipboardTextSearchEnabled` check, and for the same reason: this file
+  gets sent to people.
 - **The file carries a format version and a reader accepts only its own.** That is a guard, not a
   migration: the comparison is `==`, so an older and a newer file fail identically and by the same
   statement. Writing it any other way is the first line of a migration, and the project has none.
@@ -100,9 +100,9 @@ anything a day old on the next run, since a run killed mid-flight leaves its tre
 
 `settings-backup-test` asserts that every `AppSettingsKey` appears in exactly one table, that no field
 claims a key twice, that every exclusion names a real key and carries a non-empty reason, and that each
-capability-granting key — `calendarEnabled` — is named individually as excluded. The
-duplication between `AppSettings` and this file is the point: it forces a decision about every new
-setting rather than defaulting it into a backup.
+capability-granting key — `clipboardTextSearchEnabled`, `settingsFileEnabled` — is named individually
+as excluded. The duplication between `AppSettings` and this file is the point: it forces a decision
+about every new setting rather than defaulting it into a backup.
 
 ## Importing
 

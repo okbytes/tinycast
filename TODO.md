@@ -33,9 +33,7 @@ Findings from the initial survey that still shape the plan:
   cycle on their own; the cycling setting, gaps, shortcut presets, the three fourths, Top/Bottom Half,
   thirds, the other sizing commands, Restore, display moves, Toggle Fullscreen and Space switching
   are gone.
-- Trimmed Calendar to the menu-bar item: next event, the agenda on click, Open in Calendar. Joining,
-  auto join, the camera preview, launcher rows, My Schedule, event details, Create Event and the
-  calendar commands are gone.
+- Removed Calendar; it now lives in its own app.
 - Removed launcher Fallbacks.
 - Removed System Settings panes from the launcher; the System Settings app itself is still listed.
 - Removed Quicklinks; bookmarks live in the command folder as link files.

@@ -47,12 +47,11 @@ struct SettingsFileTest {
             SettingsFileKey.sections == [
                 "general", "hyperKey", "calculator", "search", "applications",
                 "systemActions", "commands",
-                "windowManagement", "clipboard",
-                "calendar"
+                "windowManagement", "clipboard"
             ])
 
         // A file that could switch one of these on would grant what only the app may ask for.
-        let grantPaths = ["calendar.enabled", "clipboard.textSearchEnabled"]
+        let grantPaths = ["clipboard.textSearchEnabled"]
         check(
             "no capability grant has a settings.json key",
             grantPaths.allSatisfy { SettingsFileKey(rawValue: $0) == nil })
@@ -83,7 +82,7 @@ struct SettingsFileTest {
         let overlappingExternal = external.keys.filter { uniqueFileKeys.contains($0) }
         check("no SettingsFileKey is both mirrored and externally sourced", overlappingExternal.isEmpty)
 
-        for key: AppSettingsKey in [.calendarEnabled, .clipboardTextSearchEnabled, .settingsFileEnabled] {
+        for key: AppSettingsKey in [.clipboardTextSearchEnabled, .settingsFileEnabled] {
             check(
                 "\(key.rawValue) stays out of settings.json",
                 excluded[key] != nil && mirrored[key] == nil)

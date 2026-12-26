@@ -66,7 +66,7 @@ struct SettingsHistoryTests {
     static func roundTrips() {
         var history = SettingsHistory(current: .general)
         history.select(.clipboard)
-        history.select(.calendar)
+        history.select(.windowManagement)
 
         history.goBack()
         expect(history.current == .clipboard, "Back walks one entry at a time")
@@ -77,14 +77,14 @@ struct SettingsHistoryTests {
 
         history.goForward()
         history.goForward()
-        expect(history.current == .calendar, "Forward retraces the same path")
+        expect(history.current == .windowManagement, "Forward retraces the same path")
         expect(!history.canGoForward, "and stops where we had got to")
     }
 
     static func aNewBranchDiscardsTheOldOne() {
         var history = SettingsHistory(current: .general)
         history.select(.clipboard)
-        history.select(.calendar)
+        history.select(.windowManagement)
         history.goBack()
         history.goBack()
 
@@ -172,8 +172,8 @@ struct SettingsHistoryTests {
 
     /// A term found in the title has to beat the same term found only in a breadcrumb.
     static func catalogRanksTitlesFirst() {
-        let results = SettingsSearchCatalog.results(for: "calendar")
-        expect(results.first?.tab == .calendar, "“calendar” opens on its own pane")
+        let results = SettingsSearchCatalog.results(for: "clipboard")
+        expect(results.first?.tab == .clipboard, "“clipboard” opens on its own pane")
         expect(
             SettingsSearchCatalog.results(for: "nothing here matches at all").isEmpty,
             "and an unmatched query returns nothing")

@@ -27,7 +27,6 @@ Independently of the folder tree, every mature subsystem has converged on the sa
 │ AppSettingsKey · SettingsBackupCoverage · KeyRemapEngine · TopRowMap ·     │
 │ SettingsFile{JSON,Key,Value,Format,Binding,Issue} ·                        │
 │ HotKeySpelling · WindowManagementFileFormat ·                              │
-│ MeetingLink · MeetingEvent · UpcomingWindow · MeetingDay · MenuBarSummary  │
 └──────────────────────────────────┬─────────────────────────────────────────┘
                                    │ consumed by
 ┌─ EFFECT ─────────────────────────▼─────────────────────────────────────────┐
@@ -36,14 +35,14 @@ Independently of the folder tree, every mature subsystem has converged on the sa
 │ IconCache · WindowMover · UninstallScanner · UninstallRunner ·             │
 │ SystemActionRunner · CurrencyRateStore · Paster ·                          │
 │ HotKeyCenter · KeyRemapManager · ModifierTapMonitor · RunningAppsMonitor · │
-│ CalendarStore · MeetingClock · CameraSession ·                             │
+│ CameraSession ·                                                            │
 │ CommandFolderScanner · CommandFolderMonitor ·                              │
 │ FolderCommandRunner · SettingsFileRepository · SettingsFileMonitor ·       │
 │ WindowManagementSettingsFile                                               │
 └──────────────────────────────────┬─────────────────────────────────────────┘
                                    │ published through
 ┌─ OBSERVABLE STATE ───────────────▼─────────────────────────────────────────┐
-│ 30 @MainActor @Observable stores, sessions, indices and State types        │
+│ 27 @MainActor @Observable stores, sessions, indices and State types        │
 └──────────────────────────────────┬─────────────────────────────────────────┘
                                    │ rendered by
 ┌─ VIEW ───────────────────────────▼─────────────────────────────────────────┐
@@ -82,11 +81,10 @@ the shared primitives and system shims every feature draws on. Neither may depen
 `AppCore.shared` (`App/AppCore.swift`) is a `@MainActor` singleton owning every long-lived thing in the
 app: the stores (`AppIndex`, `ClipboardStore`,
 `VisibilityStore`, `AliasStore`, `LauncherRankingStore`, `CalculatorHistoryStore`,
-`CurrencyRateStore`, `FrequentEmojiStore`, `CalendarStore`), the managers, monitors and clocks
+`CurrencyRateStore`, `FrequentEmojiStore`), the managers, monitors and clocks
 (`ClipboardManager`, the opt-in `ClipboardTextIndexer`, the opt-in `SettingsFileRepository`,
 `HotKeyManager`, `KeyRemapManager`, `RunningAppsMonitor`), the shared state
-(`AppSettings`, `PaletteState`, `UninstallSession`,
-`MeetingClock`), the twelve feature coordinators, and the
+(`AppSettings`, `PaletteState`, `UninstallSession`), the eleven feature coordinators, and the
 window controllers.
 
 `AppDelegate.applicationDidFinishLaunching` calls `AppCore.shared.start()` and nothing else. That is the
@@ -96,7 +94,7 @@ one wiring point, and `start()` reads as the app's whole boot sequence in one sc
 into a store to mutate it.** That is the rule; `AppCore` holds only the closure wiring that connects a
 hotkey to a coordinator. Views inject `AppCore` through `@Environment` and use it as the *locator* for
 those coordinators — `core.uninstallCoordinator.beginUninstall(…)` is the shape, and the alternative
-is injecting twelve coordinators separately for no gain. Reading a store off `AppCore` to render it is
+is injecting eleven coordinators separately for no gain. Reading a store off `AppCore` to render it is
 fine too; deciding something with one is what the rule forbids. `showNotice`, `confirm`,
 `reportFailure` and `showMessage` are forwarders on `AppCore` itself, so
 `DialogController` and `MessageHUDController` stay single-owned.
@@ -116,9 +114,8 @@ helper holds the keyboard only while that session is open. See [key-remap.md](fe
 
 ## Entry points and windows
 
-`TinycastApp` (`@main`) declares only two `MenuBarExtra` scenes — Tinycast's own item and the
-calendar's, each inserted by one preference and independent of the other; everything else visible is
-driven imperatively from AppKit.
+`TinycastApp` (`@main`) declares only one `MenuBarExtra` scene — Tinycast's own item, inserted by
+`showInMenuBar`; everything else visible is driven imperatively from AppKit.
 
 - **Command palette** — a borderless floating `NSPanel` (`Palette/PalettePanel.swift`) hosting SwiftUI
   via `NSHostingView`, managed by `PaletteWindowController`. It toggles between a compact bar and the
@@ -164,7 +161,7 @@ macOS by itself. Nothing else in the app sets an appearance.
 
 ## Observation
 
-31 types are `@MainActor @Observable`. Nothing uses `ObservableObject` or `@Published`, and views read
+28 types are `@MainActor @Observable`. Nothing uses `ObservableObject` or `@Published`, and views read
 state through `@Environment` rather than `@EnvironmentObject`.
 
 Three things about this model are easy to get wrong:
@@ -220,7 +217,7 @@ Tinycast/
   Assets.xcassets/  the app icon and the bundled image sets some catalog symbols resolve to
   Features/
     PaletteRowIndex.swift   the flat selection index — palette-owned, so it sits at the top
-    Launcher/ Calculator/ Calendar/ Camera/ Emoji/ Dictionary/ CommandFolder/
+    Launcher/ Calculator/ Camera/ Emoji/ Dictionary/ CommandFolder/
     Uninstall/ SystemActions/ HotKeys/ KeyRemap/ Backup/
     WindowManagement/ Onboarding/ Settings/
     Clipboard/

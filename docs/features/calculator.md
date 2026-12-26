@@ -30,10 +30,9 @@ in (see Currency below).
   `localizedName` needs a `Locale`, so a badge is the identifier's own city component instead.
   Countries are the one exception: Foundation carries no country for a zone, so
   `CountryZoneData.generated.swift` comes from `bun scripts/gen-countries.js` and is never hand-edited.
-- **A workday is 8 hours, and nothing consults a calendar.** Weekends and public holidays would make
-  the same query answer differently on two Macs, and the only supported source for them is EventKit,
-  whose Full Calendar Access grant a calculator must never provoke mid-keystroke. `workdays` is
-  therefore an ordinary time unit, and `calendarEnabled` stays the Calendar feature's own consent.
+- **A workday is 8 hours, and nothing consults the user's calendar.** Weekends and public holidays
+  would make the same query answer differently on two Macs, and a calculator must never prompt for
+  calendar access mid-keystroke. `workdays` is therefore an ordinary time unit.
 - **`CurrencyData.generated.swift` is emitted by `bun scripts/gen-currencies.js`** and never hand-edited.
   Four currency tables are hand-maintained, all in `CalcCurrency`: `contested`, the nouns several
   currencies share (`dollars`, `pounds`); `isoNames`, the standard's own names where CLDR substitutes
@@ -420,8 +419,8 @@ As a **duration in date arithmetic** it counts days and skips weekends: `today +
 days, then walks only the remainder. Work stays bounded even at the 10,000-day limit, in either
 direction; `saturday + 1 business day` still lands on Monday.
 
-Public holidays are deliberately not modelled in either. The only supported source is EventKit, and a
-calculator must never provoke its Full Calendar Access grant mid-keystroke — see the invariant above.
+Public holidays are deliberately not modelled in either, so a calculator never prompts for calendar
+access mid-keystroke — see the invariant above.
 
 ## Implicit multiplication
 

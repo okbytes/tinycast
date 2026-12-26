@@ -35,8 +35,6 @@ source, and staying that way.
   Maximize, Center at a width you choose, and edge moves.
 - **System actions** — lock, sleep, restart, empty trash, toggle appearance, Bluetooth, hidden files,
   and more.
-- **Calendar** — what's coming up next in the menu bar, the schedule on click, and one click to open
-  any event in Calendar.
 - **Emoji picker** — a searchable emoji grid, one keystroke away.
 - **Backup and import** — export your setup to a file, and import it on another Mac.
 

@@ -67,8 +67,6 @@ enum Theme {
         static let barButtonHeight: CGFloat = 28
         static let rowIcon: CGFloat = 24
         static let resultRowIcon: CGFloat = 26
-        /// Colour-codes a secondary label, as Calendar.app marks an event's calendar.
-        static let colorDot: CGFloat = 8
         static let keyCap: CGFloat = 18
         /// Settings shortcut-recorder keycap — smaller than the palette's `keyCap` chip.
         static let recorderKeyCap: CGFloat = 16

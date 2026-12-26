@@ -54,7 +54,6 @@ extension View {
             .environment(core.hotKeys)
             .environment(core.visibility)
             .environment(core.aliases)
-            .environment(core.calendarStore)
             .scrollContentBackground(.hidden)
     }
 }

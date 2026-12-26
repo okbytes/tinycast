@@ -18,59 +18,6 @@ enum PopToRootTimeout: Int, CaseIterable, Identifiable, Sendable {
     var interval: TimeInterval { TimeInterval(rawValue) }
 }
 
-/// How early the calendar item picks the next event up. Zero, which `integer(forKey:)` also
-/// returns unset, keeps it for the rest of today.
-enum MenuBarEvents: Int, CaseIterable, Identifiable, Sendable {
-    case today = 0
-    case two = 2
-    case five = 5
-    case ten = 10
-    case thirty = 30
-
-    var id: Int { rawValue }
-
-    var title: String { self == .today ? "Today" : "\(rawValue) minutes before" }
-}
-
-/// The calendar's independent menu-bar presence. Zero matches an unset preference.
-enum CalendarMenuBarDisplay: Int, CaseIterable, Identifiable, Sendable {
-    case disabled = 0
-    case meetingIcon = 1
-    case meetingTitle = 2
-
-    var id: Int { rawValue }
-
-    var title: String {
-        switch self {
-        case .disabled: "Disabled"
-        case .meetingIcon: "Meeting Icon"
-        case .meetingTitle: "Meeting Title"
-        }
-    }
-}
-
-/// Whether a started event remains in the menu bar long enough to show its time left.
-enum HideCurrentEvent: Int, CaseIterable, Identifiable, Sendable {
-    case dontHide = -1
-    case automatically = 0
-    case afterFive = 5
-    case afterTen = 10
-    case afterThirty = 30
-
-    var id: Int { rawValue }
-
-    var title: String {
-        switch self {
-        case .dontHide: "Keep visible — show time left"
-        case .automatically: "Automatically"
-        default: "After \(rawValue) minutes"
-        }
-    }
-
-    var hidesAtStart: Bool { self == .automatically }
-    var minutes: Int? { rawValue > 0 ? rawValue : nil }
-}
-
 @MainActor
 @Observable
 final class AppSettings {
@@ -178,45 +125,6 @@ final class AppSettings {
         }
     }
 
-    /// Doubles as calendar-access consent, so only `CalendarCoordinator` may write it.
-    var calendarEnabled: Bool {
-        didSet { defaults.set(calendarEnabled, forKey: Key.calendarEnabled.rawValue) }
-    }
-
-    /// Narrows the fetch itself rather than what is shown, so every surface reads the same days.
-    var calendarSpan: MeetingSpan {
-        didSet { defaults.set(calendarSpan.rawValue, forKey: Key.calendarSpan.rawValue) }
-    }
-
-    var menuBarEvents: MenuBarEvents {
-        didSet { defaults.set(menuBarEvents.rawValue, forKey: Key.menuBarEvents.rawValue) }
-    }
-
-    var calendarMenuBarDisplay: CalendarMenuBarDisplay {
-        didSet {
-            defaults.set(
-                calendarMenuBarDisplay.rawValue, forKey: Key.calendarMenuBarDisplay.rawValue)
-        }
-    }
-
-    var menuBarLinkedEventsOnly: Bool {
-        didSet {
-            defaults.set(
-                menuBarLinkedEventsOnly, forKey: Key.menuBarLinkedEventsOnly.rawValue)
-        }
-    }
-
-    var calendarMenuBarHidesWhenEmpty: Bool {
-        didSet {
-            defaults.set(
-                calendarMenuBarHidesWhenEmpty, forKey: Key.calendarMenuBarHidesWhenEmpty.rawValue)
-        }
-    }
-
-    var hideCurrentEvent: HideCurrentEvent {
-        didSet { defaults.set(hideCurrentEvent.rawValue, forKey: Key.hideCurrentEvent.rawValue) }
-    }
-
     /// Off means fully off: no launcher entries, and a still-registered shortcut moves nothing.
     var windowManagementEnabled: Bool {
         didSet {
@@ -308,28 +216,6 @@ final class AppSettings {
             defaults.string(forKey: Key.rootSearchSensitivity.rawValue)
             .flatMap(SearchSensitivity.init) ?? .default
         autoSwitchInputSourceID = defaults.string(forKey: Key.autoSwitchInputSource.rawValue)
-        // Opt-in: until it is asked for, EventKit is never loaded.
-        calendarEnabled = defaults.bool(forKey: Key.calendarEnabled.rawValue)
-        // No case is zero, so an unset key falls through to the default.
-        calendarSpan =
-            MeetingSpan(rawValue: defaults.integer(forKey: Key.calendarSpan.rawValue))
-            ?? .todayAndTomorrow
-        // Both default to their zero case, so an unset key needs no presence check.
-        menuBarEvents =
-            MenuBarEvents(rawValue: defaults.integer(forKey: Key.menuBarEvents.rawValue)) ?? .today
-        calendarMenuBarDisplay =
-            CalendarMenuBarDisplay(
-                rawValue: defaults.integer(forKey: Key.calendarMenuBarDisplay.rawValue))
-            ?? .disabled
-        menuBarLinkedEventsOnly =
-            defaults.object(forKey: Key.menuBarLinkedEventsOnly.rawValue) == nil
-            || defaults.bool(forKey: Key.menuBarLinkedEventsOnly.rawValue)
-        calendarMenuBarHidesWhenEmpty =
-            defaults.bool(forKey: Key.calendarMenuBarHidesWhenEmpty.rawValue)
-        hideCurrentEvent =
-            defaults.object(forKey: Key.hideCurrentEvent.rawValue)
-            .flatMap { $0 as? Int }
-            .flatMap(HideCurrentEvent.init(rawValue:)) ?? .dontHide
         windowManagementEnabled = defaults.bool(forKey: Key.windowManagementEnabled.rawValue)
         windowManagementShowInLauncher =
             defaults.object(forKey: Key.windowManagementShowInLauncher.rawValue) == nil

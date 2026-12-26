@@ -156,7 +156,6 @@ run currency-rate-test     Tinycast/Features/Calculator/Model/*.swift \
                            Tinycast/Features/Calculator/Service/CurrencyRateStore.swift \
                            Tinycast/Platform/AppPaths.swift
 run index calc-performance Tinycast/Features/Calculator/Model/*.swift
-run calendar-test          Tinycast/Features/Calendar/Model/*.swift
 DERIVATIVE=Tinycast/Platform/Images/ImageDerivative.swift
 run clipboard-test         Tinycast/Features/Clipboard/Model/ClipboardStore.swift \
                            Tinycast/Features/Clipboard/Model/ClipboardFilter.swift \

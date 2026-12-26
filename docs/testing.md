@@ -89,7 +89,6 @@ If a change touches anything in the right column, the harness on the left is man
 | `image-thumbnail-test` | Helper generation, fallback, reuse and removal of disk thumbnails |
 | `quick-look-test` | Supported clipboard preview types and exclusions |
 | `calc-test` | all of `Calculator/Model/` |
-| `calendar-test` | all of `Calendar/Model/` — link detection, the agenda and menu-bar windows, the day buckets |
 | `clipboard-search-test` | Ordinary and OCR result ordering, opt-in lifecycle, cancellation, pins and type filters |
 | `clipboard-text-test` | Apple Vision/PDF extraction, scheduling, retry backoff and recovery |
 | `paste-sequence-test` | `Clipboard/Model/PasteSequence.swift` — the walk's order, its end, and what starts it over |
@@ -412,33 +411,6 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
 - A bare amount (`1 usd`) answers in the Mac's region currency, and follows a change to
   System Settings ▸ General ▸ Language & Region without a relaunch — and nothing prompts for location
 - A crypto query (`1 btc`, `0.5 sol to eur`) answers, and `1 usd to btc` stays in plain notation
-
-### Calendar
-
-- With Calendar **off**: no permission prompt at launch
-- Enabling shows the consent dialog **before** the macOS prompt; declining prompts for nothing
-- After Calendar permission is reset, Settings ▸ Calendar offers `Allow Calendar Access…` and asks
-  again; after denial it offers System Settings instead
-- Unchecking a calendar drops its events from the menu bar's agenda, and survives a relaunch
-- Adding or deleting an event in Calendar.app updates the menu bar without a reopen
-- Import a backup taken with Calendar on: it comes back **off**, no calendar toggle travels, and the
-  menu-bar settings carry over
-- Calendar in Menu Bar on Disabled: the calendar item is gone and Tinycast's own item is unaffected;
-  turning `Show in menu bar` off leaves an enabled calendar item in place, and both off leaves neither
-- On Meeting Title with Show Upcoming Events at 5 minutes, the title and countdown appear at T-5 and
-  step on the minute boundary
-- `Only show events with meetings` hides a linkless event and shows it again when unchecked
-- `Hide when there are no upcoming events` removes the item whenever it would show only the glyph or
-  `No upcoming events`: on Today after the last event, on 5 minutes between meetings too. It returns
-  with the next event and never moves the `Calendar in Menu Bar` picker off its choice
-- Hide Current Event on Automatically clears the entry at the start and hands the space to the next
-  event inside its lead time; on 5 minutes it lingers counting up, then clears
-- Clicking the calendar item lists `Open in Calendar` and `Dismiss Event` for the displayed event,
-  the agenda by day, and `Calendar Settings…`, and nothing else; nothing in it joins a call
-- `Open in Calendar` and a click on any agenda row open that event in Calendar.app
-- A meeting that ends leaves the agenda on the same minute boundary it leaves the title
-- Sleeping over a meeting's start and waking past it reloads the events, and the item moves on to
-  what is current
 
 ### System actions and window management
 
