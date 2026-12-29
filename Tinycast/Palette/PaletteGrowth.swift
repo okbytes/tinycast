@@ -24,7 +24,8 @@ private struct PaletteGrowth: ViewModifier {
             )
             .glassSurface(cornerRadius: Theme.Radius.panel)
             .animation(growth, value: collapsed)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // Without a floor, content taller than the not-yet-resized window would be centred.
+            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
     }
 
     /// Only a change made in front of the user moves; a hidden palette arrives already sized.
