@@ -522,6 +522,7 @@ system-drawn and a pane reads exactly as macOS System Settings does.
   column stays fixed, and titles without subtitles may wrap to a second line within the 45pt row.
 - **App exclusions stay editable across Macs.** Fold missing apps into a single Not Installed
   disclosure so bundle identifiers stay out of the default list and can still be removed.
+  Inside it, show each identifier as secondary text without a placeholder app icon.
 - **The sidebar's foot names the running release** (`Bundle.appVersionTitle`). It is a
   `safeAreaBar`, so browse and search lists both scroll softly under it.
 - **A `Form` realizes every row it is handed, and a lazy stack rebuilds a row's AppKit controls.**
