@@ -90,17 +90,6 @@ struct PaletteShortcutTests {
         expect(resolve("p", command: true), nil, "⌘P belongs to the header filter")
         expect(resolve("a"), nil, "typing is never a chord")
 
-        let expanded: [PaletteShortcut] = [.copyText, .editEntry, .quickLook, .hideFromSearch, .quit, .forceQuit, .restart]
-        let anywhere: [PaletteShortcut] = [
-            .commandDelete, .delete, .deleteAll, .pin, .pinSlot(0), .copyCalculation
-        ]
-        for shortcut in expanded {
-            expect(shortcut.requiresExpanded, "\(shortcut) is skipped in the compact bar")
-        }
-        for shortcut in anywhere {
-            expect(!shortcut.requiresExpanded, "\(shortcut) also acts in the compact bar")
-        }
-
         let closing: [PaletteShortcut] = [
             .delete, .deleteAll, .copyText, .copyCalculation, .hideFromSearch, .editEntry, .quickLook
         ]

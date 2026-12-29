@@ -148,7 +148,7 @@ extension PaletteScreen {
     func caption(at selection: Int) -> String? { nil }
     func hasPrimaryAction(at selection: Int) -> Bool { true }
     var landingSelection: Int { 0 }
-    var pageRows: Int { 8 }
+    var pageRows: Int { 6 }
     func actionsWillOpen(at selection: Int) {}
     func actions(at selection: Int) -> PopoverMenuContent? { nil }
     /// `actions(at:)` filtered by the menu's own search, as the panel that hosts it.

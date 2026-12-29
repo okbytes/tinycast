@@ -585,7 +585,7 @@ copy with the same bundle identifier can keep running independently.
 - **Quit Application** — a row of an app's ⌘K Actions menu, shown only while that app is
   running, also bound to **⌃⇧Q** on the selected row. The chord guard mirrors the menu row's
   condition (an `.application` entry that `RunningAppsMonitor` reports running) so the key never
-  swallows a press it won't act on, and it's skipped in the compact bar, which shows no selection.
+  swallows a press it won't act on.
   `AppLauncher.quit(at:)` asks every instance at that path to quit and reports whether
   anything was running; the palette only dismisses when something was, and it restores focus unless
   the app it just quit _was_ `previousApp`.

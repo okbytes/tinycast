@@ -101,22 +101,4 @@ final class PaletteCoordinator {
     func popToRootNow() {
         windowController.popToRootNow()
     }
-
-    /// True for the slim compact bar: launcher root, empty, not overflowed.
-    var paletteIsCollapsed: Bool {
-        // `queryIsEmpty`, not the query: it flips at the edge, so the shell ignores keystrokes.
-        !palette.forceExpanded
-            && palette.mode == .launcher
-            && palette.queryIsEmpty
-    }
-
-    /// The compact bar's overflow: expand into the full launcher without typing.
-    func expandFromCompact() {
-        palette.forceExpanded = true
-    }
-
-    /// Resize the panel to the current collapsed state, when it flips while open.
-    func syncPaletteSize() {
-        windowController.applyCollapsed(paletteIsCollapsed)
-    }
 }

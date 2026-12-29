@@ -57,7 +57,7 @@ struct PalettePlacementTests {
         // The panel grows downward from the anchor, so a full-height list must still fit.
         expect(
             anchor.y - Theme.Size.panelHeight > laptop.minY,
-            "an expanded palette clears the bottom of the screen it opened on")
+            "the palette clears the bottom of the screen it opened on")
 
         // A screen offset from the origin must not shift the panel off it.
         let offset = home(external)
@@ -66,13 +66,13 @@ struct PalettePlacementTests {
             offset.y, external.maxY - external.height * topFraction,
             "and its top edge is measured from its own maxY")
 
-        // A short display lifts the anchor so an expanded palette never clips past the bottom.
+        // A short display lifts the anchor so the palette never clips past the bottom.
         let short = CGRect(x: 0, y: 0, width: 1280, height: 500)
         let clamped = PalettePlacement.defaultAnchor(
             in: short, width: width, height: Theme.Size.panelHeight, topMarginFraction: topFraction)
         expect(
             clamped.y - Theme.Size.panelHeight >= short.minY,
-            "an expanded palette stays inside a short display")
+            "the palette stays inside a short display")
         expect(clamped.y <= short.maxY, "clamping never lifts the top edge off the screen")
     }
 

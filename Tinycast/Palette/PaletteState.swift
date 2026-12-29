@@ -70,8 +70,6 @@ final class PaletteState {
     /// A chord the panel claims before `onKeyPress` could see it, handed over as what it means.
     private(set) var delivery: Delivery?
     @ObservationIgnored var editedSelection: Int?
-    /// Set by the compact bar's overflow to expand without a query; cleared by `prepare`.
-    var forceExpanded = false
     /// The paste target, mirrored on every show; `prepare` resets the screen, not this.
     var pasteTarget: PasteTarget?
     /// True once ⌘ has been *held*, which numbers the pinned rows. The panel is the only writer.
@@ -158,7 +156,6 @@ final class PaletteState {
         selection = 0
         isComposing = false
         resetFilters()
-        forceExpanded = false
         dropHoverHighlight()
         menuOpen = false
         menuQuery = ""

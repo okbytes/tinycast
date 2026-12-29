@@ -7,8 +7,8 @@ The command palette is a borderless floating `NSPanel` hosting SwiftUI; see
 
 - **`PaletteWindowController` solely owns the palette frame.** The hosting view sets
   `sizingOptions = []` so SwiftUI never drives the window size — otherwise the hosting view resizes the
-  panel to fit content and the top edge drifts on the compact↔expanded swap. Nothing else moves the
-  panel: there is no drag handle and no remembered position.
+  panel to fit content. The size is constant and nothing else moves the panel: there is no drag handle
+  and no remembered position.
 - **The flat `selection` index must match the visible row order exactly**, including the inline
   calculator card at index 0 when present. Selection is the single source of truth for highlight and
   activation. `Features/PaletteRowIndex.swift` is that mapping and stays **Foundation-only and pure** —
@@ -21,7 +21,7 @@ The command palette is a borderless floating `NSPanel` hosting SwiftUI; see
   some forty modifiers — on every keystroke, and did, twice (once for the query, once for the scroll
   intent `land()` set in root state). The screen is resolved inside `ScreenContent` and `ActionGroup`,
   the query is observed by `QueryObserver`, the placeholder reads it in `SearchPlaceholder`, the
-  collapse rule reads `PaletteState.queryIsEmpty` (which flips only at the edge), and the scroll
+  header's shortcuts read `PaletteState.queryIsEmpty` (which flips only at the edge), and the scroll
   intent is `PaletteState.scrollIntent`, read inside `scrollFollowsSelection`. Measured on the Debug
   build: 23 ms of CPU per keystroke before, and the list itself accounts for only a third of it.
 - **The search field is never mounted conditionally**, because flipping a branch around it tears its
@@ -103,7 +103,7 @@ and changing one means touching its own feature folder and nothing in `Palette/`
   it by mode in one `switch`, never through `screen`, whose rows would pull the query into the header.
 
 A chord aimed at the selected row — ⌃X, ⇧⌘H and the rest — follows the same rule:
-`PaletteShortcut` recognises the key and carries its compact-bar and open-menu guards, and the screen
+`PaletteShortcut` recognises the key and carries its open-menu guard, and the screen
 answers through `perform(_:at:)`, so a new chord never adds a cast to the shell.
 
 Where a reset leaves the highlight is the screen's to say too. Every reset — an open, a new query, a
@@ -185,9 +185,8 @@ another screen; ringing round forever therefore never grows the stack past two.
 
 ## Window placement
 
-`PaletteWindowController` resolves an anchor (left edge + top edge) **once per summon** and reuses it
-for every compact↔expanded resize, so only the height changes and the top edge never drifts. The
-anchor is dropped on hide, so the next summon re-resolves for wherever the user is then.
+`PaletteWindowController` resolves an anchor (left edge + top edge) **once per summon**, for the display
+the cursor is on, and hangs the fixed-size panel from it.
 
 The anchor is `PalettePlacement.defaultAnchor`: centred on the display, its top edge
 `Theme.Size.paletteTopMarginFraction` of the way down and clamped so the full `height` stays inside
@@ -423,7 +422,7 @@ by the pure `PaletteShortcut.Navigation` type (tested in `palette-shortcut-test`
 | --- | --- |
 | `↑` / `↓`, `⌃P` / `⌃N`, `⌃K` / `⌃J` | Step selection up / down one row (or one visual grid row) |
 | `⌘↑` / `⌘↓`, `Home` / `End` | Jump to the first row (`0`, scrolling to origin) or last row (`count - 1`) |
-| `⌥↑` / `⌥↓`, `Page Up` / `Page Down` | Jump by a viewport page (`pageRows`: 8 in lists and menus, 4 visual rows on the emoji grid via repeated `screen.move`) |
+| `⌥↑` / `⌥↓`, `Page Up` / `Page Down` | Jump by a viewport page (`pageRows`: 6 in lists, 3 visual rows on the emoji grid; menus jump 8 via repeated `screen.move`) |
 | `⌥⌘↑` / `⌥⌘↓` | Reorder pinned items on the emoji grid (never shadowed by `⌘↑/↓` or `⌥↑/↓`) |
 
 `⌃F`/`⌃B` continue to step horizontally on the emoji grid and fall through to the caret elsewhere.
@@ -437,9 +436,8 @@ key-binding table hands the field editor `moveDown:` / `moveUp:` / `insertNewlin
 
 `PalettePanel.sendEvent` therefore rewrites each Control-only chord into its arrow and re-dispatches,
 ahead of every other rule it applies (skipping translation while `fieldEditor?.hasMarkedText() == true`).
-The arrow handlers in `RootPaletteView` remain the single navigation path, so the compact bar's
-expand-on-↓, the grid's row and column steps, menu highlight movement and the scroll-into-view intent all
-follow for free. The caret keeps `⌃F`/`⌃B` off the grid because `moveHorizontally` leaves →/← `.ignored`
+The arrow handlers in `RootPaletteView` remain the single navigation path, so the grid's row and column
+steps, menu highlight movement and the scroll-into-view intent all follow for free. The caret keeps `⌃F`/`⌃B` off the grid because `moveHorizontally` leaves →/← `.ignored`
 there, and the field editor then moves by a character exactly as the chord natively would. A chord
 carrying any modifier beyond ⌃ — ⌃⇧Q, say — is left alone. Open popover menus mirror the same bindings
 in `RootPaletteView.handleMenuPanelKey`.

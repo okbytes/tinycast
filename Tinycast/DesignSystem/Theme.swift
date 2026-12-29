@@ -29,8 +29,7 @@ enum Theme {
     }
 
     enum Radius {
-        /// Half the compact bar, so it is a true capsule and keeps its corners as it grows.
-        static let panel: CGFloat = Size.compactHeight / 2
+        static let panel: CGFloat = 30
         static let row: CGFloat = 12
         /// Emoji tiles are roomier than list rows, so their corners take one larger step.
         static let emojiCell: CGFloat = 16
@@ -54,16 +53,14 @@ enum Theme {
 
     enum Size {
         static let panelWidth: CGFloat = 750
-        static let panelHeight: CGFloat = 475
+        static let panelHeight: CGFloat = 396
         /// Fraction of visible height above the palette's top edge; it grows downward.
         static let paletteTopMarginFraction: CGFloat = 0.18
         static let headerHeight: CGFloat = 44
-        /// A round button in the compact bar, clear of its edge by the same gap on every side.
+        /// A round button at the end of the header, concentric with the panel's corner.
         static let modeButton: CGFloat = 36
         /// Room above the search row, constant so typing never shifts the bar.
         static let headerPadding: CGFloat = 8
-        /// Collapsed compact bar: the search row centered in symmetric `headerPadding` slack.
-        static let compactHeight: CGFloat = headerHeight + headerPadding * 2
         static let bottomBarHeight: CGFloat = 48
         static let edgeFade: CGFloat = 20
         /// A `BarButton`'s hover capsule, shared by the footer group and the header's filter.
@@ -113,7 +110,7 @@ enum Theme {
         /// A half row past the last whole one, so a capped menu reads as scrollable, not clipped.
         static let menuVisibleRows: CGFloat = 5.5
         /// A header menu hangs from the top of the panel, so it has the room to show more.
-        static let headerMenuVisibleRows: CGFloat = 8.5
+        static let headerMenuVisibleRows: CGFloat = 7.5
         /// A menu row's glyph slot, sized so symbol and app-icon rows read the same.
         static let menuIcon: CGFloat = 20
         /// The clipboard preview's player; `VideoPlayer` expands unbounded without a height.
@@ -167,14 +164,6 @@ enum Theme {
         static let settingsReveal: TimeInterval = 0.28
         static let settingsFlash: TimeInterval = 2.0
         static let settingsFlashOut: TimeInterval = 0.6
-    }
-
-    enum Motion {
-        /// The compact bar opening into the panel: quick off the mark, with no visible bounce.
-        static let growth = Animation.spring(duration: growthDuration, bounce: 0.08)
-        static let growthDuration: TimeInterval = 0.26
-        /// Between neighbours arriving in a row, so they read as one gesture and not a block.
-        static let stagger: TimeInterval = 0.02
     }
 
     enum DialogMotion {

@@ -305,7 +305,9 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
 - General ▸ Escape Key Behavior set to `Close window and pop to root`: Escape on any screen closes
   the window, and reopening lands on the root search whatever Pop to Root Search says
 - Reopening focuses the search field with an empty query, in the same position and at the same size
-- The compact bar: typing expands it, and the search bar does **not** shift vertically during the swap
+- The panel opens as the full list, first row selected, and never changes size: typing, clearing,
+  Tab, opening a screen and going back move only the contents
+- A pointer over the empty launcher's header fades in the four screen buttons; typing removes them
 - With a CJK IME: the placeholder clears as soon as composition starts and the composing text never
   overlaps it; cancelling composition brings the placeholder back, and the list filters only once the
   candidate is committed — check on a second summon too, where first responder never moved
@@ -313,7 +315,7 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
 - ⌃N/⌃P and ⌃J/⌃K move the highlight as ↓/↑ do (in lists, the emoji grid and open menus) without
   conflicting with ⌘K; ⌃F/⌃B step the emoji grid's selection, and the caret elsewhere
 - ⌘↑/⌘↓ and Home/End jump to the first / last row; ⌥↑/⌥↓ and Page Up/Page Down jump by a viewport page
-  (8 rows in lists/menus, 4 visual rows on the emoji grid), while ⌥⌘↑/↓ still reorders pinned emoji and
+  (6 rows in lists, 8 in menus, 3 visual rows on the emoji grid), while ⌥⌘↑/↓ still reorders pinned emoji and
   ⌥←/→ / ⌘←/→ stay with the search field's caret
 - The highlight always sits on the row the footer pill describes
 - With a calculation typed, the calculator card is first and is selected first

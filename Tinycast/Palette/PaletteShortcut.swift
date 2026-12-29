@@ -46,17 +46,6 @@ enum PaletteShortcut: Equatable {
         return nil
     }
 
-    /// The compact bar shows no selection, so a chord aimed at a highlighted row waits for the list.
-    var requiresExpanded: Bool {
-        switch self {
-        case .copyText, .editEntry, .quickLook, .hideFromSearch, .quit, .forceQuit, .restart:
-            true
-        case .commandDelete, .delete, .deleteAll, .pin, .pinSlot, .copyCalculation, .zoomIn, .zoomOut,
-            .actualSize:
-            false
-        }
-    }
-
     var closesMenu: Bool {
         switch self {
         case .delete, .deleteAll, .copyText, .editEntry, .quickLook, .copyCalculation, .hideFromSearch:

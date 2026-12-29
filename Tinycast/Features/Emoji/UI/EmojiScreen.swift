@@ -102,7 +102,7 @@ struct EmojiScreen: PaletteScreen {
     }
 
     /// Four visual rows, since a grid row is far taller than a list's.
-    var pageRows: Int { 4 }
+    var pageRows: Int { 3 }
 
     private func zoom(_ zoom: EmojiGridZoom) {
         guard let next = columns.applying(zoom) else { return }

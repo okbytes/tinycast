@@ -15,9 +15,6 @@ struct RootPaletteView: View {
 
     private static let menuPageRows = 8
 
-    /// Compact vs. full; the source of truth is on `AppCore`, so the two can't disagree.
-    private var isCollapsed: Bool { core.paletteCoordinator.paletteIsCollapsed }
-
     private var host: PaletteHost {
         PaletteHost(core: core, vm: vm, openActions: openActions, rowsMoved: rowsMoved)
     }
@@ -36,9 +33,7 @@ struct RootPaletteView: View {
 
     /// Keyed off the mode, not `screen`, which would read the query in the header's body.
     private var headerMenu: PaletteHeaderMenu? {
-        // The compact bar draws no header controls, so ⌘P has no button to hang a menu off.
-        guard !isCollapsed else { return nil }
-        return switch vm.mode {
+        switch vm.mode {
         case .clipboard: ClipboardScreen.headerMenu(vm)
         case .emoji: EmojiScreen.headerMenu(vm)
         case .launcher, .uninstall, .dictionary, .calculatorHistory: nil
@@ -85,35 +80,26 @@ struct RootPaletteView: View {
         // Nothing here reads the query, the selection or the scroll intent: a keystroke re-renders
         // `ScreenContent` and `ActionGroup`, which resolve the screen in their own bodies, and leaves
         // this shell alone. See docs/features/palette.md.
-        // One header position, so focus survives the swap.
         keyHandlers(
             stateObservers(
-                Group {
-                    if isCollapsed {
-                        Color.clear
-                    } else {
-                        ScreenContent(resolve: { screen })
-                            .environment(\.selectionHasKeyboard, !menuOpen)
+                ScreenContent(resolve: { screen })
+                    .environment(\.selectionHasKeyboard, !menuOpen)
+                    .safeAreaInset(edge: .top, spacing: 0) { header }
+                    .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+                    // The menu lives in its own window; this only reports the one to hang it from.
+                    .background(WindowReader { hostWindow = $0 })
+                    .overlay {
+                        Theme.Colors.dialogDimming
+                            .opacity(core.isDimmingPaletteForDialog ? 1 : 0)
+                            .allowsHitTesting(false)
                     }
-                }
-                .safeAreaInset(edge: .top, spacing: 0) { header }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if !isCollapsed { bottomBar }
-                }
-                // The menu lives in its own window; this only reports the one to hang it from.
-                .background(WindowReader { hostWindow = $0 })
-                .overlay {
-                    Theme.Colors.dialogDimming
-                        .opacity(core.isDimmingPaletteForDialog ? 1 : 0)
-                        .allowsHitTesting(false)
-                }
-                .animation(
-                    .easeOut(
-                        duration: core.isDimmingPaletteForDialog
-                            ? Theme.Duration.dialogEnter : Theme.Duration.dialogExit),
-                    value: core.isDimmingPaletteForDialog
-                )
-                .palettePanel(collapsed: isCollapsed)))
+                    .animation(
+                        .easeOut(
+                            duration: core.isDimmingPaletteForDialog
+                                ? Theme.Duration.dialogEnter : Theme.Duration.dialogExit),
+                        value: core.isDimmingPaletteForDialog
+                    )
+                    .glassSurface(cornerRadius: Theme.Radius.panel)))
     }
 
     /// Rows moved under the selection, which can also change an open Actions menu's own rows.
@@ -169,10 +155,6 @@ struct RootPaletteView: View {
             .onAppear {
                 searchFocused = true
                 land()
-            }
-            // Several paths flip `paletteIsCollapsed`, so resize the window to match.
-            .onChange(of: core.paletteCoordinator.paletteIsCollapsed) {
-                core.paletteCoordinator.syncPaletteSize()
             }
     }
 
@@ -308,9 +290,8 @@ struct RootPaletteView: View {
             }
             headerGutter(width: Theme.Spacing.md * 2)
         }
-        // Identical metrics in both states, so typing can't move the search bar.
         .frame(height: Theme.Size.headerHeight)
-        .modeShortcuts(isCollapsed ? shortcutModes : []) {
+        .modeShortcuts(vm.mode == .launcher && vm.queryIsEmpty ? shortcutModes : []) {
             core.paletteCoordinator.navigate(to: $0)
         }
         .padding(.top, Theme.Size.headerPadding)
@@ -342,7 +323,6 @@ struct RootPaletteView: View {
 
     /// The one path opening the Actions menu, sampling the state its rows depend on.
     private func openActions() {
-        guard !isCollapsed else { return }
         let screen = screen
         let count = screen.rows.count
         let row = selection(count: count)
@@ -554,7 +534,6 @@ struct RootPaletteView: View {
     }
 
     private func reorder(_ delta: Int) -> Bool {
-        guard !isCollapsed else { return false }
         let screen = screen
         return screen.reorder(delta, at: selection(in: screen))
     }
@@ -595,13 +574,6 @@ struct RootPaletteView: View {
         else { return .ignored }
         if case .reorderPin(let delta) = action {
             return reorder(delta) ? .handled : .ignored
-        }
-        if isCollapsed {
-            guard action == .step(1) else { return .ignored }
-            // The compact bar shows no selection, so Down reveals the list's first row.
-            vm.selection = 0
-            core.paletteCoordinator.expandFromCompact()
-            return .handled
         }
         if menuOpen {
             return applyMenuNavigation(action) ? .handled : .ignored
@@ -681,7 +653,6 @@ struct RootPaletteView: View {
 
     /// Every row chord, however it arrived; false leaves the key to whoever is next.
     private func perform(_ shortcut: PaletteShortcut) -> Bool {
-        guard !shortcut.requiresExpanded || !isCollapsed else { return false }
         let screen = screen
         guard screen.perform(shortcut, at: selection(in: screen)) else { return false }
         if shortcut.closesMenu, menuOpen { closeMenus() }
@@ -719,8 +690,6 @@ struct RootPaletteView: View {
     }
 
     private func activateSelection() {
-        // Nothing is visibly selected when collapsed, so type or press ↓ first.
-        guard !isCollapsed else { return }
         let screen = screen
         screen.activate(at: selection(in: screen))
     }

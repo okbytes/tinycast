@@ -244,7 +244,7 @@ final class PalettePanel: NSPanel {
 
         let hosting = NSHostingView(rootView: rootView)
         hosting.wantsLayer = true
-        // The controller owns the frame; without this the top edge drifts on the swap.
+        // The controller owns the frame; without this SwiftUI resizes it to fit the content.
         hosting.sizingOptions = []
         contentView = hosting
     }

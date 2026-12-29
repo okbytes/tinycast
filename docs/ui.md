@@ -14,7 +14,7 @@ Tinycast is a **command palette**: one borderless sheet of **Liquid Glass**, lig
 holds over any desktop. Everything on it is white at a fixed alpha ramp, and the only colour is the
 system accent, thin, on the row the keyboard is on. The search bar and the footer are not bars at all:
 they are bare controls floating on the same sheet, and rows **dissolve** before they reach them. The
-compact launcher is that sheet at its smallest, a capsule, and it grows into the panel.
+sheet has one size, on every screen and in every state, so nothing moves while you type.
 
 That describes **Dark**, which is the design. Light is the same design with the ink inverted: a white
 shade over the same glass, and a black-alpha ramp at matched stops. Geometry, type, motion and state do
@@ -40,7 +40,7 @@ These are the things that quietly break the look if changed. Preserve them unles
 - **Two things stay fixed in both appearances, on purpose.** The scroll mask gradients are **mask luminance, not color** — inverting them breaks the dissolve everywhere. And `IconCache` cannot use a dynamic `NSColor` at all: it rasterizes off-main, so the surface is carried explicitly and is part of the cache key.
 - **An icon is drawn for a surface *and* a system icon style, and both move under you.** macOS restyles the icons `NSWorkspace` hands out when System Settings → Appearance → **Icon & widget style** changes, so `IconStyleMonitor` and Tinycast's own appearance both call `IconCache.invalidateStyled()`. **The monitor may not invalidate on the notification itself.** AppKit posts `NSWorkspaceIconAppearanceConfigurationDidChange` before IconServices has swapped what `NSWorkspace` vends — measured at 25–120ms behind, jittering run to run — and the images it hands back are live objects macOS restyles in place, so flattening one on the signal freezes the *outgoing* style into a bitmap nothing ever invalidates again. `IconStyleMonitor` therefore polls `IconCache.styleFingerprint()` until the pixels actually move, and only then invalidates. Waiting also sidesteps the cost: re-flattening every icon the instant a restyle begins forces a cold IconServices regeneration, measured at 160× the settled draw cost. That drops the cached bitmaps, bumps every cache key so an in-flight decode cannot repopulate a stale one, and moves `IconCache.style.generation`. **Any view that draws an icon must key its fetch on that generation** — wrap the view's own key in `IconRequest`, or call `IconCache.observeStyle()` where the icon is resolved synchronously in a `body`. It is reached through `IconCache` rather than injected precisely because icons are drawn in menus, popovers and every list, where a missed injection would be a silent staleness bug.
 - **No hard dividers between the list and the bars.** The header and footer are `safeAreaInset` overlays with no background; each scroller keeps its content clear with `paletteScrollEdges()`. A list and its preview pane are told apart by the preview's card, not by a rule.
-- **`glassSurface` owns the material, the shade and the clip, in that order, once per surface.** The root view ends with it (through `palettePanel(collapsed:)`), and so do the dialog, the HUD and the camera. Never restate the recipe in a view, and never put SwiftUI's `.glassEffect` around anything that holds a text field (see "Liquid Glass").
+- **`glassSurface` owns the material, the shade and the clip, in that order, once per surface.** The root view ends with it, and so do the dialog, the HUD and the camera. Never restate the recipe in a view, and never put SwiftUI's `.glassEffect` around anything that holds a text field (see "Liquid Glass").
 - **Don't use the native scroll edge effect** in a borderless panel: it renders a hard-bounded rectangle, or composites to nothing over the glass. Use `paletteScrollEdges()`. The Settings window is a titled `NSWindow` whose system titlebar draws the band itself (see "Settings").
 - **Test over a light desktop.** Transparency and corner masking bugs only show over bright wallpaper. Dark wallpaper hides them.
 - **No `NSAlert` or system popovers.** Every confirmation, failure report, value prompt and transient readout is Tinycast's own SwiftUI surface (see "Dialogs & HUD"). An Aqua alert on an alpha-over-vibrancy app reads as a different product, and its `runModal` run loop keeps Carbon hotkeys firing underneath.
@@ -78,9 +78,6 @@ section-header inset, which its version footer lines up under.
 ### Radius (`Theme.Radius`)
 
 `panel 30` · `row 12` · `card 16` · `emojiCell 16` · `menuPanel 18` · `menuAttached 22` · `menuRow 10` · `dialog 20` · `dialogSymbol 16` · `menu 6` · `thumbnail 6` · `keyCap 6` · `recorderKeyCap 4` · `tooltip 8`
-
-`panel` is half of `compactHeight`, so the compact bar is a true capsule and its corners do not move
-while it grows into the panel.
 
 **The footer actions carry no container.** A glass capsule around them read heavier than the list it
 floats over. They are bare labels, a hovered one gets the `BarButton` capsule, and `paletteScrollEdges()`
@@ -122,11 +119,11 @@ constant is not.
 
 ### Size (`Theme.Size`)
 
-`panelWidth 750` · `panelHeight 475` · `headerHeight 44` · `headerPadding 8` · `compactHeight 60` ·
+`panelWidth 750` · `panelHeight 396` · `headerHeight 44` · `headerPadding 8` ·
 `bottomBarHeight 48` · `edgeFade 20` · `barButtonHeight 28` · `modeButton 36` · `glassRim 1.5` ·
 `rowIcon 24` · `resultRowIcon 26` · `infoIcon 16` · `keyCap 18` · `recorderKeyCap 16` ·
 `clipboardListWidth 290` · `clipboardFilterMenuWidth 200` · `emojiCategoryMenuWidth 220` ·
-`menuIcon 20` · `menuVisibleRows 5.5` · `headerMenuVisibleRows 8.5` · `emojiGridInset 16` ·
+`menuIcon 20` · `menuVisibleRows 5.5` · `headerMenuVisibleRows 7.5` · `emojiGridInset 16` ·
 `settingsSidebar 215` · `settingsSidebarTile 21` · `settingsFeatureTile 32` · `settingsRowIcon 20` ·
 `hudHeight 40` · `dialogWidth 290` · `dialogButtonHeight 34` · `dialogSymbol 28` ·
 `dialogSymbolContainer 52` · `dialogIcon 32`
@@ -182,9 +179,8 @@ Source: `Palette/PalettePanel.swift`, `Palette/RootPaletteView.swift`.
 - **`PalettePanel`** is a borderless `NSPanel`: `isOpaque = false`, `backgroundColor = .clear`, `.palette` level (one above `.modalPanel`, so other apps' open panels never cover it), `hasShadow`, `animationBehavior = .none`. It hosts SwiftUI via `NSHostingView`. `PaletteWindowController` centers it slightly above screen center (`+8%`) and dismisses it on `windowDidResignKey`.
 - **The results layer fills the whole panel.** The header and bottom bar attach via `.safeAreaInset(edge: .top/.bottom)` as transparent overlays that float _over_ the list. The list underlaps them and dissolves at the edges.
 - **Header** (`headerHeight 44`, `Palette/PaletteHeader.swift`): a back chevron _or_ mode glyph, then the plain `TextField` (no border/background). Every sub-screen shows the back chevron; the launcher shows a magnifying glass. The search icon aligns horizontally with row content, and the query with the row titles.
-- **The compact bar grows, it does not swap.** `palettePanel(collapsed:)` (`Palette/PaletteGrowth.swift`) lays the content out once at full height and animates only the glass's bottom edge, so rows are readable from their first frame. The outer frame's `minHeight: 0` is what holds the top line: the window resizes just after SwiftUI starts the growth, and without that floor the taller content is centred in the still-compact window and grows from its middle. It moves only for a change made in front of the user, and not at all under Reduce Motion. In that case the window also shrinks immediately and all shortcut buttons appear together. An expanded bar reserves no width for those buttons on hover.
-- **A pointer over the compact bar brings the other screens** (`Palette/ModeShortcuts.swift`): one round button each, arriving in order. At rest, and to the keyboard, the bar stays bare.
-- **Compact keyboard entry:** pressing `↓` in the collapsed launcher expands the results and selects the first row without replacing or defocusing the shared search field.
+- **One size, always.** The palette opens as the full list at `panelWidth` × `panelHeight` and stays there: typing, arrowing, switching screens and going back change only the contents, and long content scrolls. `panelHeight` is the shortest that keeps seven results, three whole emoji rows and a useful clipboard image, so check those before lowering it. `pageRows` follows it.
+- **A pointer over the empty launcher's header brings the other screens** (`Palette/ModeShortcuts.swift`): one round button each, fading in together. At rest, with a query typed, and to the keyboard, the header stays bare.
 - **Footer** (`bottomBarHeight 48`, `Palette/PaletteFooter.swift`): the primary action (label + `↵`) and the Actions toggle (`⌘K`) on the right, no background. On the left, a screen's `caption(at:)` names what the rows cannot: the selected emoji, the app being uninstalled.
 - **`BarButton`** is the shared bar control: bare label at rest, a `rowHover` capsule on hover, `barButtonHeight 28`. It carries the footer's two buttons and the header's filter, so those hover identically, and holds its fill while its menu is open. Hover state lives inside it, so sweeping one never re-renders the palette body.
 

@@ -76,7 +76,6 @@
 		36968DFA1E201E681F0BCD42 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1306524F57602D90FCF153C /* Theme.swift */; };
 		383A577E1A70AF702C474B0F /* ClipDragPayload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6491D532351DEB940B4FBD1A /* ClipDragPayload.swift */; };
 		3891DA96CC148D13893F4494 /* ShortcutCaptureSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B235DFF451FF4D52A8E44D00 /* ShortcutCaptureSession.swift */; };
-		389C3AD19923DE7FF5650A5C /* PaletteGrowth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CA35B2DBFE6B9D6351D1416 /* PaletteGrowth.swift */; };
 		3917193B62450F226297B3F1 /* SelectionReveal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 648F0F43FEEE537F6451756B /* SelectionReveal.swift */; };
 		3A22313E903883E55046F207 /* AppSettingsKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 384485BD1794D25503534525 /* AppSettingsKey.swift */; };
 		3C2812B921530D45B802B44C /* PaletteTabAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B107F5E532C8DE74430723B /* PaletteTabAction.swift */; };
@@ -533,7 +532,6 @@
 		68952539C0BD045BA175CBB6 /* SettingsRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsRootView.swift; sourceTree = "<group>"; };
 		6C045C66BB654E4CB407A673 /* AppActionsMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppActionsMenu.swift; sourceTree = "<group>"; };
 		6C7717F4851345ED38592B1C /* LauncherMatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherMatch.swift; sourceTree = "<group>"; };
-		6CA35B2DBFE6B9D6351D1416 /* PaletteGrowth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteGrowth.swift; sourceTree = "<group>"; };
 		6CB0D2E19081D736A065E7CA /* KeyEventTap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyEventTap.swift; sourceTree = "<group>"; };
 		6DA4145CFBB855DF1699C744 /* BackupCategory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupCategory.swift; sourceTree = "<group>"; };
 		709C3F8952A500267E1D8242 /* ModifierTapMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModifierTapMonitor.swift; sourceTree = "<group>"; };
@@ -1434,7 +1432,6 @@
 				53D7E98E448F05816493DB37 /* PaletteEscapeAction.swift */,
 				BE89F918290746E6530A0070 /* PaletteFocusGuard.swift */,
 				0E7C7B4AAA11E78BC75A3BD6 /* PaletteFooter.swift */,
-				6CA35B2DBFE6B9D6351D1416 /* PaletteGrowth.swift */,
 				1845CC68963A4A72D02ED1FD /* PaletteHeader.swift */,
 				B3ECEE22DDBA55449C441679 /* PaletteHeaderMenu.swift */,
 				1534DB79CC23709ABC5E9D9B /* PaletteMode.swift */,
@@ -2040,7 +2037,6 @@
 				8E30C461429C894907FAD94D /* PaletteEscapeAction.swift in Sources */,
 				FAD8C9EED630BA59243945A7 /* PaletteFocusGuard.swift in Sources */,
 				99838BA0BA80392E9341B9E4 /* PaletteFooter.swift in Sources */,
-				389C3AD19923DE7FF5650A5C /* PaletteGrowth.swift in Sources */,
 				63533C10A9F37CBE795609F9 /* PaletteHeader.swift in Sources */,
 				932287F3DC0078048957E9E5 /* PaletteHeaderMenu.swift in Sources */,
 				25E7E031DCF72BFF19725344 /* PaletteMode.swift in Sources */,

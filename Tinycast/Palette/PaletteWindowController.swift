@@ -20,7 +20,6 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private var pasteApp: NSRunningApplication?
     private var popToRootTimer: Timer?
     private var memoryReliefTask: Task<Void, Never>?
-    private var shrinkTask: Task<Void, Never>?
     private var focusGuard = PaletteFocusGuard()
     private var scheduledFocusGeneration: Int?
     private var summonSignpost: OSSignpostIntervalState?
@@ -28,8 +27,6 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private var queryWasPreserved = false
     /// Set by a pop to root while hidden and spent by the next show: that screen is already fresh.
     private(set) var isPoppedToRoot = false
-    /// Resolved once per show; the top edge is the one that must not drift.
-    private var anchor: CGPoint?
     /// ⌘⎋: the window server claims it, so no keystroke is left for the responder chain to see.
     private lazy var commandEscapeTap = CommandEscapeTap { [weak self] in
         guard let self, self.panel?.isKeyWindow == true else { return }
@@ -50,9 +47,8 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     func prewarm() {
         guard panel == nil else { return }
         let panel = ensurePanel()
-        positionPanel(panel, collapsed: core.paletteCoordinator.paletteIsCollapsed)
+        positionPanel(panel)
         panel.contentView?.layoutSubtreeIfNeeded()
-        anchor = nil
     }
 
     func show() {
@@ -81,10 +77,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
             if NSApp.modalWindow == nil { panel.level = .palette }
             // Open disarmed: a pointer already over a row must not highlight it.
             core.palette.disarmHoverHighlight(pointerAt: NSEvent.mouseLocation)
-            // Re-resolve the anchor now, then hold it so resizes never move the window.
-            anchor = nil
-            // Size and place before ordering front, so a compact summon never flashes.
-            positionPanel(panel, collapsed: core.paletteCoordinator.paletteIsCollapsed)
+            positionPanel(panel)
             // Flush first-mount layout off-screen, so the safe-area settle isn't visible.
             panel.contentView?.layoutSubtreeIfNeeded()
             core.inputSourceSwitcher.beginSession(
@@ -167,8 +160,6 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         core.inputSourceSwitcher.endSession()
         core.palette.noteVisible(false)
         core.clipboardStore.setTextSearchActive(false)
-        // Drop the anchor, so the next summon re-resolves for the screen in use then.
-        anchor = nil
         // Drop the multi-MB preview bitmaps, so idle RAM returns near baseline.
         ImageThumbnail.purgePreviews()
         FilePreviewThumbnail.purgePreviews()
@@ -383,39 +374,14 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         return panel
     }
 
-    /// The window is never smaller than its glass: it grows first, and shrinks once that has.
-    func applyCollapsed(_ collapsed: Bool) {
-        shrinkTask?.cancel()
-        shrinkTask = nil
-        guard let panel else { return }
-        guard collapsed, panel.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            return positionPanel(panel, collapsed: collapsed)
-        }
-        shrinkTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Theme.Motion.growthDuration * 1.5))
-            guard !Task.isCancelled, let self, let panel = self.panel else { return }
-            positionPanel(panel, collapsed: true)
-        }
-    }
-
-    /// Size to height and place against the session anchor, so the list grows downward.
-    private func positionPanel(_ panel: NSPanel, collapsed: Bool) {
-        guard let anchor = resolveAnchor() else { return }
-        let height = collapsed ? Theme.Size.compactHeight : Theme.Size.panelHeight
-        let frame = NSRect(
-            x: anchor.x, y: anchor.y - height, width: Theme.Size.panelWidth, height: height)
-        panel.setFrame(frame, display: true)
-    }
-
-    /// Cached until hide, on the cursor's display — never `NSScreen.main`, which follows focus.
-    private func resolveAnchor() -> CGPoint? {
-        if let anchor { return anchor }
-        anchor = NSScreen.underCursor.map {
-            PalettePlacement.defaultAnchor(
-                in: $0.visibleFrame, width: Theme.Size.panelWidth,
-                height: Theme.Size.panelHeight,
-                topMarginFraction: Theme.Size.paletteTopMarginFraction)
-        }
-        return anchor
+    /// Placed on the cursor's display — never `NSScreen.main`, which follows focus.
+    private func positionPanel(_ panel: NSPanel) {
+        guard let screen = NSScreen.underCursor else { return }
+        let size = CGSize(width: Theme.Size.panelWidth, height: Theme.Size.panelHeight)
+        let anchor = PalettePlacement.defaultAnchor(
+            in: screen.visibleFrame, width: size.width, height: size.height,
+            topMarginFraction: Theme.Size.paletteTopMarginFraction)
+        let origin = CGPoint(x: anchor.x, y: anchor.y - size.height)
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
     }
 }

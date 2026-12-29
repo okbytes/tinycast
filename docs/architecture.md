@@ -118,12 +118,11 @@ helper holds the keyboard only while that session is open. See [key-remap.md](fe
 `showInMenuBar`; everything else visible is driven imperatively from AppKit.
 
 - **Command palette** — a borderless floating `NSPanel` (`Palette/PalettePanel.swift`) hosting SwiftUI
-  via `NSHostingView`, managed by `PaletteWindowController`. It toggles between a compact bar and the
-  full launcher by resizing the window. The controller **solely** owns the frame, resolved once per show
-  to a top-left anchor so it grows downward, and the hosting view sets `sizingOptions = []` so SwiftUI
-  never drives the window size — without that the hosting view resizes the panel to fit content and the
-  top edge drifts on the compact↔expanded swap. The panel auto-dismisses on `windowDidResignKey`,
-  unless a modal panel holds key.
+  via `NSHostingView`, managed by `PaletteWindowController`. It has one fixed size on every screen. The
+  controller **solely** owns the frame, resolved once per show from a top-left anchor, and the hosting
+  view sets `sizingOptions = []` so SwiftUI never drives the window size — without that the hosting view
+  resizes the panel to fit content. The panel auto-dismisses on `windowDidResignKey`, unless a modal
+  panel holds key.
   See [features/palette.md](features/palette.md).
 - **Settings and Onboarding** — titled `NSWindow`s, one `Windows/AppWindowController.swift` each, owned
   by `SettingsCoordinator` and `OnboardingCoordinator`. SwiftUI `Settings` and `Window` scenes are
@@ -213,7 +212,7 @@ Tinycast/
                     NotificationToken, AppPaths, Signposts, HealthTicker, Memo, ActivationPolicy,
                     Images/
   Palette/          the palette shell: PalettePanel, PaletteWindowController, RootPaletteView
-                    with its header, footer and growth, the PaletteScreen protocol,
+                    with its header and footer, the PaletteScreen protocol,
                     PaletteCoordinator, PaletteState, PaletteMode
   Windows/          the non-palette AppKit surfaces: AppWindowController, Dialog/, HUD/
   Assets.xcassets/  the app icon and the bundled image sets some catalog symbols resolve to
