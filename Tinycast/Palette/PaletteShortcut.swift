@@ -62,4 +62,63 @@ enum PaletteShortcut: Equatable {
             false
         }
     }
+
+    /// Vertical list, grid and menu navigation keys resolved independently of AppKit.
+    enum NavigationKey: Equatable, Sendable {
+        case up
+        case down
+        case home
+        case end
+        case pageUp
+        case pageDown
+    }
+
+    /// Universal vertical navigation action, keeping ⌥⌘↑/↓ separate for pin reordering.
+    enum Navigation: Equatable, Sendable {
+        case step(Int)
+        case page(Int)
+        case first
+        case last
+        case reorderPin(Int)
+
+        static func resolve(
+            key: NavigationKey, command: Bool = false, shift: Bool = false,
+            option: Bool = false, control: Bool = false
+        ) -> Self? {
+            guard !shift, !control else { return nil }
+            switch key {
+            case .up:
+                if command, option { return .reorderPin(-1) }
+                if command { return .first }
+                if option { return .page(-1) }
+                return .step(-1)
+            case .down:
+                if command, option { return .reorderPin(1) }
+                if command { return .last }
+                if option { return .page(1) }
+                return .step(1)
+            case .home:
+                return !command && !option ? .first : nil
+            case .end:
+                return !command && !option ? .last : nil
+            case .pageUp:
+                return !command && !option ? .page(-1) : nil
+            case .pageDown:
+                return !command && !option ? .page(1) : nil
+            }
+        }
+
+        /// Control-only letter bindings (`⌃N`/`⌃P`/`⌃J`/`⌃K`) for lists and open menus.
+        static func resolveControl(
+            _ character: String?, command: Bool = false, shift: Bool = false,
+            option: Bool = false, control: Bool = false
+        ) -> Self? {
+            guard control, !command, !shift, !option else { return nil }
+            switch character?.lowercased() {
+            case "n", "j": return .step(1)
+            case "p", "k": return .step(-1)
+            default: return nil
+            }
+        }
+    }
 }

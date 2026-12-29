@@ -25,6 +25,9 @@ struct RootPaletteView: View {
     /// The palette's own window, reported by `WindowReader`; the menu hangs off its frame.
     @State private var hostWindow: NSWindow?
 
+    private static let listPageRows = 8
+    private static let gridPageRows = 4
+
     /// Compact vs. full; the source of truth is on `AppCore`, so the two can't disagree.
     private var isCollapsed: Bool { core.paletteCoordinator.paletteIsCollapsed }
 
@@ -253,30 +256,11 @@ struct RootPaletteView: View {
     private func keyHandlers(_ content: some View) -> some View {
         content
             // Repeat included: holding the key keeps stepping, as the bare-key form does.
-            .onKeyPress(keys: [.downArrow], phases: [.down, .repeat]) { press in
-                if vm.isComposing, !menuOpen { return .ignored }
-                if let reorder = movePin(1, modifiers: press.modifiers) { return reorder }
-                if isCollapsed {
-                    // The compact bar shows no selection, so Down reveals the list's first row.
-                    vm.selection = 0
-                    core.paletteCoordinator.expandFromCompact()
-                    return .handled
-                }
-                if menuOpen {
-                    moveMenu(1)
-                    return .handled
-                }
-                return moveVertically(1)
-            }
-            .onKeyPress(keys: [.upArrow], phases: [.down, .repeat]) { press in
-                if vm.isComposing, !menuOpen { return .ignored }
-                if let reorder = movePin(-1, modifiers: press.modifiers) { return reorder }
-                if isCollapsed { return .ignored }
-                if menuOpen {
-                    moveMenu(-1)
-                    return .handled
-                }
-                return moveVertically(-1)
+            .onKeyPress(
+                keys: [.downArrow, .upArrow, .home, .end, .pageUp, .pageDown],
+                phases: [.down, .repeat]
+            ) { press in
+                handleVerticalNavigation(press)
             }
             // Horizontal arrows step the grid; elsewhere they stay with the caret.
             .onKeyPress(keys: [.leftArrow], phases: [.down, .repeat]) { press in
@@ -563,17 +547,24 @@ struct RootPaletteView: View {
     private func handleMenuPanelKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags
         let navigationModifiers = modifiers.intersection([.command, .control, .option, .shift])
+        let isComposing = (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true
         if event.charactersIgnoringModifiers == "\u{1B}" {
+            if isComposing { return false }
             escapeMenu()
             return true
         }
+        if !isComposing, let navKey = Self.menuNavigationKey(for: event),
+            let action = PaletteShortcut.Navigation.resolve(
+                key: navKey,
+                command: navigationModifiers.contains(.command),
+                shift: navigationModifiers.contains(.shift),
+                option: navigationModifiers.contains(.option),
+                control: navigationModifiers.contains(.control)),
+            applyMenuNavigation(action)
+        {
+            return true
+        }
         switch event.specialKey {
-        case .some(.downArrow) where navigationModifiers.isEmpty:
-            moveMenu(1)
-            return true
-        case .some(.upArrow) where navigationModifiers.isEmpty:
-            moveMenu(-1)
-            return true
         case .some(.carriageReturn), .some(.enter):
             let screen = screen
             let selection = selection(in: screen)
@@ -599,15 +590,16 @@ struct RootPaletteView: View {
         let character =
             ASCIIKeyboardLayout.character(for: event)?.lowercased()
             ?? event.charactersIgnoringModifiers?.lowercased()
-        if modifiers.contains(.control) {
-            if character == "n" {
-                moveMenu(1)
-                return true
-            }
-            if character == "p" {
-                moveMenu(-1)
-                return true
-            }
+        if !isComposing,
+            let action = PaletteShortcut.Navigation.resolveControl(
+                character,
+                command: navigationModifiers.contains(.command),
+                shift: navigationModifiers.contains(.shift),
+                option: navigationModifiers.contains(.option),
+                control: navigationModifiers.contains(.control)),
+            applyMenuNavigation(action)
+        {
+            return true
         }
         if modifiers.contains(.command), character == "k" {
             toggleActions()
@@ -704,29 +696,152 @@ struct RootPaletteView: View {
         return true
     }
 
-    /// Claimed whole on the emoji grid, so a press at an end cannot reach the caret.
-    private func movePin(
-        _ delta: Int, modifiers: SwiftUI.EventModifiers
-    ) -> KeyPress.Result? {
-        guard modifiers.contains(.command), modifiers.contains(.option), !isCollapsed else {
-            return nil
+    private static func navigationKey(for key: KeyEquivalent) -> PaletteShortcut.NavigationKey? {
+        switch key {
+        case .upArrow: .up
+        case .downArrow: .down
+        case .home: .home
+        case .end: .end
+        case .pageUp: .pageUp
+        case .pageDown: .pageDown
+        default: nil
         }
-        guard let emoji = screen as? EmojiScreen else { return nil }
+    }
+
+    private static func menuNavigationKey(for event: NSEvent) -> PaletteShortcut.NavigationKey? {
+        switch event.specialKey {
+        case .some(.upArrow): .up
+        case .some(.downArrow): .down
+        case .some(.home): .home
+        case .some(.end): .end
+        case .some(.pageUp): .pageUp
+        case .some(.pageDown): .pageDown
+        default: nil
+        }
+    }
+
+    private func handleVerticalNavigation(_ press: KeyPress) -> KeyPress.Result {
+        if vm.isComposing, !menuOpen { return .ignored }
+        guard let navKey = Self.navigationKey(for: press.key),
+            let action = PaletteShortcut.Navigation.resolve(
+                key: navKey,
+                command: press.modifiers.contains(.command),
+                shift: press.modifiers.contains(.shift),
+                option: press.modifiers.contains(.option),
+                control: press.modifiers.contains(.control))
+        else { return .ignored }
+        if case .reorderPin(let delta) = action {
+            return movePin(delta) ?? .ignored
+        }
+        if isCollapsed {
+            guard action == .step(1) else { return .ignored }
+            // The compact bar shows no selection, so Down reveals the list's first row.
+            vm.selection = 0
+            core.paletteCoordinator.expandFromCompact()
+            return .handled
+        }
+        if menuOpen {
+            return applyMenuNavigation(action) ? .handled : .ignored
+        }
+        return applyNavigation(action)
+    }
+
+    private func applyNavigation(_ action: PaletteShortcut.Navigation) -> KeyPress.Result {
+        switch action {
+        case .step(let delta):
+            return moveVertically(delta)
+        case .page(let direction):
+            return pageVertically(direction)
+        case .first:
+            let screen = screen
+            guard !screen.rows.isEmpty else { return .handled }
+            vm.selection = 0
+            vm.scrollIntent = ScrollIntent(kind: .top)
+            return .handled
+        case .last:
+            let screen = screen
+            let count = screen.rows.count
+            guard count > 0 else { return .handled }
+            vm.selection = count - 1
+            vm.scrollIntent = ScrollIntent(kind: .follow)
+            return .handled
+        case .reorderPin:
+            return .ignored
+        }
+    }
+
+    /// ⌥↑/↓ and Page Up/Down: four visual rows on the grid, eight rows in list modes.
+    private func pageVertically(_ direction: Int) -> KeyPress.Result {
+        let screen = screen
+        let count = screen.rows.count
+        guard count > 0 else { return .handled }
+        var current = selection(count: count)
+        if let stepped = screen.move(direction, axis: .vertical, from: current) {
+            current = stepped
+            for _ in 1..<Self.gridPageRows {
+                guard let next = screen.move(direction, axis: .vertical, from: current),
+                    next != current
+                else { break }
+                current = next
+            }
+            vm.selection = current
+            vm.scrollIntent = ScrollIntent(kind: .follow)
+            return .handled
+        }
+        move(direction * Self.listPageRows, in: screen)
+        return .handled
+    }
+
+    /// Claimed whole on the emoji grid, so a press at an end cannot reach the caret.
+    private func movePin(_ delta: Int) -> KeyPress.Result? {
+        guard !isCollapsed, let emoji = screen as? EmojiScreen else { return nil }
         emoji.movePin(delta, at: selection(in: emoji))
         return .handled
     }
 
-    /// Move the open menu's highlight past rows it cannot land on, stopping at the ends (no wrap).
-    private func moveMenu(_ delta: Int) {
-        guard let content = menuContent else { return }
-        var row = menuSelection + delta
-        while (0..<content.rowCount).contains(row) {
-            if content.isSelectable(row) {
-                menuSelection = row
-                return
-            }
-            row += delta
+    private func applyMenuNavigation(_ action: PaletteShortcut.Navigation) -> Bool {
+        switch action {
+        case .step(let delta):
+            moveMenu(delta)
+            return true
+        case .page(let direction):
+            moveMenu(direction, count: Self.listPageRows)
+            return true
+        case .first:
+            jumpMenu(toStart: true)
+            return true
+        case .last:
+            jumpMenu(toStart: false)
+            return true
+        case .reorderPin:
+            return false
         }
+    }
+
+    /// Step the open menu's highlight across selectable rows, stopping at the ends (no wrap).
+    private func moveMenu(_ direction: Int, count: Int = 1) {
+        guard let content = menuContent, direction != 0, count > 0 else { return }
+        var row = menuSelection
+        var landed: Int?
+        var remaining = count
+        while remaining > 0 {
+            row += direction
+            guard (0..<content.rowCount).contains(row) else { break }
+            if content.isSelectable(row) {
+                landed = row
+                remaining -= 1
+            }
+        }
+        if let landed { menuSelection = landed }
+    }
+
+    private func jumpMenu(toStart: Bool) {
+        guard let content = menuContent else { return }
+        let indices = 0..<content.rowCount
+        let target = toStart
+            ? indices.first(where: content.isSelectable)
+            : indices.last(where: content.isSelectable)
+        if let target { menuSelection = target }
     }
 
     /// The one activation path for a menu row: run its action, then close.
@@ -767,7 +882,7 @@ struct RootPaletteView: View {
     }
 
     private func activateSelection() {
-        // Nothing is visibly selected when collapsed, so launch via ⌘1–⌘5 or typing.
+        // Nothing is visibly selected when collapsed, so type or press ↓ first.
         guard !isCollapsed else { return }
         let screen = screen
         screen.activate(at: selection(in: screen))

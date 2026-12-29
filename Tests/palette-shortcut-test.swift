@@ -17,6 +17,19 @@ struct PaletteShortcutTests {
         }
     }
 
+    static func expect(
+        _ actual: PaletteShortcut.Navigation?, _ expected: PaletteShortcut.Navigation?,
+        _ message: String
+    ) {
+        if actual == expected {
+            passes += 1
+        } else {
+            failures += 1
+            let got = String(describing: actual)
+            print("FAIL: \(message) — got \(got), want \(String(describing: expected))")
+        }
+    }
+
     static func expect(_ condition: Bool, _ message: String) {
         if condition {
             passes += 1
@@ -101,7 +114,68 @@ struct PaletteShortcutTests {
             expect(!shortcut.closesMenu, "\(shortcut) leaves an open menu as it is")
         }
 
+        expectNavigation()
+
         print("\(passes) passed, \(failures) failed")
         if failures > 0 { exit(1) }
+    }
+
+    static func expectNavigation() {
+        typealias Nav = PaletteShortcut.Navigation
+
+        expect(Nav.resolve(key: .up), .step(-1), "bare ↑ steps up")
+        expect(Nav.resolve(key: .down), .step(1), "bare ↓ steps down")
+
+        expect(Nav.resolve(key: .up, command: true), .first, "⌘↑ jumps to first row")
+        expect(Nav.resolve(key: .down, command: true), .last, "⌘↓ jumps to last row")
+        expect(Nav.resolve(key: .home), .first, "Home jumps to first row")
+        expect(Nav.resolve(key: .end), .last, "End jumps to last row")
+
+        expect(Nav.resolve(key: .up, option: true), .page(-1), "⌥↑ jumps up a page")
+        expect(Nav.resolve(key: .down, option: true), .page(1), "⌥↓ jumps down a page")
+        expect(Nav.resolve(key: .pageUp), .page(-1), "Page Up jumps up a page")
+        expect(Nav.resolve(key: .pageDown), .page(1), "Page Down jumps down a page")
+
+        expect(
+            Nav.resolve(key: .up, command: true, option: true), .reorderPin(-1),
+            "⌥⌘↑ stays reserved for pin reordering")
+        expect(
+            Nav.resolve(key: .down, command: true, option: true), .reorderPin(1),
+            "⌥⌘↓ stays reserved for pin reordering")
+
+        expect(Nav.resolve(key: .up, shift: true), nil, "⇧↑ stays with text selection")
+        expect(Nav.resolve(key: .down, command: true, shift: true), nil, "⇧⌘↓ stays with selection")
+        expect(Nav.resolve(key: .up, shift: true, option: true), nil, "⇧⌥↑ stays with selection")
+        expect(
+            Nav.resolve(key: .up, command: true, shift: true, option: true), nil,
+            "⇧⌥⌘↑ is not pin reordering")
+        expect(Nav.resolve(key: .up, control: true), nil, "⌃↑ stays with the system")
+        expect(Nav.resolve(key: .down, command: true, control: true), nil, "⌃⌘↓ is ignored")
+
+        expect(Nav.resolve(key: .home, command: true), nil, "modified Home is ignored")
+        expect(Nav.resolve(key: .end, option: true), nil, "modified End is ignored")
+        expect(Nav.resolve(key: .pageUp, shift: true), nil, "modified Page Up is ignored")
+        expect(Nav.resolve(key: .pageDown, control: true), nil, "modified Page Down is ignored")
+
+        expect(Nav.resolveControl("n", control: true), .step(1), "⌃N steps down")
+        expect(Nav.resolveControl("p", control: true), .step(-1), "⌃P steps up")
+        expect(Nav.resolveControl("j", control: true), .step(1), "⌃J steps down")
+        expect(Nav.resolveControl("k", control: true), .step(-1), "⌃K steps up")
+        expect(Nav.resolveControl("J", control: true), .step(1), "case-insensitive ⌃J steps down")
+        expect(Nav.resolveControl("K", control: true), .step(-1), "case-insensitive ⌃K steps up")
+        expect(Nav.resolveControl("k", command: true), nil, "⌘K never collides with ⌃K")
+        expect(
+            Nav.resolveControl("k", command: true, control: true), nil,
+            "⌃⌘K does not step selection")
+        expect(
+            Nav.resolveControl("j", shift: true, control: true), nil,
+            "⌃⇧J does not step selection")
+        expect(
+            Nav.resolveControl("k", option: true, control: true), nil,
+            "⌃⌥K does not step selection")
+        expect(Nav.resolveControl("j"), nil, "plain j is never navigation")
+        expect(Nav.resolveControl("f", control: true), nil, "⌃F stays horizontal")
+        expect(Nav.resolveControl("b", control: true), nil, "⌃B stays horizontal")
+        expect(Nav.resolveControl("x", control: true), nil, "⌃X stays delete")
     }
 }

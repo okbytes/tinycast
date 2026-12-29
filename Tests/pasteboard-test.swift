@@ -29,6 +29,8 @@ struct PasteboardTests {
         aVanishedFileWritesNothing()
         await imagesWritePixelsAndPaths()
         richTextCapture()
+        formattingSurvivesTheRoundTrip()
+        formattingIsKeptWholeOrNotAtAll()
         try editEntry()
         await pasteDelivery()
 
@@ -344,6 +346,16 @@ struct PasteboardTests {
             manager.capture(pb, changeCount: changeCount, sourceBundleID: nil)
             expect(pb.changeCount != changeCount, "the board really was replaced during the read")
             expect(store.items.isEmpty, "so the secret is not recorded under the first copy's markers")
+
+            // Text already in hand, and the board changes while its formatting is fetched.
+            let rich = NSPasteboardItem()
+            rich.setString("first copy", forType: .string)
+            rich.setDataProvider(provider, forTypes: [.html])
+            pb.clearContents()
+            pb.writeObjects([rich])
+            manager.capture(pb, sourceBundleID: nil)
+            expect(pb.string(forType: .string) == "secret", "replaced during the formatting read")
+            expect(store.items.isEmpty, "so neither copy is recorded by this poll")
         }
     }
 
@@ -465,6 +477,77 @@ struct PasteboardTests {
             _ = Paster.copyString("self", to: pb)
             manager.capture(pb, sourceBundleID: nil)
             expect(store.items.count == 3, "excluded, sensitive, huge and internal copies are skipped")
+        }
+    }
+
+    static func formattingSurvivesTheRoundTrip() {
+        withScratch { dir in
+            let store = ClipboardStore(directory: dir)
+            let manager = ClipboardManager(store: store, settings: AppSettings())
+            let rtf = Data(#"{\rtf1\ansi \b bold\b0 }"#.utf8), html = Data("<b>bold</b>".utf8)
+            let source = board(), target = board()
+            defer { [source, target].forEach { $0.releaseGlobally() } }
+            source.setString("bold", forType: .string)
+            source.setData(rtf, forType: .rtf)
+            source.setData(html, forType: .html)
+            manager.capture(source, sourceBundleID: nil)
+            guard let item = store.items.first else { return fail("captured") }
+
+            expect(Paster.write(item, store: store, to: target), "a formatted clip publishes")
+            expect(target.pasteboardItems?.count == 1, "as one item")
+            let entry = target.pasteboardItems?.first
+            expect(entry?.string(forType: .string) == "bold", "with its text")
+            expect(entry?.data(forType: .rtf) == rtf && entry?.data(forType: .html) == html,
+                "and both flavors byte for byte")
+            expect(entry?.types.contains(ClipboardManager.internalType) == true, "still marked as ours")
+
+            for plain in [Paster.copyString, Paster.copyPlainText] {
+                expect(plain(item.plainText ?? "", target), "plain text publishes")
+                expect(target.string(forType: .string) == "bold", "with the text")
+                expect(target.availableType(from: [.rtf, .html]) == nil, "and no formatting")
+            }
+            guard let edited = try? store.updateText("bolder", of: item) else { return fail("edited") }
+            expect(Paster.write(edited, store: store, to: target), "an edited clip publishes")
+            expect(target.availableType(from: [.rtf, .html]) == nil, "without its old formatting")
+
+            source.clearContents()
+            source.setData(html, forType: .html)
+            manager.capture(source, sourceBundleID: nil)
+            expect(
+                store.items.first.flatMap(store.richContent)?.html == html,
+                "a copy with no plain text of its own keeps its formatting too")
+        }
+    }
+
+    static func formattingIsKeptWholeOrNotAtAll() {
+        withScratch { dir in
+            let store = ClipboardStore(directory: dir)
+            let manager = ClipboardManager(store: store, settings: AppSettings())
+            let pb = board()
+            defer { pb.releaseGlobally() }
+            let limit = 262_144
+            pb.setString("sized", forType: .string)
+            pb.setData(Data(count: limit + 1), forType: .rtf)
+            pb.setData(Data(count: limit), forType: .html)
+            manager.capture(pb, sourceBundleID: nil)
+            let rich = store.items.first.flatMap(store.richContent)
+            expect(store.items.first?.text == "sized", "oversized formatting costs no text")
+            expect(rich?.rtf == nil, "one byte over the cap drops the flavor whole")
+            expect(rich?.html?.count == limit, "while the other keeps every byte it is allowed")
+
+            let items = ["one", "two"].map { word in
+                let item = NSPasteboardItem()
+                item.setString(word, forType: .string)
+                item.setData(Data("<b>\(word)</b>".utf8), forType: .html)
+                return item
+            }
+            pb.clearContents()
+            pb.writeObjects(items)
+            manager.capture(pb, sourceBundleID: nil)
+            expect(store.items.first?.text == "one\ntwo", "several items are one text")
+            expect(
+                store.items.first.flatMap(store.richContent) == nil,
+                "which the first item's formatting would cut short")
         }
     }
 

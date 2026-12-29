@@ -38,11 +38,17 @@ enum CalcUnits {
         let compound: Bool
     }
 
-    /// `expr unit (to|in|->) unit`. Matching the last position lets "in" double as inches.
-    static func parseConversion(_ tokens: [CalcToken]) -> ConversionParse? {
+    enum TargetResolution {
+        case unit(UnitDef)
+        case mismatch(UnitDef)
+    }
+
+    /// `expr unit (to|in|as|->) unit`, resolving unambiguous same-category prefixes while typing.
+    static func parseConversion(
+        _ tokens: [CalcToken], lastAnswer: CalcValue? = nil
+    ) -> ConversionParse? {
         guard tokens.count >= 3, isConnector(tokens[tokens.count - 2]),
             case .ident(let toName) = tokens[tokens.count - 1],
-            let to = byName[toName],
             case .ident(let fromName) = tokens[tokens.count - 3],
             let from = byName[fromName]
         else { return nil }
@@ -51,16 +57,48 @@ enum CalcUnits {
         let input: Double
         if valueTokens.isEmpty {
             input = 1
-        } else if let value = CalcExpressionParser.scalar(valueTokens) {
+        } else if let value = CalcExpressionParser.scalar(valueTokens, lastAnswer: lastAnswer) {
             input = value
         } else {
             return nil
         }
 
-        guard from.category == to.category else { return .mismatch(from: from, to: to) }
-        let output = (input * from.factor + from.offset - to.offset) / to.factor
-        guard output.isFinite else { return nil }
-        return .value(input: input, from: from, to: to, output: output)
+        guard let resolution = resolveTarget(toName, from: from) else { return nil }
+        switch resolution {
+        case .unit(let to):
+            let output = (input * from.factor + from.offset - to.offset) / to.factor
+            guard output.isFinite else { return nil }
+            return .value(input: input, from: from, to: to, output: output)
+        case .mismatch(let to):
+            return .mismatch(from: from, to: to)
+        }
+    }
+
+    static func resolveTarget(_ toName: String, from: UnitDef) -> TargetResolution? {
+        if let exact = byName[toName] {
+            if from.isCompatible(with: exact) { return .unit(exact) }
+            // Single-letter temperature aliases (c/f/k) are also common prefixes (cm/ft/kg/km).
+            if ["c", "f", "k"].contains(toName) {
+                if let prefixed = resolvePrefix(toName, for: from) { return .unit(prefixed) }
+                if hasPrefixAlias(toName, for: from) { return nil }
+            }
+            return .mismatch(exact)
+        }
+        guard CalcCurrency.byName[toName] == nil else { return nil }
+        return resolvePrefix(toName, for: from).map(TargetResolution.unit)
+    }
+
+    /// Resolves a partial target spelling inside `from`'s category, skipping `from` itself.
+    static func resolvePrefix(_ prefix: String, for from: UnitDef) -> UnitDef? {
+        let lowered = prefix.lowercased()
+        guard !lowered.isEmpty, let candidates = prefixIndex[from.category] else { return nil }
+        return candidates.first { $0.key.hasPrefix(lowered) && $0.unit != from }?.unit
+    }
+
+    private static func hasPrefixAlias(_ prefix: String, for from: UnitDef) -> Bool {
+        let lowered = prefix.lowercased()
+        guard let candidates = prefixIndex[from.category] else { return false }
+        return candidates.contains { $0.unit == from && $0.key.hasPrefix(lowered) }
     }
 
     /// `day s` → `1 day` in `s`. Same category only, so two-word searches don't produce a card.
@@ -76,17 +114,35 @@ enum CalcUnits {
         return .value(input: 1, from: from, to: to, output: output)
     }
 
-    /// `expr unit` with no connector. c/f/k are excluded, so `5k` stays an app search.
-    static func parseBareConversion(_ tokens: [CalcToken]) -> BareConversion? {
-        guard tokens.count >= 2, case .ident(let fromName) = tokens[tokens.count - 1],
-            !["c", "f", "k"].contains(fromName),
+    /// `expr unit` (or `expr unit to|in|as` mid-typing) to its default counterpart.
+    static func parseBareConversion(
+        _ tokens: [CalcToken], lastAnswer: CalcValue? = nil
+    ) -> BareConversion? {
+        if tokens.count == 2, isConnector(tokens[1]),
+            case .ident(let name) = tokens[0], name == "ans" || name == "_",
+            let answer = lastAnswer, case .unit(let from) = answer.kind,
+            let mapping = autoTargets[from.symbol], let to = byName[mapping.to]
+        {
+            let output = (answer.amount * from.factor + from.offset - to.offset) / to.factor
+            guard output.isFinite else { return nil }
+            return BareConversion(
+                input: answer.amount, from: from, to: to, output: output,
+                compound: mapping.compound)
+        }
+
+        let hasTrailingConnector = tokens.count >= 3 && isConnector(tokens[tokens.count - 1])
+        let body = hasTrailingConnector ? Array(tokens.dropLast()) : tokens
+        guard body.count >= 2, case .ident(let fromName) = body[body.count - 1],
+            hasTrailingConnector || !["c", "f", "k"].contains(fromName),
             let from = byName[fromName],
             let mapping = autoTargets[from.symbol],
             let to = byName[mapping.to]
         else { return nil }
 
-        let valueTokens = Array(tokens[0..<(tokens.count - 1)])
-        guard let input = CalcExpressionParser.scalar(valueTokens) else { return nil }
+        let valueTokens = Array(body[0..<(body.count - 1)])
+        guard let input = CalcExpressionParser.scalar(valueTokens, lastAnswer: lastAnswer) else {
+            return nil
+        }
 
         let output = (input * from.factor + from.offset - to.offset) / to.factor
         guard output.isFinite else { return nil }
@@ -95,7 +151,7 @@ enum CalcUnits {
 
     static func isConnector(_ token: CalcToken) -> Bool {
         switch token {
-        case .arrow, .ident("to"), .ident("in"): return true
+        case .arrow, .ident("to"), .ident("in"), .ident("as"): return true
         default: return false
         }
     }
@@ -160,4 +216,32 @@ enum CalcUnits {
     ]
 
     static let byName = CalcUnitCatalog.makeIndex()
+
+    /// Curated units beyond `autoTargets` allowed in live prefix matching; skips rare SI prefixes.
+    private static let curatedPrefixSymbols: Set<String> = [
+        "nmi", "µm", "nm", "t", "st", "short ton", "long ton", "µs", "ns", "km/s", "Pa",
+        "m/s²", "N", "lbf", "J", "kJ", "cal", "kcal", "BTU", "hp", "Hz", "kHz", "MHz", "GHz", "rpm",
+        "UK gal", "UK qt", "UK pt", "UK fl oz", "px²"
+    ]
+
+    /// Per-category prefix table, preferring shorter spellings and shorter symbols (MB over MiB).
+    private static let prefixIndex: [UnitCategory: [(key: String, unit: UnitDef)]] = {
+        var grouped: [UnitCategory: [(key: String, unit: UnitDef)]] = [:]
+        for (name, unit) in byName {
+            guard autoTargets[unit.symbol] != nil || curatedPrefixSymbols.contains(unit.symbol),
+                !name.contains(" ")
+            else { continue }
+            grouped[unit.category, default: []].append((name.lowercased(), unit))
+        }
+        for category in grouped.keys {
+            grouped[category]?.sort { lhs, rhs in
+                if lhs.key.count != rhs.key.count { return lhs.key.count < rhs.key.count }
+                if lhs.unit.symbol.count != rhs.unit.symbol.count {
+                    return lhs.unit.symbol.count < rhs.unit.symbol.count
+                }
+                return lhs.key < rhs.key
+            }
+        }
+        return grouped
+    }()
 }

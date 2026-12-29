@@ -1,22 +1,97 @@
 import Foundation
 
 struct CalcExpressionParser {
-    static func scalar(_ tokens: [CalcToken]) -> Double? {
-        guard let value = value(tokens), case .scalar = value.kind else { return nil }
+    static func scalar(_ tokens: [CalcToken], lastAnswer: CalcValue? = nil) -> Double? {
+        guard let value = value(tokens, lastAnswer: lastAnswer), case .scalar = value.kind else {
+            return nil
+        }
         return value.effective
     }
 
-    static func value(_ tokens: [CalcToken]) -> CalcValue? {
-        var parser = CalcExpressionParser(tokens: tokens, rates: nil)
+    static func value(_ tokens: [CalcToken], lastAnswer: CalcValue? = nil) -> CalcValue? {
+        var parser = CalcExpressionParser(tokens: tokens, rates: nil, lastAnswer: lastAnswer)
         guard let value = parser.parse(), !value.isBoolean else { return nil }
         return value
     }
 
+    /// Appends missing `)` when unmatched `(` contain an operation/call and end on a full operand.
+    static func autoClosingParentheses(
+        _ tokens: [CalcToken]
+    ) -> (tokens: [CalcToken], closedCount: Int)? {
+        guard let last = tokens.last, endsAutoCloseOperand(last) else { return nil }
+        var openStack: [(index: Int, isFunction: Bool)] = []
+        for (index, token) in tokens.enumerated() {
+            if token == .op(.open) {
+                var isFunction = false
+                if index > 0, case .ident(let name) = tokens[index - 1], CalcMath.isFunction(name) {
+                    isFunction = true
+                }
+                openStack.append((index, isFunction))
+            } else if token == .op(.close) {
+                guard !openStack.isEmpty else { return nil }
+                openStack.removeLast()
+            }
+        }
+        guard let firstOpen = openStack.first else { return nil }
+        guard openStack.contains(where: \.isFunction)
+            || hasInnerOperation(tokens, from: firstOpen.index + 1)
+        else { return nil }
+        var closed = tokens
+        closed.append(contentsOf: repeatElement(.op(.close), count: openStack.count))
+        return (closed, openStack.count)
+    }
+
+    private static func endsAutoCloseOperand(_ token: CalcToken) -> Bool {
+        switch token {
+        case .number, .compactNumber, .intLiteral:
+            true
+        case .op(let op):
+            op == .close || op == .factorial || op == .percent
+        case .ident(let name):
+            !["to", "as", "mod", "power", "xor", "of"].contains(name)
+        case .arrow, .comma:
+            false
+        }
+    }
+
+    private static func hasInnerOperation(_ tokens: [CalcToken], from start: Int) -> Bool {
+        for index in start..<tokens.count {
+            switch tokens[index] {
+            case .op(let op):
+                if op == .factorial || op == .percent || op == .bitNot { return true }
+                if op.bindingPower != nil {
+                    let isLeadingSign =
+                        (op == .add || op == .subtract) && index > 0 && tokens[index - 1] == .op(.open)
+                    if !isLeadingSign { return true }
+                }
+            case .arrow, .comma:
+                return true
+            case .ident(let name):
+                if ["mod", "power", "xor", "of"].contains(name) || CalcMath.isFunction(name) {
+                    return true
+                }
+                if index > start, index + 1 < tokens.count, CalcUnits.isConnector(tokens[index]) {
+                    return true
+                }
+                if name == "square" || name == "cube", index + 1 < tokens.count,
+                    tokens[index + 1] == .ident("root")
+                {
+                    return true
+                }
+            default:
+                break
+            }
+        }
+        return false
+    }
+
     let tokens: [CalcToken]
     let rates: CurrencyRates?
+    var lastAnswer: CalcValue?
     var position = 0
     var operationCount = 0
     var dimensionCount = 0
+    var usedLastAnswer = false
     var usedCurrency = false
     var usedCurrencyRate = false
     var currencyCodes: [String] = []
@@ -103,6 +178,7 @@ struct CalcExpressionParser {
             }
             if case .ident(let name) = current,
                 CalcMath.constants[name] != nil || CalcMath.isFunction(name)
+                    || (lastAnswer != nil && (name == "ans" || name == "_"))
                     || ((name == "square" || name == "cube") && position + 1 < tokens.count
                         && tokens[position + 1] == .ident("root"))
             {
@@ -436,6 +512,22 @@ struct CalcExpressionParser {
                 else { return nil }
                 return CalcValue(amount: value.amount < 0 ? -result.amount : result.amount, kind: result.kind)
             }
+            if name == "ans" || name == "_" {
+                guard let answer = lastAnswer else { return nil }
+                position += 1
+                usedLastAnswer = true
+                switch answer.kind {
+                case .scalar:
+                    break
+                case .unit(let unit):
+                    dimensionCount += 1
+                    if unit.currency != nil { usedCurrencyRate = true }
+                case .currency(let currency):
+                    dimensionCount += 1
+                    recordCurrency(currency.code)
+                }
+                return answer
+            }
             if let constant = CalcMath.constants[name] {
                 position += 1
                 return CalcValue(amount: constant, kind: .scalar)
@@ -586,7 +678,7 @@ struct CalcExpressionParser {
         case .scalar:
             return nil
         case .unit(let from):
-            if let to = CalcUnits.byName[targetName] ?? compoundTarget(targetName) {
+            if let to = compoundTarget(targetName) {
                 guard from.isCompatible(with: to) else {
                     return fail(
                         "Cannot convert \(from.category.displayName) to \(to.category.displayName).")
@@ -594,6 +686,18 @@ struct CalcExpressionParser {
                 guard let output = convertedMeasurement(value.effective, from: from, to: to), output.isFinite
                 else { return nil }
                 return CalcValue(amount: output, kind: .unit(to))
+            }
+            if let resolution = CalcUnits.resolveTarget(targetName, from: from) {
+                switch resolution {
+                case .unit(let to):
+                    guard let output = convertedMeasurement(value.effective, from: from, to: to),
+                        output.isFinite
+                    else { return nil }
+                    return CalcValue(amount: output, kind: .unit(to))
+                case .mismatch(let to):
+                    return fail(
+                        "Cannot convert \(from.category.displayName) to \(to.category.displayName).")
+                }
             }
             if CalcCurrency.byName[targetName] != nil {
                 return fail(

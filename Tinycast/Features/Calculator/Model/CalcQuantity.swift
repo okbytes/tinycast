@@ -4,18 +4,18 @@ import Foundation
 enum CalcQuantity {
     static func evaluate(
         _ tokens: [CalcToken], query: String, rates: CurrencyRates?, region: String? = nil,
-        preserveStandaloneUnit: Bool = false
+        preserveStandaloneUnit: Bool = false, lastAnswer: CalcValue? = nil
     ) -> CalcResult? {
         if tokens.count == 1, case .intLiteral = tokens[0] { return nil }
         let split = splitConversion(tokens)
         if let target = split.targetName, target != "timespan", target != "duration",
-            isSimpleConversionSource(split.expressionTokens),
-            CalcUnits.byName[target] != nil || CalcCurrency.byName[target] != nil
+            isSimpleConversionSource(split.expressionTokens), !target.contains(" ")
         {
             return nil
         }
 
-        var parser = CalcExpressionParser(tokens: split.expressionTokens, rates: rates)
+        var parser = CalcExpressionParser(
+            tokens: split.expressionTokens, rates: rates, lastAnswer: lastAnswer)
         guard let value = parser.parse() else {
             guard let message = parser.issue else { return nil }
             return CalcResult(expression: query, payload: .error(message: message), isCurrency: parser.usedCurrency)
@@ -26,7 +26,8 @@ enum CalcQuantity {
             else { return nil }
             return CalcResult(
                 expression: CalcFormatter.expression(query), sourceBadge: "Expression",
-                targetBadge: "Result", payload: .number(value.effective))
+                targetBadge: "Result", payload: .number(value.effective),
+                lastAnswer: CalcValue(amount: value.effective, kind: .scalar))
         }
         if value.isBoolean {
             guard split.targetName == nil else { return nil }
@@ -61,22 +62,36 @@ enum CalcQuantity {
                 return CalcResult(
                     expression: expressionText(split.expressionTokens),
                     sourceBadge: parser.operationCount == 0 ? unit.name : "Expression",
-                    targetBadge: "Timespan", payload: .value(display: text, copyText: text))
+                    targetBadge: "Timespan", payload: .value(display: text, copyText: text),
+                    lastAnswer: CalcValue(amount: value.amount, kind: value.kind))
             }
             guard let output = parser.converted(value, to: targetName) else {
                 guard let message = parser.issue else { return nil }
                 return CalcResult(expression: query, payload: .error(message: message), isCurrency: parser.usedCurrency)
             }
-            return convertedResult(output, expression: expressionText(split.expressionTokens))
+            let badge: String
+            if parser.operationCount == 0 {
+                switch value.kind {
+                case .unit(let unit): badge = unit.name
+                case .currency(let currency): badge = currency.name
+                case .scalar: badge = "Expression"
+                }
+            } else {
+                badge = "Expression"
+            }
+            return convertedResult(
+                output, expression: expressionText(split.expressionTokens), sourceBadge: badge)
         }
 
+        let operatedOnLastAnswer = parser.usedLastAnswer && split.expressionTokens.count > 1
         switch value.kind {
         case .scalar:
             guard parser.operationCount > 0 else { return nil }
             return CalcResult(
                 expression: expressionText(split.expressionTokens),
                 sourceBadge: "Expression", targetBadge: "Result",
-                payload: .number(value.effective))
+                payload: .number(value.effective),
+                lastAnswer: CalcValue(amount: value.effective, kind: .scalar))
         case .unit(let unit):
             // A bare `50cm` auto-converts below; with an operator the typed units are kept.
             if !preserveStandaloneUnit, parser.operationCount == 0, parser.dimensionCount == 1,
@@ -85,13 +100,15 @@ enum CalcQuantity {
             {
                 return nil
             }
-            guard parser.operationCount > 0 || parser.dimensionCount > 1 || preserveStandaloneUnit else {
+            guard parser.operationCount > 0 || parser.dimensionCount > 1
+                || preserveStandaloneUnit || operatedOnLastAnswer
+            else {
                 return nil
             }
             return measurementResult(
                 value.amount, unit: unit, expression: expressionText(split.expressionTokens))
         case .currency(let definition):
-            guard parser.operationCount == 0 else {
+            guard parser.operationCount == 0 && !operatedOnLastAnswer else {
                 return currencyResult(
                     value.amount, definition: definition,
                     expression: expressionText(split.expressionTokens))
@@ -117,25 +134,29 @@ enum CalcQuantity {
     }
 
     private static func convertedResult(
-        _ value: CalcValue, expression: String
+        _ value: CalcValue, expression: String, sourceBadge: String = "Expression"
     ) -> CalcResult? {
         switch value.kind {
         case .scalar:
             return nil
         case .unit(let unit):
-            return measurementResult(value.amount, unit: unit, expression: expression)
+            return measurementResult(
+                value.amount, unit: unit, expression: expression, sourceBadge: sourceBadge)
         case .currency(let definition):
-            return currencyResult(value.amount, definition: definition, expression: expression)
+            return currencyResult(
+                value.amount, definition: definition, expression: expression,
+                sourceBadge: sourceBadge)
         }
     }
 
     private static func measurementResult(
-        _ amount: Double, unit: UnitDef, expression: String
+        _ amount: Double, unit: UnitDef, expression: String, sourceBadge: String = "Expression"
     ) -> CalcResult {
         CalcResult(
             expression: expression,
-            sourceBadge: "Expression", targetBadge: unit.name,
-            payload: .measurement(amount, unit: unit))
+            sourceBadge: sourceBadge, targetBadge: unit.name,
+            payload: .measurement(amount, unit: unit),
+            lastAnswer: CalcValue(amount: amount, kind: .unit(unit)))
     }
 
     private static func currencyResult(
@@ -144,7 +165,8 @@ enum CalcQuantity {
     ) -> CalcResult {
         CalcResult(
             expression: expression, sourceBadge: sourceBadge, targetBadge: definition.name,
-            payload: .money(amount, code: definition.code), isCurrency: true)
+            payload: .money(amount, code: definition.code), isCurrency: true,
+            lastAnswer: CalcValue(amount: amount, kind: .currency(definition)))
     }
 
     static func convertUnit(_ amount: Double, from: UnitDef, to: UnitDef) -> Double {
@@ -187,7 +209,7 @@ enum CalcQuantity {
     private static func isSimpleConversionSource(_ tokens: [CalcToken]) -> Bool {
         switch tokens.count {
         case 1:
-            if case .ident = tokens[0] { return true }
+            if case .ident(let name) = tokens[0], name != "ans", name != "_" { return true }
         case 2:
             switch (tokens[0], tokens[1]) {
             case (.number, .ident), (.compactNumber, .ident),
@@ -203,7 +225,7 @@ enum CalcQuantity {
     }
 
     /// Normalized echo for the card's left column: symbols, pretty glyphs, `amount code` money.
-    private static func expressionText(_ tokens: [CalcToken]) -> String {
+    static func expressionText(_ tokens: [CalcToken]) -> String {
         var parts: [String] = []
         parts.reserveCapacity(tokens.count)
         var attachNext = true
@@ -275,7 +297,7 @@ enum CalcQuantity {
         // A word operator (`of`, `mod`, `sqrt`) introduces an operand, so the sign belongs to it.
         case .ident(let name):
             return CalcUnits.byName[name] == nil && CalcCurrency.byName[name] == nil
-                && CalcMath.constants[name] == nil
+                && CalcMath.constants[name] == nil && name != "ans" && name != "_"
         default:
             return false
         }

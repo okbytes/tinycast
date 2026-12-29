@@ -58,6 +58,21 @@ The command palette is a borderless floating `NSPanel` hosting SwiftUI; see
 Everything resolved "once per summon" is resolved there deliberately, not per render. `AppCore` holds
 only the closure wiring; the behaviour is `PaletteCoordinator`'s.
 
+After the first app scan finishes, `AppCore` calls `PaletteWindowController.prewarm()`, which builds
+the panel, positions it, and runs `layoutSubtreeIfNeeded()` off-screen without ordering it front or
+flipping `PaletteState.isVisible`, so the first summon skips SwiftUI view construction. Each show
+begins a `Palette.summonToKey` signpost that ends in `windowDidBecomeKey` (or on hide), and hiding
+schedules an off-main `malloc_zone_pressure_relief` task five seconds later (cancelled on re-show) to
+return freed heap pages under the memory ceiling.
+
+`PaletteFocusGuard` is a pure state machine that protects post-show focus transitions. On `show()`, it
+arms an initial focus check (`awaitingCheck`) keyed by an incrementing generation and holds transient
+`windowDidResignKey` blips during that check and for a 180 ms post-show grace window — unless a mouse
+button is pressed or the frontmost app has changed. On the next main-queue turn, `evaluateFocusCheck`
+retries `makeKeyAndOrderFront` at most once (logging the retry through `os.Logger`), or drains a
+deferred hide if the user moved to another app. `noteHide()` advances the generation so stale focus
+checks from an earlier summon are ignored.
+
 ## Screens
 
 `PaletteState` (mode / query / selection / `focusToken`) is the bridge between the panel and the app.
@@ -161,7 +176,8 @@ for every compact↔expanded resize, so only the height changes and the top edge
 anchor is dropped on hide, so the next summon re-resolves for wherever the user is then.
 
 The anchor is `PalettePlacement.defaultAnchor`: centred on the display, its top edge
-`Theme.Size.paletteTopMarginFraction` of the way down. `PalettePlacement` is CoreGraphics-only and
+`Theme.Size.paletteTopMarginFraction` of the way down and clamped so the full `height` stays inside
+`visibleFrame` on short displays. `PalettePlacement` is CoreGraphics-only and
 takes every screen fact as a parameter, so `palette-placement-test` drives the shipped rule rather than
 a copy of it.
 
@@ -323,8 +339,9 @@ caret, mouse selection and standard editing commands.
   `onMenuOpenChanged`.
 - The searchable field binds directly to `PaletteState.menuQuery`; Escape clears a non-empty query,
   then closes the menu on the next press. A click outside still closes it immediately. `MenuPanel`
-  keeps ↑/↓, ↵, Tab and action chords on the menu while leaving text editing, selection and
-  clipboard commands to AppKit.
+  keeps ↑/↓, `Home`/`End`, `Page Up`/`Page Down`, `⌘↑`/`⌘↓`, `⌥↑`/`⌥↓`, `⌃N`/`⌃P`/`⌃J`/`⌃K`, ↵, Tab
+  and action chords on the menu while leaving text editing, selection, IME composition and clipboard
+  commands to AppKit.
 - The palette window delegate ignores this intentional key transfer. Losing key status to anything
   else still dismisses the palette, and closing the child restores key status before it fades out.
 - The caret is hidden by clearing SwiftUI's **own** live field editor's `insertionPointColor`. SwiftUI
@@ -378,22 +395,35 @@ handled in `PalettePanel.sendEvent` before `super` hands the event to the respon
 Adding a chord that "does nothing" is almost always one of these — check `sendEvent`, and then
 whether macOS has claimed the chord, before assuming the handler is wrong.
 
-## Emacs navigation chords
+## Universal keyboard navigation
 
-⌃N/⌃P and ⌃F/⌃B navigate exactly as ↓/↑ and →/← do — on the emoji grid all four step the selection,
-and everywhere else the horizontal pair falls through to the caret, which is what a native search field
-does.
+Every palette list, the emoji grid and open popover menus share one vertical navigation model resolved
+by the pure `PaletteShortcut.Navigation` type (tested in `palette-shortcut-test`):
 
-None of them reach `onKeyPress` on their own: AppKit's key-binding table hands the field editor
-`moveDown:` / `moveUp:` / `moveForward:` / `moveBackward:` first, and in a one-line field the vertical
-pair walks the caret to the end or the start rather than moving anything.
+| Keys | Effect |
+| --- | --- |
+| `↑` / `↓`, `⌃P` / `⌃N`, `⌃K` / `⌃J` | Step selection up / down one row (or one visual grid row) |
+| `⌘↑` / `⌘↓`, `Home` / `End` | Jump to the first row (`0`, scrolling to origin) or last row (`count - 1`) |
+| `⌥↑` / `⌥↓`, `Page Up` / `Page Down` | Jump by a viewport page (8 rows in lists and menus, 4 visual rows on the emoji grid via repeated `screen.move`) |
+| `⌥⌘↑` / `⌥⌘↓` | Reorder pinned items on the emoji grid (never shadowed by `⌘↑/↓` or `⌥↑/↓`) |
 
-`PalettePanel.sendEvent` therefore rewrites each chord into its arrow and re-dispatches, ahead of every
-other rule it applies. Nothing else changes: the arrow handlers in `RootPaletteView` are the only
-navigation code, so the compact bar's expand-on-↓, the grid's row and column steps, menu highlight
-movement and the scroll-into-view intent all follow for free. The caret keeps ⌃F/⌃B off the grid
-because `moveHorizontally` leaves →/← `.ignored` there, and the field editor then moves by a character
-exactly as the chord natively would. A chord carrying any modifier beyond ⌃ — ⌃⇧Q, say — is left alone.
+`⌃F`/`⌃B` continue to step horizontally on the emoji grid and fall through to the caret elsewhere.
+Shift-modified arrows (`⇧↑`, `⇧⌘↓`, `⇧⌥↑`), `⌥←`/`⌥→` word motion and `⌘←`/`⌘→` line motion stay with
+the field editor; `⌃K` requires Control alone so `⌘K` (Actions) never conflicts; and active IME
+composition (`isComposing` / `hasMarkedText()`) leaves every navigation key to the input method.
+
+Control-letter chords (`⌃N`/`⌃P`/`⌃J`/`⌃K`/`⌃F`/`⌃B`) never reach `onKeyPress` on their own: AppKit's
+key-binding table hands the field editor `moveDown:` / `moveUp:` / `insertNewline:` / `deleteToEndOfLine:`
+/ `moveForward:` / `moveBackward:` first.
+
+`PalettePanel.sendEvent` therefore rewrites each Control-only chord into its arrow and re-dispatches,
+ahead of every other rule it applies (skipping translation while `fieldEditor?.hasMarkedText() == true`).
+The arrow handlers in `RootPaletteView` remain the single navigation path, so the compact bar's
+expand-on-↓, the grid's row and column steps, menu highlight movement and the scroll-into-view intent all
+follow for free. The caret keeps `⌃F`/`⌃B` off the grid because `moveHorizontally` leaves →/← `.ignored`
+there, and the field editor then moves by a character exactly as the chord natively would. A chord
+carrying any modifier beyond ⌃ — ⌃⇧Q, say — is left alone. Open popover menus mirror the same bindings
+in `RootPaletteView.handleMenuPanelKey`.
 
 Character shortcut handlers accept every key so SwiftUI still calls them when the active input
 source produces a non-ASCII character. Inside the callback, `ASCIIKeyboardLayout` resolves

@@ -34,6 +34,10 @@ struct ClipboardTests {
         aFailedImportLeavesNothingBehind()
         try await imageLifetimes()
         try textEdits()
+        repeatedTextLeadsAgain()
+        try richContentFollowsItsClip()
+        try await repeatedImagesShareOneFile()
+        try await theByteCapEvictsTheOldest()
         referencedFilesOutliveTheirRows()
         filePathsAreNeverATextForm()
         fileEntriesAreFoundByNameAndFolder()
@@ -985,6 +989,185 @@ struct ClipboardTests {
         expect(store.search("disappearing", filter: .all).first?.id == old.id, "old FTS hit")
         _ = try store.updateText("updated", of: old)
         expect(store.search("disappearing", filter: .all).isEmpty, "evicted FTS hit also invalidates")
+    }
+
+    /// A copy already in history moves to the top, wherever it was, and keeps what it was.
+    static func repeatedTextLeadsAgain() {
+        withStore { store, dir in
+            store.addText("A", sourceBundleID: "app.one")
+            store.addText("B", sourceBundleID: "app.one")
+            let first = item(store, "A")
+            store.addText("A", sourceBundleID: "app.two")
+            expect(texts(store) == ["A", "B"], "A, B, A is two entries with A leading")
+            let repeated = item(store, "A")
+            expect(repeated.id == first.id && repeated.createdAt > first.createdAt, "same row, newer")
+            expect(repeated.sourceBundleID == "app.two", "and copied from the later app")
+            store.addText("A", sourceBundleID: nil)
+            expect(item(store, "A").sourceBundleID == "app.two", "an unknown app erases no known one")
+            store.addText("a", sourceBundleID: nil)
+            expect(texts(store) == ["a", "A", "B"], "only identical text is the same copy")
+
+            store.togglePinned(item(store, "B"))
+            let pin = item(store, "B").pinnedAt ?? .distantPast
+            store.addText("B", sourceBundleID: nil)
+            // A stamp read back from SQLite may differ from the one in memory by its last bit.
+            let drift = item(store, "B").pinnedAt.map { abs($0.timeIntervalSince(pin)) } ?? .infinity
+            expect(drift < 0.001, "a repeated pin stays pinned where it was")
+            expect(store.items.first?.text == "B", "and leads the walk Paste Sequentially takes")
+            store.addText("B\0tail", sourceBundleID: nil)
+            expect(store.items.count == 4, "text past a NUL is not the clip that ends there")
+
+            let reopened = ClipboardStore(directory: dir)
+            reopened.load()
+            expect(reopened.items.map(\.id) == store.items.map(\.id), "SQLite holds the same order")
+        }
+        withStore { store, _ in
+            let start = Date().addingTimeInterval(-10_000)
+            store.importEntries((0..<1_200).map { entry("clip \($0)", at: start.addingTimeInterval(Double($0))) })
+            expect(!store.items.contains { $0.text == "clip 0" }, "the oldest is past the window")
+            store.addText("clip 0", sourceBundleID: nil)
+            expect(store.items.first?.text == "clip 0", "yet its repeat leads")
+            expect(count("items", in: store) == 1_200, "without a second row")
+        }
+    }
+
+    /// Markup lives and dies with the exact text it was copied with.
+    static func richContentFollowsItsClip() throws {
+        let directory = scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardStore(directory: directory)
+        let rtf = Data([0, 255, 1]), html = Data("<b>A</b>".utf8)
+        store.addText("A", sourceBundleID: nil, rtf: rtf, html: html)
+        store.addText("plain", sourceBundleID: nil)
+        expect(store.richContent(for: item(store, "plain")) == nil, "a plain copy has no markup")
+        expect(count("item_rich", in: store) == 1, "nor a row to say so")
+        store.addText("A", sourceBundleID: nil)
+        store.togglePinned(item(store, "A"))
+        let kept = store.richContent(for: item(store, "A"))
+        expect(kept?.rtf == rtf && kept?.html == html, "a plain repeat and a pin keep both, byte for byte")
+        store.addText("A", sourceBundleID: nil, html: Data("<i>A</i>".utf8))
+        let newer = store.richContent(for: item(store, "A"))
+        expect(newer?.rtf == nil && newer?.html == Data("<i>A</i>".utf8), "newer markup replaces it whole")
+
+        let edited = try store.updateText("A, edited", of: item(store, "A"))
+        expect(edited.flatMap { store.richContent(for: $0) } == nil, "an edit drops the markup")
+        expect(count("item_rich", in: store) == 0, "from disk too")
+
+        for (index, text) in ["removed", "expired", "cleared"].enumerated() {
+            store.addText(text, sourceBundleID: nil, html: html)
+            expect(count("item_rich", in: store) == 1, "\(text): stored")
+            switch index {
+            case 0: store.remove(item(store, text))
+            case 1:
+                store.maxAge = -1
+                store.enforceLimits()
+                store.maxAge = 86_400
+            default: store.clearAll()
+            }
+            expect(count("item_rich", in: store) == 0, "\(text): its markup went with it")
+        }
+    }
+
+    /// The same pixels are one file, and the clip that holds them keeps its pin and its OCR text.
+    static func repeatedImagesShareOneFile() async throws {
+        let directory = scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardStore(directory: directory)
+        func copy(_ pixels: String, from app: String? = nil) async {
+            await store.addImage(
+                Data(pixels.utf8), sourceBundleID: app, capture: store.captureGeneration)?.value
+        }
+        func files() -> [String] {
+            (try? FileManager.default.contentsOfDirectory(atPath: store.imagesDir.path)) ?? []
+        }
+        expect(store.setTextSearchEnabled(true), "text search is on")
+        await copy("one", from: "app.one")
+        let first = store.items[0]
+        store.setExtractedText("recognized", for: first, generation: store.extractionGeneration)
+        await copy("two")
+        await copy("one", from: "app.two")
+        expect(store.items.count == 2 && files().count == 2, "a repeated image adds no row and no file")
+        expect(store.items[0].id == first.id, "and leads the history again")
+        expect(store.items[0].sourceBundleID == "app.two", "under the app it was last copied from")
+        expect(count("item_text", in: store) == 1, "its recognized text survives")
+        store.togglePinned(store.items[0])
+        await copy("one")
+        expect(store.items.filter(\.isPinned).map(\.id) == [first.id], "and so does its pin")
+
+        guard let url = store.imageURL(for: first) else { return fail("the image has a file") }
+        try FileManager.default.removeItem(at: url)
+        await copy("one")
+        expect(store.items.count == 3 && files().count == 2, "a clip whose file is gone takes no copy")
+        for item in store.items { store.remove(item) }
+        expect(count("item_hash", in: store) == 0, "a hash goes with its row")
+        await copy("one")
+        expect(store.items.count == 1 && files().count == 1, "so a deleted image can be copied again")
+    }
+
+    /// Only bytes Tinycast wrote count toward the cap, and only what holds them is evicted.
+    static func theByteCapEvictsTheOldest() async throws {
+        let directory = scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardStore(directory: directory)
+        expect(store.maxStorageBytes == 512 * 1024 * 1024, "512 MiB unless told otherwise")
+        func copy(_ name: Character, bytes: Int = 600) async -> URL? {
+            let data = Data(String(repeating: name, count: bytes).utf8)
+            await store.addImage(data, sourceBundleID: nil, capture: store.captureGeneration)?.value
+            return store.items.first.flatMap(store.imageURL)
+        }
+        let referenced = directory.appendingPathComponent("original.png")
+        try Data(count: 4_096).write(to: referenced)
+        store.importEntries([
+            ClipboardItem(imagePath: referenced.path, createdAt: Date(), sourceBundleID: nil),
+            ClipboardItem(filePath: referenced.path, createdAt: Date(), sourceBundleID: nil)
+        ])
+        store.addText("prose", sourceBundleID: nil)
+        guard let pinned = await copy("p", bytes: 4_096) else { return fail("the pin has a file") }
+        store.togglePinned(store.items[0])
+        store.addText("oldest rich", sourceBundleID: nil, html: Data(count: 600))
+        guard let older = await copy("a"), let newer = await copy("b") else { return fail("two files") }
+        expect(store.items.count == 7, "nothing goes while the cap is far off")
+
+        store.maxStorageBytes = 2_048
+        store.enforceLimits()
+        expect(store.items.count == 7, "1,800 bytes fit, the pin and the references not counting")
+        let newest = await copy("c")
+        expect(!store.items.contains { $0.text == "oldest rich" }, "past the cap the oldest goes")
+        expect(count("item_rich", in: store) == 0, "with its markup")
+        expect(exists(older.path), "and only as much as it takes")
+
+        var publications = 0
+        store.onItemsChanged = { publications += 1 }
+        store.addText("rich", sourceBundleID: nil, rtf: Data(count: 300), html: Data(count: 300))
+        expect(publications == 2, "a copy and what it evicted are two writes, not one per clip")
+        expect(!store.items.contains { $0.imagePath == older.path }, "markup counts beside images")
+        store.maxStorageBytes = 700
+        store.enforceLimits()
+        for _ in 0..<500 where exists(newer.path) { try await Task.sleep(for: .milliseconds(2)) }
+        expect(![older, newer].contains { exists($0.path) }, "evicted images leave the disk")
+        expect(newest.map { exists($0.path) } == false, "however many it takes")
+        expect(exists(pinned.path) && exists(referenced.path), "never a pin's file or the reader's own")
+        expect(
+            store.items.map(\.text) == ["rich", nil, "prose", referenced.path, nil],
+            "prose, the pin and both references outlast the cap")
+        let ids = store.items.map(\.id)
+        store.load()
+        expect(store.items.map(\.id) == ids, "and SQLite agrees")
+
+        store.togglePinned(store.items.first { $0.isPinned } ?? store.items[0])
+        store.addText("next", sourceBundleID: nil)
+        expect(!store.items.contains { $0.imagePath == pinned.path }, "an unpinned image counts again")
+    }
+
+    static func count(_ table: String, in store: ClipboardStore) -> Int {
+        let db = connect(to: store.dbURL.path, "PRAGMA query_only=1")
+        defer { sqlite3_close(db) }
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM \(table)", -1, &stmt, nil) == SQLITE_OK,
+            sqlite3_step(stmt) == SQLITE_ROW
+        else { return -1 }
+        return Int(sqlite3_column_int64(stmt, 0))
     }
 
     static func withStore(_ body: (ClipboardStore, URL) -> Void) {

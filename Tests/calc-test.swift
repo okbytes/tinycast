@@ -252,7 +252,6 @@ struct CalcTests {
         expectNil("3.14")
         expectNil("pi")
         expectNil("e")
-        expectNil("10km to")  // half-typed conversion
         expectNil("10 to mi")
         expectDisplay("45+", "45")  // safe trailing operators keep the last complete result
         expectNil("sqrt()")
@@ -1603,9 +1602,225 @@ struct CalcTests {
 
         localeTests()
         chainTests()
+        autoCloseTests()
+        lastAnswerTests()
+        prefixUnitTests()
 
         print("\n\(passes) passed, \(failures) failed")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    static func autoCloseTests() {
+        expectDisplay("(1920 * 1080", "2,073,600")
+        expectExpression("(1920 * 1080", "(1920 × 1080)")
+        expectDisplay("sqrt(144", "12")
+        expectExpression("sqrt(144", "sqrt(144)")
+        expectDisplay("max(12, 48", "48")
+        expectExpression("max(12, 48", "max(12, 48)")
+        expectDisplay("(1920 * 1080 +", "2,073,600")
+        expectExpression("(1920 * 1080 +", "(1920 × 1080)")
+        expectDisplay("((2 + 3) * 4", "20")
+        expectExpression("((2 + 3) * 4", "((2 + 3) × 4)")
+        expectDisplay("((2 + 3) * (4 + 5", "45")
+        expectExpression("((2 + 3) * (4 + 5", "((2 + 3) × (4 + 5))")
+        expectDisplay("2 * (3 + 4", "14")
+        expectExpression("2 * (3 + 4", "2 × (3 + 4)")
+        expectDisplay("2(3 + 4", "14")
+        expectDisplay("(10kg + 500g", "10,500 g")
+        expectExpression("(10kg + 500g", "(10 kg + 500 g)")
+        expectDisplay("(10kg + 500g +", "10,500 g")
+        expectExpression("(10kg + 500g +", "(10 kg + 500 g)")
+        expectDisplay("(20 eur to usd", "21.74 USD")
+        expectExpression("(20 eur to usd", "(20 EUR to USD)")
+        expectDisplay("hypot(3m, 400cm", "5 m")
+        expectExpression("hypot(3m, 400cm", "hypot(3 m, 400 cm)")
+        expectDisplay("sqrt(144 +", "12")
+        expectExpression("sqrt(144 +", "sqrt(144)")
+        expectDisplay("(5!", "120")
+        expectDisplay("(-5 + 2", "-3")
+        expectDisplay("(1920 * 1080 =", "2,073,600")
+        expectExpression("(1920 * 1080 =", "(1920 × 1080)")
+        expectLocalized("2 * (1,5 + 2,5", "8", italian)
+        expectLocalizedExpression("2 * (1,5 + 2,5", "2 × (1,5 + 2,5)", italian)
+        expectLocalized("max(2,5; 3", "3", italian)
+        expectLocalizedExpression("max(2,5; 3", "max(2,5; 3)", italian)
+
+        // Noise guards: unclosed parens without an inner op/call or complete operand stay silent
+        for query in [
+            "(", "((", "(5", "((5", "(-5", "2 * (3", "(5 +", "sqrt(", "max(12,",
+            "(5 + 3))", "10 + (", "(5kg", "(pi"
+        ] {
+            expectNil(query)
+        }
+    }
+
+    static func lastAnswerTests() {
+        // Without a prior accepted answer, `ans` and `_` stay silent everywhere
+        for query in ["ans", "ANS", "_", "ans + 5", "_ + 5", "ans * 2", "ans to lb", "sqrt(ans)", "ans +"] {
+            expectNil(query)
+        }
+
+        // Scalar previous answer
+        let four = evaluate("2 + 2")?.lastAnswer
+        check("2 + 2 attaches lastAnswer", expected: "true", got: "\(four != nil)")
+        expectNilWithAnswer("ans", four)
+        expectNilWithAnswer("ANS", four)
+        expectNilWithAnswer("_", four)
+        expectNilWithAnswer("(ans", four)
+        expectNilWithAnswer("(_", four)
+        expectDisplayWithAnswer("ans * 10", "40", four)
+        expectDisplayWithAnswer("_ + 5", "9", four)
+        expectExpressionWithAnswer("_ + 5", "_ + 5", four)
+        expectDisplayWithAnswer("ANS + 1", "5", four)
+        expectDisplayWithAnswer("_ / 2", "2", four)
+        expectDisplayWithAnswer("2ans", "8", four)
+        expectDisplayWithAnswer("2 * _", "8", four)
+        expectDisplayWithAnswer("sqrt(ans)", "2", four)
+        expectDisplayWithAnswer("sqrt(ans", "2", four)
+        expectDisplayWithAnswer("sqrt(_)", "2", four)
+        expectDisplayWithAnswer("sqrt(_", "2", four)
+        expectDisplayWithAnswer("max(ans, 10", "10", four)
+        expectDisplayWithAnswer("ans^2", "16", four)
+        expectDisplayWithAnswer("ans!", "24", four)
+        expectDisplayWithAnswer("ans + 50%", "6", four)
+        expectDisplayWithAnswer("20% of ans", "0.8", four)
+        expectDisplayWithAnswer("ans + ans", "8", four)
+        expectDisplayWithAnswer("_ + _", "8", four)
+        expectDisplayWithAnswer("ans +", "4", four)
+        expectExpressionWithAnswer("ans +", "ans +", four)
+        expectDisplayWithAnswer("_ *", "4", four)
+        expectExpressionWithAnswer("_ *", "_ ×", four)
+        expectDisplayWithAnswer("ans to hex", "0x4", four)
+        expectDisplayWithAnswer("ans kg to lb", "8.818490487 lb", four)
+        expectDisplayWithAnswer("what is ans + 5?", "9", four)
+        expectDisplayWithAnswer("-ans", "-4", four)
+        expectNilWithAnswer("ans to lb", four)
+
+        // Embedded underscores must never trigger `_`
+        for query in ["foo_bar + 1", "__ + 1", "1_000 + 1", "_1 + 1", "1_ + 1", "ans_1 + 1"] {
+            expectNilWithAnswer(query, four)
+        }
+
+        // Currency previous answer preserves currency across arithmetic and conversions
+        let euros = evaluate("100 usd to eur")?.lastAnswer
+        check("100 usd to eur attaches lastAnswer", expected: "true", got: "\(euros != nil)")
+        expectNilWithAnswer("ans", euros)
+        expectNilWithAnswer("_", euros)
+        expectDisplayWithAnswer("ans * 12", "1,104.00 EUR", euros)
+        expectDisplayWithAnswer("_ / 2", "46.00 EUR", euros)
+        expectDisplayWithAnswer("ans + 8", "100.00 EUR", euros)
+        expectDisplayWithAnswer("ans + $10", "110.00 USD", euros)
+        expectDisplayWithAnswer("ans to usd", "100.00 USD", euros)
+        expectDisplayWithAnswer("_ to gbp", "79.00 GBP", euros)
+        expectDisplayWithAnswer("-ans", "-92.00 EUR", euros)
+        expectDisplayWithAnswer("ans +", "92.00 EUR", euros)
+        let euroMul = CalcEngine.evaluate(
+            "ans * 12", now: clock.now, calendar: clock.calendar, rates: fx, lastAnswer: euros)
+        check("ans * 12 keeps isCurrency", expected: "true", got: "\(euroMul?.isCurrency == true)")
+        let euroToKg = CalcEngine.evaluate(
+            "ans to kg", now: clock.now, calendar: clock.calendar, rates: fx, lastAnswer: euros)
+        if case .error(let message)? = euroToKg?.payload {
+            check("ans to kg mismatch", expected: "Cannot convert Currency to Weight.", got: message)
+        } else {
+            fail("ans to kg mismatch", expected: "error", got: "\(euroToKg as Any)")
+        }
+
+        // Unit previous answer preserves unit across arithmetic, conversions, and live prefixes
+        let tenKg = evaluate("5kg + 5kg")?.lastAnswer
+        check("5kg + 5kg attaches lastAnswer", expected: "true", got: "\(tenKg != nil)")
+        expectNilWithAnswer("ans", tenKg)
+        expectNilWithAnswer("_", tenKg)
+        expectDisplayWithAnswer("ans * 2", "20 kg", tenKg)
+        expectDisplayWithAnswer("ans + 500g", "10,500 g", tenKg)
+        expectDisplayWithAnswer("ans - 5kg", "5 kg", tenKg)
+        expectExpressionWithAnswer("ans - 5kg", "ans - 5 kg", tenKg)
+        expectDisplayWithAnswer("ans to lb", "22.04622622 lb", tenKg)
+        expectDisplayWithAnswer("_ to lb", "22.04622622 lb", tenKg)
+        expectDisplayWithAnswer("ans to p", "22.04622622 lb", tenKg)
+        expectDisplayWithAnswer("ans to", "22.04622622 lb", tenKg)
+        expectDisplayWithAnswer("-ans", "-10 kg", tenKg)
+        expectDisplayWithAnswer("ans / 2kg", "5", tenKg)
+        expectDisplayWithAnswer("ans +", "10 kg", tenKg)
+
+        // Phrase results carry lastAnswer; non-chainable results do not
+        let discounted = evaluate("20% off 500")?.lastAnswer
+        expectDisplayWithAnswer("ans + 50", "450", discounted)
+        let splitShare = evaluate("10 kg split 4")?.lastAnswer
+        expectDisplayWithAnswer("ans * 2", "5 kg", splitShare)
+        let avg = evaluate("average of 10, 20, 30")?.lastAnswer
+        expectDisplayWithAnswer("ans + 5", "25", avg)
+        for nonChain in ["today", "time in tokyo", "5 > 3", "ratio of 1920 to 1080"] {
+            check(
+                nonChain + " [no lastAnswer]", expected: "true",
+                got: "\(evaluate(nonChain)?.lastAnswer == nil)")
+        }
+
+        // Canonical history copy text round-trips into a chainable CalcValue
+        expectDisplayWithAnswer("ans + 1", "401", CalcEngine.answerValue(for: "400"))
+        expectDisplayWithAnswer("ans * 2", "184.00 EUR", CalcEngine.answerValue(for: "92.00 EUR"))
+        expectDisplayWithAnswer("ans + 8px", "32 px", CalcEngine.answerValue(for: "24px"))
+        expectDisplayWithAnswer("ans + 1", "256", CalcEngine.answerValue(for: "0xFF"))
+        for unchainable in ["24 July", "true", "16 : 9"] {
+            check(
+                "answerValue(\(unchainable))", expected: "true",
+                got: "\(CalcEngine.answerValue(for: unchainable) == nil)")
+        }
+    }
+
+    static func prefixUnitTests() {
+        // Live same-category prefix resolution across to / in / as
+        expectDisplay("12 lb in o", "192 oz")
+        expectBadges("12 lb in o", source: "Pounds", target: "Ounces")
+        expectDisplay("12 lb in ou", "192 oz")
+        expectDisplay("12 lb in oun", "192 oz")
+        expectDisplay("12 lb in ounc", "192 oz")
+        expectDisplay("12 lb to o", "192 oz")
+        expectDisplay("12 lb as o", "192 oz")
+        expectDisplay("10 kg to p", "22.04622622 lb")
+        expectDisplay("10 kg to pou", "22.04622622 lb")
+        expectDisplay("100 lb to k", "45.359237 kg")
+        expectDisplay("100 km to m", "100,000 m")
+        expectDisplay("100 km to mi", "62.13711922 mi")
+        expectDisplay("100 km to mil", "62.13711922 mi")
+        expectDisplay("100 km to milli", "100,000,000 mm")
+        expectDisplay("100 km to f", "328,083.9895 ft")
+        expectDisplay("100 km to c", "10,000,000 cm")
+        expectDisplay("100 cm to i", "39.37007874 in")
+        expectDisplay("100 km to y", "109,361.3298 yd")
+        expectDisplay("100 m to k", "0.1 km")
+        expectDisplay("20 c to f", "68 °F")
+        expectDisplay("20 c to fa", "68 °F")
+        expectDisplay("68 f to ce", "20 °C")
+        expectDisplay("20 c to ke", "293.15 K")
+        expectDisplay("10 in in c", "25.4 cm")
+        expectDisplay("1 gal to li", "3.785411784 L")
+        expectDisplay("1 L to ga", "0.2641720524 gal")
+        expectDisplay("1 GB to me", "1,000 MB")
+        expectDisplay("1 GB to meb", "953.6743164 MiB")
+        expectDisplay("1000 b to k", "1 kB")
+        expectDisplay("1 hr to minu", "60 min")
+        expectDisplay("1 hr to se", "3,600 s")
+        expectDisplay("100 px to r", "6.25 rem")
+        expectDisplay("2 rem to p", "32 px")
+        expectDisplay("(1kg + 500g) to p", "3.306933933 lb")
+        expectDisplay("10kg + 500g to o", "370.3766005 oz")
+
+        // Trailing connector holds the default counterpart instead of flashing blank mid-typing
+        expectDisplay("10km to", "6.213711922 mi")
+        expectBadges("10km to", source: "Kilometers", target: "Miles")
+        expectDisplay("12 lb in", "5.44310844 kg")
+        expectBadges("12 lb in", source: "Pounds", target: "Kilograms")
+        expectDisplay("12 lb as", "5.44310844 kg")
+        expectDisplay("20 c to", "68 °F")
+        expectDisplay("10 in in", "25.4 cm")
+        expectDisplay("1m to", "3 feet 3.37007874 inches")
+
+        // Incompatible or self-only targets never produce a wrong conversion
+        expectError("5 km to kg", "Cannot convert Length to Weight.")
+        for query in ["5 km to k", "5 km to ki", "5 km to kilog", "12 lb in p", "100 km to p", "100 km to q"]
+        {
+            expectNil(query)
+        }
     }
 
     // MARK: - Locale-aware input and output
@@ -2050,6 +2265,42 @@ struct CalcTests {
             query, now: clock.now, calendar: clock.calendar, rates: fx, region: region)
         {
             fail(label(query, region), expected: "nil", got: "\(result.payload)")
+        } else {
+            passes += 1
+        }
+    }
+
+    static func expectDisplayWithAnswer(
+        _ query: String, _ expected: String, _ answer: CalcValue?
+    ) {
+        guard
+            case .value(let display, _)? = CalcEngine.evaluate(
+                query, now: clock.now, calendar: clock.calendar, rates: fx, lastAnswer: answer)?.payload
+        else {
+            fail("\(query) [ans]", expected: expected, got: "nil / error")
+            return
+        }
+        check("\(query) [ans]", expected: expected, got: display)
+    }
+
+    static func expectExpressionWithAnswer(
+        _ query: String, _ expected: String, _ answer: CalcValue?
+    ) {
+        guard
+            let result = CalcEngine.evaluate(
+                query, now: clock.now, calendar: clock.calendar, rates: fx, lastAnswer: answer)
+        else {
+            fail("\(query) [ans expr]", expected: expected, got: "nil")
+            return
+        }
+        check("\(query) [ans expr]", expected: expected, got: result.expression)
+    }
+
+    static func expectNilWithAnswer(_ query: String, _ answer: CalcValue?) {
+        if let result = CalcEngine.evaluate(
+            query, now: clock.now, calendar: clock.calendar, rates: fx, lastAnswer: answer)
+        {
+            fail("\(query) [ans]", expected: "nil", got: "\(result.payload)")
         } else {
             passes += 1
         }

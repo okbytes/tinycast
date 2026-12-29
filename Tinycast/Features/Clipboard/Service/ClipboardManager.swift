@@ -178,9 +178,8 @@ final class ClipboardManager {
         // Weighed before it is decoded: walking a 10 MB copy holds the main thread for a second.
         if let data = pb.data(forType: .string), data.count > Self.maxTextBytes { return }
         if let text = pb.string(forType: .string), !Self.isBlank(text) {
-            guard ClipboardStore.fits(text), pb.changeCount == changeCount else { return }
-            store.addText(text, sourceBundleID: sourceBundleID)
-            return
+            guard ClipboardStore.fits(text) else { return }
+            return captureText(text, on: pb, changeCount: changeCount, sourceBundleID: sourceBundleID)
         }
 
         if let type = pb.availableType(from: [.png, .tiff]), let data = pb.data(forType: type) {
@@ -189,10 +188,29 @@ final class ClipboardManager {
             return
         }
 
-        guard let text = Self.richText(on: pb), ClipboardStore.fits(text), !Self.isBlank(text),
-            pb.changeCount == changeCount
+        guard let text = Self.richText(on: pb), ClipboardStore.fits(text), !Self.isBlank(text)
         else { return }
-        store.addText(text, sourceBundleID: sourceBundleID)
+        captureText(text, on: pb, changeCount: changeCount, sourceBundleID: sourceBundleID)
+    }
+
+    /// The count is checked last, so the text and its formatting are known to be one copy's.
+    private func captureText(
+        _ text: String, on pb: NSPasteboard, changeCount: Int, sourceBundleID: String?
+    ) {
+        let rtf = Self.richFlavor(.rtf, on: pb)
+        let html = Self.richFlavor(.html, on: pb)
+        guard pb.changeCount == changeCount else { return }
+        store.addText(text, sourceBundleID: sourceBundleID, rtf: rtf, html: html)
+    }
+
+    /// Whole or not at all, and never off several items: `.string` joins them, a flavor cannot.
+    private static func richFlavor(
+        _ type: NSPasteboard.PasteboardType, on pb: NSPasteboard
+    ) -> Data? {
+        guard pb.pasteboardItems?.count == 1, let data = pb.data(forType: type), !data.isEmpty,
+            data.count <= ClipboardStore.maxRichBytes
+        else { return nil }
+        return data
     }
 
     /// `types` is the union over every item, so a marker on any one of them condemns the copy.
@@ -242,7 +260,7 @@ final class ClipboardManager {
     }
 
     private static func richText(on board: NSPasteboard) -> String? {
-        let limit = 256 * 1024
+        let limit = ClipboardStore.maxRichBytes
         if let data = board.data(forType: .rtf), data.count <= limit,
             let text = NSAttributedString(rtf: data, documentAttributes: nil)?.string, !text.isEmpty
         {

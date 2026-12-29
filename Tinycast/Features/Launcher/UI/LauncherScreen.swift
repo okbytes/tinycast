@@ -48,7 +48,9 @@ struct LauncherScreen: PaletteScreen {
             results.insert(browser, at: 0)
             matchCount += 1
         }
-        let calc = CalcMemo.evaluate(vm.query, rates: currencyRates.rates, format: core.calcNumberFormat)
+        let calc = CalcMemo.evaluate(
+            vm.query, rates: currencyRates.rates, format: core.calcNumberFormat,
+            lastAnswer: core.calculatorCoordinator.lastAnswer)
         // After the calculator: `#FF5733` is never arithmetic, so the two can't both answer.
         let color = calc == nil ? ColorValue.parse(vm.query) : nil
         let entries = results.map(Row.entry)

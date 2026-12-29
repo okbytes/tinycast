@@ -78,7 +78,7 @@ If a change touches anything in the right column, the harness on the left is man
 | --- | --- |
 | `fuzz-test` | `Launcher/Model/LauncherMatch.swift`, `LauncherOrder.swift`, `LauncherSuggestions.swift`, `EntryNaming.swift`, `ScriptRomanization.swift`, `FuzzyMatch.swift`, `LauncherRankingStore.swift` — **a new ranking complaint is a new case in its `denseIndex`** |
 | `action-menu-search-test` | Action-menu query normalization and shared fuzzy matching |
-| `ranking-test` | `Launcher/Model/LauncherRankingStore.swift` |
+| `ranking-test` | `Launcher/Model/LauncherRankingStore.swift` and `Platform/JSONFile.swift` (damaged-JSON quarantine and unreadable-file preservation) |
 | `scopes-test` | `Launcher/Model/SearchScopes.swift` |
 | `app-name-test` | `Platform/AppDisplayName.swift` — every path that names a scanned bundle |
 | `currency-rate-test` | USD feed validation, host fallback, shared requests, disk cache and failed refreshes |
@@ -96,8 +96,9 @@ If a change touches anything in the right column, the harness on the left is man
 | `pin-slots-test` | `Clipboard/Model/PinSlots.swift` — the ⌘1…⌘0 slots, by digit and by number-row key code |
 | `pasteboard-test` | `Clipboard/Service/ClipboardManager.swift` capture and `Paster.write` — what a Finder copy reads as, and what a file entry writes back |
 | `emoji-test` | `Emoji/Model/EmojiCatalog.swift`, `EmojiGridGeometry.swift`, the generated data and keyword packs |
-| `emoji-search-test` | `Emoji/Service/EmojiIndex.swift`, `FrequentEmojiStore.swift`, `scripts/gen-emoji.js`'s keyword format, multilingual search |
-| `palette-navigation-test` | `Palette/PaletteState.swift`'s screen motions — `prepare`, `replace`, `push`, `pop` — and hover arming, pointer drift, scroll disarming and highlight tokens |
+| `emoji-search-test` | `Emoji/Service/EmojiIndex.swift`, `FrequentEmojiStore.swift`, `PinnedEmojiStore.swift`, `Platform/JSONFile.swift`, `scripts/gen-emoji.js`'s keyword format, multilingual search |
+| `palette-navigation-test` | `Palette/PaletteState.swift`'s screen motions — `prepare`, `replace`, `push`, `pop` — hover arming, pointer drift, scroll disarming, highlight tokens and `Palette/PaletteFocusGuard.swift` (focus retry, 180 ms blur grace, generation invalidation) |
+| `palette-shortcut-test` | `Palette/PaletteShortcut.swift` — row chords and universal vertical/control navigation resolution without conflicting with ⌥⌘↑/↓ |
 | `palette-selection-test` | `Features/PaletteRowIndex.swift` |
 | `palette-placement-test` | `DesignSystem/Theme.swift`, `Palette/PalettePlacement.swift` |
 | `palette-menu-click-test` | `Palette/PalettePanel.swift` — complete click-away presses and subsequent control activation |
@@ -176,9 +177,9 @@ search result that navigates and then sits there.
 
 ## Performance measurement
 
-`Platform/Signposts.swift` emits six intervals on the `com.tinycast.perf` subsystem: `AppCore.start`,
-`AppIndex.scan`, `AppIndex.rank`, `PaletteWindowController.show`, `UninstallScanner.discover` and
-`UninstallScanner.measure`. Open the Time Profiler or
+`Platform/Signposts.swift` emits seven intervals on the `com.tinycast.perf` subsystem: `AppCore.start`,
+`AppIndex.scan`, `AppIndex.rank`, `PaletteWindowController.show`, `Palette.summonToKey`,
+`UninstallScanner.discover` and `UninstallScanner.measure`. Open the Time Profiler or
 `os_signpost` instrument in Instruments and filter to that subsystem; nothing needs recompiling.
 
 None of the benchmarks below join the suite, so each is registered in `run-tests.sh` as `run index`
@@ -233,21 +234,23 @@ it three times, take the median.
 
 ### Recorded baselines
 
-Measured at the end of the 2026 refactor, on `main`. Useful as orders of magnitude, not as contracts.
+Measured originally at the end of the 2026 refactor on `main`, with structural counts and memory notes
+refreshed afterwards. Useful as orders of magnitude, not as contracts.
 
 | | Value |
 | --- | --- |
 | Release binary | 3,655,736 B (from 3,471,592 B at the start of the refactor) |
-| Resident memory | 40–80 MB in normal use; the hard ceiling is 100 MB |
-| Largest view / owner | `RootPaletteView` 662 lines, `AppCore` 284 lines |
+| Resident memory vs footprint | Hard ceiling is < 100 MB resident (40–80 MB in normal use; v0.33.0 after 2.5 days measured ~71 MB resident and 91.7 MB `footprint` physical footprint, peak 98.7 MB before post-hide `malloc_zone_pressure_relief`). Always state whether a measurement is resident memory or physical footprint. |
+| Largest view / owner | `RootPaletteView` 1,041 lines (662 at end of 2026 refactor), `AppCore` 398 lines (284 then) |
 | Comment density | 1,653 of 27,289 source lines (6.1%) |
 | The harness suite | ~15 s wall clock, 11-way parallel (~98 s serial, ~140 s before either) |
 | `palette-selection-test` | 111,684 assertions — a tripwire: a change in this count means the row-order model moved |
 | `ClipboardStore.pinnedItems` | 27–127 µs per uncached search, 1,000-row window — no cache earns its invalidation yet |
 | `count items of trash` | 5,000 ms against a cold Finder on an *empty* Trash, 110 ms warm — why AppleScript is detached |
 
-Launch time, allocation counts and RSS have never been captured as numbers. The signposts are in place,
-so any of them can be taken from `main` whenever a change makes it worth knowing.
+Launch time and allocation counts have not been captured as formal baselines yet. The signposts
+(including `Palette.summonToKey`) are in place so any of them can be taken from `main` whenever a change
+makes it worth knowing.
 
 ## Manual regression sweep
 
@@ -307,7 +310,11 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
   overlaps it; cancelling composition brings the placeholder back, and the list filters only once the
   candidate is committed — check on a second summon too, where first responder never moved
 - Typing filters instantly; ↑/↓ move the highlight and scroll it into view without yanking the list
-- ⌃N/⌃P move the highlight as ↓/↑ do; ⌃F/⌃B step the emoji grid's selection, and the caret elsewhere
+- ⌃N/⌃P and ⌃J/⌃K move the highlight as ↓/↑ do (in lists, the emoji grid and open menus) without
+  conflicting with ⌘K; ⌃F/⌃B step the emoji grid's selection, and the caret elsewhere
+- ⌘↑/⌘↓ and Home/End jump to the first / last row; ⌥↑/⌥↓ and Page Up/Page Down jump by a viewport page
+  (8 rows in lists/menus, 4 visual rows on the emoji grid), while ⌥⌘↑/↓ still reorders pinned emoji and
+  ⌥←/→ / ⌘←/→ stay with the search field's caret
 - The highlight always sits on the row the footer pill describes
 - With a calculation typed, the calculator card is first and is selected first
 - ⌘↵ on a number, unit or money card puts the answer in the search bar with the caret after it, so

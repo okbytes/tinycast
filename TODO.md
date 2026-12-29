@@ -15,10 +15,13 @@ Known flakes under parallel load: `clipboard-text-test` (timing-based scheduler)
 
 Findings from the initial survey that still shape the plan:
 
-- `AppCore` is an 850-line service locator and `RootPaletteView` a 1,300-line view; both are
-  where new wiring lands, so touch them surgically.
-- Persistence is mixed (SQLite, UserDefaults JSON, loose JSON, `.md` files) and most writes are
-  `try?`, so failures are silent.
+- `AppCore` is ~400 lines (398) and `RootPaletteView` ~1,040 lines (1,041); both are where new
+  wiring lands, so touch them surgically.
+- Done: silent `try?` JSON persistence has been replaced by atomic `0600` `JSONFile` across
+  `LauncherRankingStore`, `CalculatorHistoryStore`, `FrequentEmojiStore` and `PinnedEmojiStore`
+  (quarantining damaged JSON, refusing to overwrite unreadable files and reporting write failures
+  through HUDs), alongside SQLite damage quarantine for `ClipboardStore`. Settings remain in
+  `UserDefaults` / `settings.json`.
 
 ## Done
 
@@ -52,24 +55,29 @@ Findings from the initial survey that still shape the plan:
 
 ## Calculator — fluidity
 
-- `ans` and `_` for the previous result; simple variables (`rent = 1800`, then `rent * 12`).
-- Auto-close unmatched opening parentheses when the result is unambiguous.
+- Done: `ans` and `_` for the previous accepted result, and unambiguous auto-closing of unmatched
+  opening parentheses.
+- Simple variables (`rent = 1800`, then `rent * 12`).
 - Later: a multi-line scratch mode on the history screen. Numbat and Qalculate are the grammars
   to crib from.
 
 ## Emoji — speed
 
-- Precompute lowercased name and keyword tokens at load; cache more than one query.
-- Recents as the first row, not a tie-breaker.
-- Per-emoji skin-tone picker, and tone support for ZWJ sequences (only 133 single-scalar emoji
-  take tones today).
-- Persist the grid zoom.
+- Done: precomputed folded name and keyword tokens with an ASCII letter-mask prefilter at load
+  (plus content-word phrase fallback and leading-`:` shortcodes), `Frequently Used` rows right
+  after `Pinned`, UTS #51 ZWJ skin-tone support, and persisted grid zoom
+  (`AppSettings.emojiGridColumns`).
+- Per-emoji skin-tone picker; cache more than one query only if profiling justifies it beyond the
+  prefilter.
 
 ## Clipboard
 
-- Preserve formatting when pasting RTF and HTML. Capture currently extracts the text.
-- Restore the previous clipboard after a paste-back; dedupe images by hash.
-- A size cap alongside the age-based retention.
+- Done: preserve RTF and HTML formatting alongside plain text on capture and paste, SHA-256 image
+  deduplication, and a storage size cap alongside age-based retention (plus large-copy byte
+  precheck, non-destructive damaged-DB quarantine, pending-copy drain before writes, layout-aware
+  `⌘V`, and precomputed date buckets).
+- Optional restore of the previous clipboard after a paste-back (off by default if built, since
+  slow targets can read past a short restore window).
 
 ## Key remapping
 
@@ -82,7 +90,7 @@ on two Macs; the old event tap eventually went dead, so long uptime is the test 
   row's actions from the built-in map, a Globe tap, the Caps Lock light while seized, a Caps Lock Quick Press against the delay override, sleep and
   wake, no stuck modifier after `sudo killall TinycastKeyboardHelper` mid-chord, and typing latency
   measured rather than felt.
-- Binding Caps Lock while it is latched no longer clears the latch.
+- Done: binding Caps Lock clears a latched Caps Lock state once on enable.
 - Try the helper in `Contents/MacOS` with no embedded Info.plist. The spike, built that way, was
   credited to the app's Accessibility grant and needed no Input Monitoring entry of its own; the
   embedded plist exists only to set the signing identifier, which `--identifier` can do instead.
@@ -143,17 +151,19 @@ in Rectangle prevents the re-fit or undoes it, and its maintainer calls it a mac
   [window-management.md](docs/features/window-management.md#recording-dock-episodes). Install it on
   both Macs and attach the file after the next episode, with the time it happened.
 - Done: the guard is episode-aware and gated on `windowManagementEnabled`. It tracks bottom Dock
-  reservations per display with no background timer when none stand, keeps watches across hides,
-  minimizes and Space switches, covers bottom-aligned windows pushed upward and clamped holds,
-  drops watches on any pointer drag on the window while sparing Dock clicks, never writes AX frames
-  while a mouse button is held, defers off-Space episode restores passively until activation or Space
-  change, and runs a 1.2 s follow-up verification pass after the 500 ms settle. File it with Apple
-  too.
+  reservations per display with no background timer when none stand, refreshes reservations during
+  active polling, preserves pre-episode frames and vertical intent on width-capped Center, matches
+  the measured Dock line, tracks single-owner window IDs, separates pinned Dock and backdrops,
+  closes the AX timeout hole, adopts Spaceman write ordering, keeps watches across hides, minimizes
+  and Space switches, drops watches on any pointer drag on the window while sparing Dock clicks,
+  never writes AX frames while a mouse button is held, defers off-Space episode restores passively
+  until activation or Space change, and runs a 1.2 s follow-up verification pass after the 500 ms
+  settle. File it with Apple too.
 
 ## Cross-cutting
 
 - Command folder: no arguments, no clipboard or selection piped in, no output surface. Add any of
   them only once a real script needs it; `pbpaste` and `pbcopy` cover the clipboard today.
 
-- Replace the Raycast backend for currency rates with an open source such as frankfurter.app, or
-  make rates opt-in. It is the last unconditional network call at launch.
+- Done: replaced the Raycast currency backend with the open `fawazahmed0/currency-api` mirrors and
+  deferred refreshes from cold launch to first currency demand (`CurrencyRateStore.refreshIfNeeded()`).

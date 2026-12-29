@@ -5,7 +5,7 @@ extension AppCore {
     var calcNumberFormat: CalcNumberFormat { regionNumberFormat.format(for: settings.calcNumberStyle) }
 }
 
-/// One-deep memo over `CalcEngine.evaluate`, keyed on the rate snapshot's `fetchedAt`.
+/// One-deep memo over `CalcEngine.evaluate`, keyed on rates, format, and `lastAnswer`.
 @MainActor
 enum CalcMemo {
     private struct Cache {
@@ -13,22 +13,29 @@ enum CalcMemo {
         let stamp: Date?
         let region: String?
         let format: CalcNumberFormat
+        let lastAnswer: CalcValue?
         let result: CalcResult?
     }
 
     private static var cache: Cache?
 
     /// The answer stays canonical, so history keeps one spelling whatever the format becomes.
-    static func evaluate(_ query: String, rates: CurrencyRates?, format: CalcNumberFormat) -> CalcResult? {
+    static func evaluate(
+        _ query: String, rates: CurrencyRates?, format: CalcNumberFormat,
+        lastAnswer: CalcValue? = nil
+    ) -> CalcResult? {
         let region = RegionCurrency.code
         if let cache, cache.query == query, cache.stamp == rates?.fetchedAt, cache.region == region,
-            cache.format == format
+            cache.format == format, cache.lastAnswer == lastAnswer
         {
             return cache.result
         }
         let result = CalcEngine.evaluate(
-            query, now: Date(), calendar: .current, rates: rates, region: region, format: format)
-        cache = Cache(query: query, stamp: rates?.fetchedAt, region: region, format: format, result: result)
+            query, now: Date(), calendar: .current, rates: rates, region: region, format: format,
+            lastAnswer: lastAnswer)
+        cache = Cache(
+            query: query, stamp: rates?.fetchedAt, region: region, format: format,
+            lastAnswer: lastAnswer, result: result)
         return result
     }
 }

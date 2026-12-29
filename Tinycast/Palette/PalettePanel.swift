@@ -68,10 +68,11 @@ final class PalettePanel: NSPanel {
     /// Keys driving an open menu; they reach `onKeyPress` even while editing is frozen.
     private static let menuNavKeys: Set<Int> = [
         kVK_UpArrow, kVK_DownArrow, kVK_LeftArrow, kVK_RightArrow,
+        kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown,
         kVK_Return, kVK_ANSI_KeypadEnter, kVK_Escape, kVK_Tab
     ]
 
-    /// ⌃N/⌃P/⌃F/⌃B respelled as their arrow, so the arrow handlers serve both spellings.
+    /// ⌃N/⌃P/⌃J/⌃K/⌃F/⌃B respelled as arrows so the arrow handlers serve all bindings.
     private static func emacsArrow(for event: NSEvent) -> NSEvent? {
         guard event.modifierFlags.intersection([.command, .option, .control, .shift]) == .control
         else { return nil }
@@ -80,8 +81,8 @@ final class PalettePanel: NSPanel {
         switch ASCIIKeyboardLayout.character(for: event)?.lowercased()
             ?? event.charactersIgnoringModifiers?.lowercased()
         {
-        case "n": arrow = (.downArrow, kVK_DownArrow)
-        case "p": arrow = (.upArrow, kVK_UpArrow)
+        case "n", "j": arrow = (.downArrow, kVK_DownArrow)
+        case "p", "k": arrow = (.upArrow, kVK_UpArrow)
         case "f": arrow = (.rightArrow, kVK_RightArrow)
         case "b": arrow = (.leftArrow, kVK_LeftArrow)
         default: return nil

@@ -14,16 +14,17 @@
   through the same call, so no surface can drift from the setting; ⌥↵ pastes regardless, since
   keeping the window open is a paste-only idea. The ⌘K menu lists the three in chord order, which
   puts the default first with the ↵ chip.
-- **Paste as Plain Text writes `ClipboardItem.plainText` and nothing else**: the text itself, or a
-  file entry's path without its `public.file-url`. An image has none, so it gets no plain row, a
+- **Paste as Plain Text writes `ClipboardItem.plainText` and nothing else**: the text itself without
+  the [formatting](#formatting) it was copied with, or a file entry's path without its
+  `public.file-url`. An image has none, so it gets no plain row, a
   plain-text default pastes it as it is, and ⌃⌘↵ on it falls back to ⌘↵ as on every other screen.
 - **Clipboard writes stamp a private `internalType` marker** so the poller skips Tinycast's own writes.
   If the writer and the poller ever disagree, the app re-captures its own pastes in a loop.
 - **Paste Sequentially never promotes, and its walk is frozen at the first press.** `PasteSequence`
   keeps every entry's id, newest first, and resolves each against the live history, so a promotion
   cannot repeat or skip an entry and a deleted one is passed over rather than pasted.
-- `Model/ClipboardStore.swift` uses Foundation, SQLite3 and the Foundation-only `ImageDerivative`
-  helper. The store uses `isolated deinit` to close SQLite.
+- `Model/ClipboardStore.swift` uses Foundation, CryptoKit, SQLite3 and the Foundation-only
+  `ImageDerivative` helper. The store uses `isolated deinit` to close SQLite.
 - **A database that cannot be opened is never deleted.** Clips are captured but pins are authored,
   and nothing else can put either back. A damaged file is set aside as `.damaged`; a file that was
   only locked, unreadable or short of disk is left exactly as it was. See [Store](#store).
@@ -43,6 +44,11 @@
 - **A colour is parsed from the text on demand, never stored.** `ColorValue` is the single parser
   behind the clipboard's swatches and the launcher's colour card, so the two can never disagree
   about what counts as a colour or what it converts to.
+- **Formatting never rides on `ClipboardItem`.** RTF and HTML live in `item_rich` and are read when a
+  clip is pasted, because a thousand resident clips would otherwise hold up to 512 KB each. They are
+  opaque bytes throughout: nothing renders them.
+- **The byte cap evicts only what holds bytes.** Pins, prose and referenced files are never taken by
+  it, since removing one would free nothing it counts.
 - **Recognized text is search metadata and nothing else.** It lives in its own `item_text` table,
   never on `ClipboardItem` and never in the resident window, so no surface can paste it, copy it,
   or classify an entry by it. The one exception is Copy Text, which the reader invokes explicitly:
@@ -57,9 +63,9 @@
 
 **Edit Entry** (⌘E) opens a plain-text editor for the selected text clip. Return inserts a line,
 ⌘Return saves and Escape cancels. Saving updates the same row and its search index, preserves its
-source and pin, and copies the edit. The list keeps that entry selected, clearing a filter or query
-if necessary. Deleted entries stay deleted. Blank text and edits `ClipboardStore.fits` refuses, over
-32,000 UTF-16 units, are rejected.
+source and pin, drops the formatting it was copied with, and copies the edit. The list keeps that
+entry selected, clearing a filter or query if necessary. Deleted entries stay deleted. Blank text
+and edits `ClipboardStore.fits` refuses, over 32,000 UTF-16 units, are rejected.
 
 **Quick Look** (⌘Y) toggles a preview for an image or a supported file. `QuickLookPolicy` filters
 file types. The panel closes when the selection changes or the palette closes, and moving focus
@@ -92,7 +98,8 @@ the order they were copied, so a run of TIFFs never holds more than one decoded 
 With inline pixels present, the source app’s own sandbox container counts as temporary storage.
 If the board supplies no usable file, plain text or image, capture can extract text from RTF or
 UTF-8 HTML up to 256 KiB. The HTML reader skips scripts and styles, blocks external entities and
-does no web rendering. Captured entries contain plain text.
+does no web rendering. The entry is that plain text, with the original kept beside it as
+[formatting](#formatting).
 
 `ClipboardManager.fileURLs(on:volatileRoots:)` takes both the pasteboard and the roots as
 parameters, so `pasteboard-test` can drive an `NSPasteboard.withUniqueName()` and its own scratch
@@ -123,6 +130,26 @@ nothing else can put it back. **Clear history stays live with the feature off** 
 `ClipboardCoordinator.clearHistory()` reopens the file, clears the unpinned rows and closes it again — so a reader
 who turns the feature off can still erase what it kept.
 
+## Formatting
+
+A text copy keeps the `.rtf` and `.html` beside its `.string`, so ↵ pastes bold, links and tables as
+they were copied. `Paster.write` puts all three on **one** `NSPasteboardItem`, so a rich editor and a
+plain field each take what they understand; Paste as Plain Text writes the string alone.
+
+- **A flavor is kept whole or not at all.** Each has its own cap of `ClipboardStore.maxRichBytes`
+  (256 KiB), and one past it is dropped, since truncated markup is broken markup. The text is kept
+  either way.
+- **It is read in the same capture as the text**, and `changeCount` is checked after the last read, so
+  a copy that lands in between costs the whole capture rather than mixing two.
+- **A copy of several pasteboard items keeps none.** `.string` joins every item's text, but a flavor
+  reads from the first alone, so pasting it would silently lose the rest.
+- **It belongs to the exact text.** A trigger drops the row when `updateText` changes the text, inside
+  the same statement. A save that changes nothing keeps it.
+- **Repeating a copy replaces it whole**, never one flavor at a time. A plain repeat brings nothing to
+  replace it with and leaves it alone.
+
+Backups carry the plain text only.
+
 ## Store
 
 `ClipboardStore` is SQLite-backed: rows plus a trigram FTS5 index in `clipboard.sqlite3`, with image
@@ -131,6 +158,25 @@ is mode 0700, and a new database or image is 0600. The `items` window keeps up t
 pins that prevent further trimming. FTS search reaches older rows. A multi-file copy is one
 transaction and one write to `items`, since each write re-renders the list and restarts a text
 search.
+
+**A copy already in history leads it again instead of adding a row**, however far back it is. The row
+keeps its id, its pin and its recognized text, and takes the new time and source app; a pinned one
+holds its place in the Pinned section. `items_text_prefix` indexes the first 64 characters, so
+finding a repeat does not scan the table on every copy (26 ms at 200,000 rows without it). Only
+identical text matches. Where an older history already holds twins, the pinned one is preferred and
+the others are left to age out.
+
+**An image is matched by the SHA-256 of its PNG**, kept in `item_hash` and computed off the main actor
+before anything is written, so a repeated screenshot costs no second file. The match counts only
+while its file is still on disk. Images captured before this table existed, or restored from a
+backup, have no hash, so the first repeat of one is stored again.
+
+**Unpinned clips may hold 512 MiB on disk**, `defaultMaxStorageBytes`: the image files Tinycast owns,
+plus the bytes in `item_rich`. Past that `prune` evicts the oldest clips that hold any, in the same
+transaction as the retention cut, and removes their files once it commits. Rows without such bytes are
+passed over. Weighing every clip took 137 ms at 200,000 rows, so `storageBound` keeps a figure the
+true total never exceeds: it starts as everything on disk, grows with each copy, and the clips are
+weighed only when it passes the cap.
 
 **Application Support, not Caches.** `~/Library/Caches` is excluded from Time Machine and the system
 may reclaim it at any time without telling the app, so a history kept there survives neither a restore
@@ -331,6 +377,34 @@ stale rows for a render or more, since the filter changes without the query movi
 of filtering after the fact: for every type but files, the FTS statement's `LIMIT 200` applies to the
 *unfiltered* unpinned matches, so a narrow filter over a broad query can show fewer rows than the
 history holds.
+
+## Search operators
+
+A query can narrow itself, in any order and beside ordinary words. `ClipboardQuery` in
+`ClipboardFilter.swift` splits it, and every operator must hold, along with the type menu:
+
+| Typed | Keeps |
+| --- | --- |
+| `from:safari` | clips whose source app's bundle ID or listed name contains it, in any case |
+| `from:"google chrome"` | the same, for a name with a space |
+| `type:image` | one type: `text`, `image`, `file`, `link`, `color` or `email` |
+| `today`, `yesterday` | clips copied on that calendar day, as the section headers count it |
+| `"from:safari"`, `"today"` | the words themselves, searched for as text |
+
+**Anything that is not an operator is searched as typed.** `from:` without a value and `type:string`
+stay text, so searching for code still works. Quotes come off only where they shield an operator;
+`say "yes"` still looks for the quotes. A query without an operator takes the path it always did.
+
+**Type operators become the filter; the rest becomes a `Narrowing`**, a set of bundle IDs and a date
+range that SQLite and Swift both compare against. It sits inside the search limit, for ordinary and
+recognized text alike, so 200 newer matches from other apps cannot hide the one asked for. An operator
+with no words, or fewer than three characters of them, filters the resident window, as the type menu
+does. The memo carries the day it was made on, so `today` empties at midnight.
+
+`Model/` cannot ask what an app is called, so `ClipboardScreen` hands the store a lookup into
+`AppIndex`. It is a property of the store and not an argument, because the coordinator resolves rows
+through the same search and must land on the same ones. An app no longer installed matches by bundle
+ID alone.
 
 ## Colours
 

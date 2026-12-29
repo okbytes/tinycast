@@ -32,8 +32,10 @@ struct ClipboardSearchTests {
         }
         precondition(ClipboardStore.importStoredItems(inDatabaseAt: store.dbURL, entries) == entries.count)
         store.load()
+        queriesParse()
         try await compare(store, phase: "disabled by default")
         eligibleRowsAreNotCrowdedOut(in: directory.appendingPathComponent("crowded"))
+        try await operatorsNarrowTheSearch(in: directory.appendingPathComponent("operators"))
         precondition(store.setTextSearchEnabled(true))
         for entry in entries {
             if let text = metadata[entry.id] {
@@ -115,6 +117,118 @@ struct ClipboardSearchTests {
             all.dropFirst(240).map(\.id) == entries[60..<260].reversed().map(\.id),
             "and the newest 200 unpinned matches follow")
         checks += 3
+    }
+
+    static func queriesParse() {
+        // Untouched to the space: a query without an operator is the search it always was.
+        for typed in queries + ["from:", "from: bob", "type:string", "type:all", "todays  news", "\"a b\""] {
+            let query = ClipboardQuery(typed)
+            check(query.text == typed, "\(typed) is searched as typed")
+            check(query.sources.isEmpty && query.types.isEmpty && query.days.isEmpty, "\(typed) is plain")
+        }
+        for (typed, text) in [
+            ("\"from:foo\"", "from:foo"), ("\"today\"", "today"), ("a \"type:image\"", "a type:image"),
+            ("\"due today please\"", "due today please"), ("say \"today", "say \"today")
+        ] {
+            let query = ClipboardQuery(typed)
+            check(query.text == text, "\(typed) searches for \(text)")
+            check(query.sources.isEmpty && query.types.isEmpty && query.days.isEmpty, "quotes shield it")
+        }
+        let every = ClipboardQuery("From:Safari two  words TYPE:Image yesterday from:\"Google Chrome\" today")
+        check(every.text == "two  words", "operators leave the words between them as typed")
+        check(every.sources == ["Safari", "Google Chrome"], "a quoted name keeps its space")
+        check(every.types == [.image] && every.days == [.yesterday, .today], "in any case, any order")
+        for type in ClipboardFilter.allCases where type != .all {
+            let query = ClipboardQuery("type:\(type.rawValue)")
+            check(query.type(within: .all) == type && query.type(within: type) == type, "\(type) narrows")
+            check(query.type(within: type == .text ? .link : .text) == nil, "and never widens the menu")
+        }
+
+        // The day after New York's clocks went forward, so yesterday was 23 hours long.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        func date(_ day: Int, _ hour: Int) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: 3, day: day, hour: hour))!
+        }
+        func created(_ typed: String) -> Range<Date>? {
+            ClipboardQuery(typed).narrowing(
+                now: date(9, 12), calendar: calendar, knownSources: [], appName: { _ in nil }).created
+        }
+        check(created("today") == date(9, 0)..<date(10, 0), "today is the calendar's")
+        check(created("yesterday") == date(8, 0)..<date(9, 0), "and yesterday ends where it starts")
+        check(created("today yesterday")?.isEmpty == true, "no moment is in both")
+    }
+
+    static func operatorsNarrowTheSearch(in directory: URL) async throws {
+        let store = ClipboardStore(directory: directory)
+        store.maxAge = ClipboardRetention.forever.maxAge
+        let calendar = Calendar.current
+        let noon = calendar.startOfDay(for: Date()).addingTimeInterval(12 * 3_600)
+        store.clock = { (noon, calendar) }
+        func clip(_ text: String, daysAgo: Int, from app: String?, pinned: Bool = false) -> ClipboardItem {
+            let date = calendar.date(byAdding: .day, value: -daysAgo, to: noon)!
+            return ClipboardItem(
+                id: UUID(), kind: text.hasPrefix("/") ? .file : .text, text: text, imagePath: nil,
+                createdAt: date, sourceBundleID: app, pinnedAt: pinned ? date : nil)
+        }
+        let code = "com.microsoft.VSCode"
+        let old = [
+            clip("needle from long ago", daysAgo: 9, from: code),
+            clip("/needle.pdf", daysAgo: 9, from: "com.apple.finder"),
+            clip("needle pinned", daysAgo: 9, from: code, pinned: true),
+            clip("https://needle.com", daysAgo: 1, from: "com.apple.Safari"),
+            clip("needle from nowhere", daysAgo: 1, from: nil)
+        ]
+        // Past the memory window, and enough of them to fill the search limit many times over.
+        let recent = (0..<1_100).map { clip("needle \($0)", daysAgo: 0, from: "com.apple.Terminal") }
+        precondition(store.importEntries(old + recent) == old.count + recent.count)
+        func found(_ query: String, _ filter: ClipboardFilter = .all) -> [String] {
+            store.search(query, filter: filter).compactMap(\.text)
+        }
+        check(
+            found("needle from:VSCODE") == ["needle pinned", "needle from long ago"],
+            "a bundle ID matches in any case, pins lead, and 1,100 newer matches hide nothing")
+        check(found("needle from:\"visual studio\"").isEmpty, "an app nobody has named does not match")
+        store.appName = { $0 == code ? "Visual Studio Code" : nil }
+        check(found("needle from:\"visual studio\"").count == 2, "but does by name once it has one")
+        check(found("needle from:apple from:saf") == ["https://needle.com"], "every operator must hold")
+        check(found("needle yesterday") == ["needle from nowhere", "https://needle.com"], "by day")
+        check(found("needle yesterday from:safari", .link) == ["https://needle.com"], "with the menu")
+        check(found("needle yesterday from:safari", .text).isEmpty, "which still narrows")
+        check(found("type:file needle") == ["/needle.pdf"], "a typed filter reaches past the limit")
+        check(found("type:file needle", .image).isEmpty, "two types at once are none")
+        check(found("needle today").count == 200, "a broad query keeps its limit")
+        check(found("ne from:terminal").count == 1_000, "a short query searches the resident window")
+        check(found("from:vscode") == ["needle pinned"], "as does an operator on its own")
+        check(found("\"needle from:vscode\"").isEmpty, "and a quoted one is only text")
+        check(store.landingIndex(in: "from:vscode", filter: .all) == 0, "a typed query lands on a match")
+
+        store.addText("needle just now", sourceBundleID: nil)
+        check(found("today type:text").count == 1_000, "the memo is warm")
+        store.clock = { (noon.addingTimeInterval(86_400), calendar) }
+        check(found("today type:text").isEmpty, "and midnight empties today without a new copy")
+        store.clock = { (noon, calendar) }
+
+        precondition(store.setTextSearchEnabled(true))
+        for item in old where item.kind == .file {
+            store.setExtractedText("scanned words", for: item, generation: store.extractionGeneration)
+        }
+        for (query, matches) in [
+            ("scanned from:finder", true), ("scanned from:safari", false), ("sc from:finder", false),
+            ("scanned type:file", true), ("scanned today", false)
+        ] {
+            var settled = false
+            store.onSearchResultsChanged = { typed, _, _ in settled = typed == query }
+            _ = store.search(query, filter: .all)
+            for _ in 0..<2000 where !settled { try await Task.sleep(for: .milliseconds(2)) }
+            check(settled, "\(query) settles under the text the palette holds")
+            check(found(query) == (matches ? ["/needle.pdf"] : []), "\(query) narrows recognized text")
+        }
+    }
+
+    static func check(_ condition: Bool, _ label: String) {
+        precondition(condition, label)
+        checks += 1
     }
 
     static func sameResults(_ actual: [ClipboardItem], _ expected: [ClipboardItem]) -> Bool {

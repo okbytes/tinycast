@@ -1,5 +1,23 @@
 import Foundation
 
+extension CalcValue.Kind: Equatable {
+    static func == (lhs: CalcValue.Kind, rhs: CalcValue.Kind) -> Bool {
+        switch (lhs, rhs) {
+        case (.scalar, .scalar): true
+        case (.unit(let a), .unit(let b)): a == b
+        case (.currency(let a), .currency(let b)): a == b
+        default: false
+        }
+    }
+}
+
+extension CalcValue: Equatable {
+    static func == (lhs: CalcValue, rhs: CalcValue) -> Bool {
+        lhs.amount == rhs.amount && lhs.kind == rhs.kind && lhs.isPercent == rhs.isPercent
+            && lhs.isBoolean == rhs.isBoolean
+    }
+}
+
 /// A single evaluated calculator answer for the launcher's inline card.
 struct CalcResult: Equatable, Sendable {
     enum Payload: Equatable, Sendable {
@@ -45,10 +63,12 @@ struct CalcResult: Equatable, Sendable {
     /// False when the copy text, typed back as a query, is not this answer: dates, times, booleans.
     let canChain: Bool
     let isCurrency: Bool
+    /// Structured value for chaining via `ans`/`_` once the user accepts this result.
+    let lastAnswer: CalcValue?
 
     init(
         expression: String, sourceBadge: String? = nil, targetBadge: String? = nil, payload: Payload,
-        canChain: Bool = true, isCurrency: Bool = false
+        canChain: Bool = true, isCurrency: Bool = false, lastAnswer: CalcValue? = nil
     ) {
         self.expression = expression
         self.sourceBadge = sourceBadge
@@ -56,6 +76,7 @@ struct CalcResult: Equatable, Sendable {
         self.payload = payload
         self.canChain = canChain
         self.isCurrency = isCurrency
+        self.lastAnswer = lastAnswer
     }
 
     static func phrase(
@@ -79,7 +100,7 @@ enum CalcEngine {
     /// Every environment fact is injected; the answer is canonical, for `format` to localize.
     static func evaluate(
         _ raw: String, now: Date, calendar: Calendar, rates: CurrencyRates? = nil,
-        region: String? = nil, format: CalcNumberFormat = .english
+        region: String? = nil, format: CalcNumberFormat = .english, lastAnswer: CalcValue? = nil
     ) -> CalcResult? {
         var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasSuffix("?") {
@@ -93,7 +114,9 @@ enum CalcEngine {
         }
 
         if let asked = CalcQuestion.asked(query),
-            let result = evaluate(asked, now: now, calendar: calendar, rates: rates, region: region)
+            let result = evaluate(
+                asked, now: now, calendar: calendar, rates: rates, region: region,
+                lastAnswer: lastAnswer)
         {
             return replacingExpression(result, with: query)
         }
@@ -107,14 +130,17 @@ enum CalcEngine {
             return unchained(zone)
         }
 
-        guard let typed = CalcTokenizer.tokenize(query), !typed.isEmpty else { return nil }
+        guard let typed = tokenize(query, allowUnderscore: lastAnswer != nil), !typed.isEmpty else {
+            return nil
+        }
         let tokens = CalcQuestion.conversion(typed) ?? typed
         if CalcSplit.mentions(tokens), let share = CalcSplit.evaluate(query, rates: rates, region: region) {
-            return share
+            return withAnswerValue(share)
         }
 
         if let partial = partialResult(
-            tokens, query: query, now: now, calendar: calendar, rates: rates, region: region)
+            tokens, query: query, now: now, calendar: calendar, rates: rates, region: region,
+            lastAnswer: lastAnswer)
         {
             return partial
         }
@@ -126,33 +152,60 @@ enum CalcEngine {
                 return CalcResult(
                     expression: query,
                     sourceBadge: base.name, targetBadge: "Decimal",
-                    payload: .value(display: display, copyText: String(value)))
+                    payload: .value(display: display, copyText: String(value)),
+                    lastAnswer: CalcValue(amount: Double(value), kind: .scalar))
             }
             if case .compactNumber(let value) = tokens[0] {
                 return CalcResult(
                     expression: query,
                     sourceBadge: "Expression", targetBadge: "Result",
-                    payload: .number(value))
+                    payload: .number(value),
+                    lastAnswer: CalcValue(amount: value, kind: .scalar))
             }
             return nil
         }
 
-        if let base = baseConversion(tokens, query: query) { return base }
+        if let result = evaluateTokens(
+            tokens, query: query, rates: rates, region: region, lastAnswer: lastAnswer)
+        {
+            return result
+        }
+
+        if query.utf8.contains(40), let closed = CalcExpressionParser.autoClosingParentheses(tokens) {
+            let closedQuery = closedExpressionQuery(query, closedCount: closed.closedCount)
+            return evaluateTokens(
+                closed.tokens, query: closedQuery, rates: rates, region: region,
+                lastAnswer: lastAnswer)
+        }
+
+        return nil
+    }
+
+    private static func evaluateTokens(
+        _ tokens: [CalcToken], query: String, rates: CurrencyRates?, region: String?,
+        lastAnswer: CalcValue?
+    ) -> CalcResult? {
+        if let base = baseConversion(tokens, query: query, lastAnswer: lastAnswer) { return base }
 
         // Typed arithmetic first, so aliases such as `pounds` keep winning in multi-term exprs.
-        if let quantity = CalcQuantity.evaluate(tokens, query: query, rates: rates, region: region) {
+        if let quantity = CalcQuantity.evaluate(
+            tokens, query: query, rates: rates, region: region, lastAnswer: lastAnswer)
+        {
             return quantity
         }
 
         // Conversions run before the numeric reject below: `m to ft`, `day s` carry no digit.
-        if let conversion = CalcUnits.parseConversion(tokens) ?? CalcUnits.parseUnitPairConversion(tokens) {
+        if let conversion = CalcUnits.parseConversion(tokens, lastAnswer: lastAnswer)
+            ?? CalcUnits.parseUnitPairConversion(tokens)
+        {
             switch conversion {
             case .value(let input, let from, let to, let output):
                 return CalcResult(
                     expression: "\(CalcFormatter.display(input)) \(from.symbol)",
                     sourceBadge: from.name,
                     targetBadge: to.name,
-                    payload: .measurement(output, unit: to))
+                    payload: .measurement(output, unit: to),
+                    lastAnswer: CalcValue(amount: output, kind: .unit(to)))
             case .mismatch(let from, let to):
                 return CalcResult(
                     expression: query,
@@ -171,7 +224,8 @@ enum CalcEngine {
                     expression: "\(CalcFormatter.display(input)) \(from.code)",
                     sourceBadge: from.name,
                     targetBadge: to.name,
-                    payload: .money(output, code: to.code), isCurrency: true)
+                    payload: .money(output, code: to.code), isCurrency: true,
+                    lastAnswer: CalcValue(amount: output, kind: .currency(to)))
             case .mismatch(let from, let to):
                 return CalcResult(
                     expression: query,
@@ -188,8 +242,8 @@ enum CalcEngine {
             }
         }
 
-        // Keyword-less conversion: `1m` → feet+inches, `1hr` → 60 min.
-        if let bare = CalcUnits.parseBareConversion(tokens) {
+        // Keyword-less conversion: `1m` → feet+inches, `1hr` → 60 min, `12 lb in` → kg.
+        if let bare = CalcUnits.parseBareConversion(tokens, lastAnswer: lastAnswer) {
             let payload: CalcResult.Payload
             if bare.compound {
                 let text = CalcFormatter.compoundFeetInches(bare.output)
@@ -201,13 +255,92 @@ enum CalcEngine {
                 expression: "\(CalcFormatter.display(bare.input)) \(bare.from.symbol)",
                 sourceBadge: bare.from.name,
                 targetBadge: bare.to.name,
-                payload: payload)
+                payload: payload,
+                lastAnswer: CalcValue(amount: bare.output, kind: .unit(bare.to)))
         }
 
-        return CalcPercent.evaluate(tokens, query: query)
+        let phrase =
+            CalcPercent.evaluate(tokens, query: query)
             ?? CalcRounding.evaluate(tokens, query: query)
             ?? CalcSpokenMath.evaluate(tokens, query: query)
             ?? CalcStatistics.evaluate(tokens, query: query)
+        return phrase.map(withAnswerValue)
+    }
+
+    /// Parses canonical copy text (e.g. a copied history row) back into a chainable `CalcValue`.
+    static func answerValue(for copyText: String) -> CalcValue? {
+        guard let tokens = CalcTokenizer.tokenize(copyText), !tokens.isEmpty,
+            let value = CalcExpressionParser.value(tokens),
+            !value.isBoolean, value.effective.isFinite
+        else { return nil }
+        if case .scalar = value.kind {
+            return CalcValue(amount: value.effective, kind: .scalar)
+        }
+        return value
+    }
+
+    private static func withAnswerValue(_ result: CalcResult) -> CalcResult {
+        guard result.lastAnswer == nil, result.canChain,
+            case .value(_, let copyText) = result.payload,
+            let answer = answerValue(for: copyText)
+        else { return result }
+        return CalcResult(
+            expression: result.expression,
+            sourceBadge: result.sourceBadge,
+            targetBadge: result.targetBadge,
+            payload: result.payload,
+            canChain: result.canChain,
+            isCurrency: result.isCurrency,
+            lastAnswer: answer)
+    }
+
+    private static let underscorePlaceholder = "zxprevansxz"
+
+    /// Rewrites standalone `_` before tokenizing so `CalcTokenizer` stays untouched.
+    private static func tokenize(_ query: String, allowUnderscore: Bool) -> [CalcToken]? {
+        guard allowUnderscore, query.utf8.contains(95),
+            !query.lowercased().contains(underscorePlaceholder)
+        else {
+            return CalcTokenizer.tokenize(query)
+        }
+        let scalars = Array(query.unicodeScalars)
+        var rewritten = String.UnicodeScalarView()
+        rewritten.reserveCapacity(scalars.count + 16)
+        var replaced = false
+        for index in scalars.indices {
+            let scalar = scalars[index]
+            if scalar == "_" {
+                let before = index > 0 ? scalars[index - 1] : nil
+                let after = index + 1 < scalars.count ? scalars[index + 1] : nil
+                if !isIdentifierChar(before), !isIdentifierChar(after) {
+                    rewritten.append(contentsOf: underscorePlaceholder.unicodeScalars)
+                    replaced = true
+                    continue
+                }
+            }
+            rewritten.append(scalar)
+        }
+        guard replaced else { return CalcTokenizer.tokenize(query) }
+        guard let tokens = CalcTokenizer.tokenize(String(rewritten)) else { return nil }
+        return tokens.map { $0 == .ident(underscorePlaceholder) ? .ident("_") : $0 }
+    }
+
+    private static func isIdentifierChar(_ scalar: Unicode.Scalar?) -> Bool {
+        guard let scalar else { return false }
+        if scalar.isASCII {
+            let value = scalar.value
+            return (65...90).contains(value) || (97...122).contains(value)
+                || (48...57).contains(value) || value == 95
+        }
+        return CharacterSet.alphanumerics.contains(scalar)
+    }
+
+    private static func closedExpressionQuery(_ query: String, closedCount: Int) -> String {
+        var base = query
+        if base.hasSuffix("=") {
+            base = String(base.dropLast()).trimmingCharacters(in: .whitespaces)
+        }
+        return base + String(repeating: ")", count: closedCount)
     }
 
     // MARK: - Partial expressions
@@ -215,7 +348,7 @@ enum CalcEngine {
     /// A trailing operator keeps the last complete prefix on the card while the user still types.
     private static func partialResult(
         _ tokens: [CalcToken], query: String, now: Date, calendar: Calendar,
-        rates: CurrencyRates?, region: String?
+        rates: CurrencyRates?, region: String?, lastAnswer: CalcValue?
     ) -> CalcResult? {
         guard let trailing = tokens.last, let operatorText = partialOperatorText(trailing) else {
             return nil
@@ -225,29 +358,69 @@ enum CalcEngine {
         if prefixTokens.count == 1, let value = decimalLiteral(prefixTokens[0]) {
             return CalcResult(
                 expression: CalcFormatter.expression(query),
-                sourceBadge: "Expression", targetBadge: "Result", payload: .number(value))
+                sourceBadge: "Expression", targetBadge: "Result", payload: .number(value),
+                lastAnswer: CalcValue(amount: value, kind: .scalar))
+        }
+        if prefixTokens.count == 1, case .ident(let name) = prefixTokens[0],
+            name == "ans" || name == "_", let answer = lastAnswer
+        {
+            return partialAnswerResult(answer, query: query)
         }
 
         if let quantity = CalcQuantity.evaluate(
             prefixTokens, query: tokenQuery(prefixTokens), rates: rates, region: region,
-            preserveStandaloneUnit: true)
+            preserveStandaloneUnit: true, lastAnswer: lastAnswer)
         {
             return replacingExpression(
                 quantity, with: "\(quantity.expression) \(operatorText)")
         }
 
+        if query.utf8.contains(40),
+            let closed = CalcExpressionParser.autoClosingParentheses(prefixTokens),
+            let quantity = CalcQuantity.evaluate(
+                closed.tokens, query: CalcQuantity.expressionText(closed.tokens),
+                rates: rates, region: region, preserveStandaloneUnit: true,
+                lastAnswer: lastAnswer)
+        {
+            return quantity
+        }
+
         // A conversion's echo drops its target, so echo the typed text; the badges name both.
         if let complete = evaluate(
-            tokenQuery(prefixTokens), now: now, calendar: calendar, rates: rates, region: region)
+            tokenQuery(prefixTokens), now: now, calendar: calendar, rates: rates, region: region,
+            lastAnswer: lastAnswer)
         {
             return replacingExpression(complete, with: CalcFormatter.expression(query))
         }
 
-        guard let value = CalcExpressionParser.scalar(prefixTokens) else { return nil }
+        guard let value = CalcExpressionParser.scalar(prefixTokens, lastAnswer: lastAnswer) else {
+            return nil
+        }
         return CalcResult(
             expression: CalcFormatter.expression(query),
             sourceBadge: "Expression", targetBadge: "Result",
-            payload: .number(value))
+            payload: .number(value),
+            lastAnswer: CalcValue(amount: value, kind: .scalar))
+    }
+
+    private static func partialAnswerResult(_ answer: CalcValue, query: String) -> CalcResult {
+        let expression = CalcFormatter.expression(query)
+        switch answer.kind {
+        case .scalar:
+            return CalcResult(
+                expression: expression, sourceBadge: "Expression", targetBadge: "Result",
+                payload: .number(answer.effective),
+                lastAnswer: CalcValue(amount: answer.effective, kind: .scalar))
+        case .unit(let unit):
+            return CalcResult(
+                expression: expression, sourceBadge: "Expression", targetBadge: unit.name,
+                payload: .measurement(answer.amount, unit: unit), lastAnswer: answer)
+        case .currency(let currency):
+            return CalcResult(
+                expression: expression, sourceBadge: "Expression", targetBadge: currency.name,
+                payload: .money(answer.amount, code: currency.code), isCurrency: true,
+                lastAnswer: answer)
+        }
     }
 
     private static func partialOperatorText(_ token: CalcToken) -> String? {
@@ -289,7 +462,8 @@ enum CalcEngine {
             targetBadge: result.targetBadge,
             payload: result.payload,
             canChain: result.canChain,
-            isCurrency: result.isCurrency)
+            isCurrency: result.isCurrency,
+            lastAnswer: result.lastAnswer)
     }
 
     private static func unchained(_ result: CalcResult) -> CalcResult {
@@ -304,7 +478,9 @@ enum CalcEngine {
     // MARK: - Number bases
 
     /// `255 to hex`, `2*128 to hex`: an expression on the left, like `CalcUnits.parseConversion`.
-    private static func baseConversion(_ tokens: [CalcToken], query: String) -> CalcResult? {
+    private static func baseConversion(
+        _ tokens: [CalcToken], query: String, lastAnswer: CalcValue?
+    ) -> CalcResult? {
         guard tokens.count >= 3, CalcUnits.isConnector(tokens[tokens.count - 2]),
             case .ident(let name) = tokens[tokens.count - 1], let target = CalcNumberBase(name: name)
         else { return nil }
@@ -324,7 +500,7 @@ enum CalcEngine {
             source = UInt64(value)
             sourceBadge = "Decimal"
             sourceText = literalText
-        } else if let value = CalcExpressionParser.scalar(valueTokens),
+        } else if let value = CalcExpressionParser.scalar(valueTokens, lastAnswer: lastAnswer),
             value >= 0, value.rounded() == value, value <= 9_007_199_254_740_992
         {
             source = UInt64(value)
@@ -343,7 +519,8 @@ enum CalcEngine {
             sourceBadge: sourceBadge,
             targetBadge: target.name,
             payload: .value(
-                display: output, copyText: output.replacingOccurrences(of: ",", with: "")))
+                display: output, copyText: output.replacingOccurrences(of: ",", with: "")),
+            lastAnswer: CalcValue(amount: Double(source), kind: .scalar))
     }
 
     // Both spellings of a plain decimal literal — "255" and the compact "10k" — echo verbatim.

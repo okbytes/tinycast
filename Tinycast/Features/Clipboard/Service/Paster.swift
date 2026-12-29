@@ -46,7 +46,11 @@ enum Paster {
         switch item.kind {
         case .text:
             guard let text = item.text else { return false }
-            return copyString(text, to: pb)
+            let rich = store.richContent(for: item)
+            // Richest first, the order a pasteboard's types are read in.
+            if let rtf = rich?.rtf { entry.setData(rtf, forType: .rtf) }
+            if let html = rich?.html { entry.setData(html, forType: .html) }
+            guard entry.setString(text, forType: .string) else { return false }
         case .image:
             guard let url = store.imageURL(for: item),
                 let data = try? Data(contentsOf: url, options: .mappedIfSafe),
