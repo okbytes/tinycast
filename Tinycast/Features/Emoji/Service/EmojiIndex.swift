@@ -144,11 +144,11 @@ final class EmojiIndex {
     /// Ranked fuzzy matches over names and keywords; an empty query returns nothing.
     func search(_ query: String, frequent: FrequentEmojiStore, limit: Int = 320) -> [EmojiEntry] {
         let trimmed = FuzzyMatch.normalized(query).trimmingCharacters(in: .whitespacesAndNewlines)
-        var unwrapped = trimmed[...]
+        var unwrapped = trimmed
         if trimmed.first == ":" {
             let body = trimmed.dropFirst()
             let shortcode = body.last == ":" ? body.dropLast() : body
-            if !shortcode.isEmpty { unwrapped = shortcode }
+            if !shortcode.isEmpty { unwrapped = shortcode.replacingOccurrences(of: "_", with: " ") }
         }
         let words = unwrapped.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty, limit > 0 else { return [] }

@@ -73,7 +73,17 @@ final class UninstallCoordinator {
             else { return }
 
             guard session.id == sessionID else { return }
-            guard await AppLauncher.quitAwaitingExit(at: app.url) else {
+            let prepared = await UninstallRunner.prepare(target: plan.target, candidates: items)
+            guard session.id == sessionID, !Task.isCancelled else { return }
+            guard let prepared else {
+                await core.showNotice(
+                    title: "Nothing Was Moved",
+                    message: "The app changed after scanning. Reopen Uninstall to rescan.",
+                    symbol: "trash", tone: .danger)
+                return
+            }
+            let wasRunning = runningApps.isRunning(app)
+            guard await AppLauncher.quitAwaitingExit(at: plan.target.bundleURL) else {
                 guard session.id == sessionID else { return }
                 await core.showNotice(
                     title: "Nothing Was Moved",
@@ -89,7 +99,7 @@ final class UninstallCoordinator {
                     symbol: "trash", tone: .danger)
                 return
             }
-            let report = await UninstallRunner.moveToTrash(items)
+            let report = await prepared.moveToTrash(afterQuit: wasRunning)
             if report.removedBundle {
                 await appIndex.refresh()
                 if !appIndex.hasOtherInstallation(of: app),

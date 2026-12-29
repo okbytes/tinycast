@@ -66,44 +66,47 @@ final class WindowMover {
             _ placement: WindowPlacementEngine.Placement, current: CGRect, canResize: Bool,
             canvas: CGRect?, geometry: AXGeometry, dockLines: () -> [WindowPlacementEngine.DockLine]
         ) -> CGRect? {
+            let target =
+                canResize
+                ? placement.frame
+                : WindowPlacementEngine.correctedFrame(
+                    for: current, target: placement.frame, anchor: placement.anchor, canvas: canvas,
+                    dockFit: false)
+            // Exact: a tile that is one point out leaves a seam beside its neighbour.
+            if current == target { return current }
             switch self {
             case .external(let application, let window):
-                if canResize, current.approximatelyEquals(placement.frame, tolerance: AXWindowAccess.clampTolerance) {
-                    return current
-                }
                 let restore = canResize ? AXWindowAccess.suppressEnhancedUserInterface(on: application) : {}
                 defer { restore() }
+                // The write plan lets a drift this small stand, so it is moved here.
+                if current.size == target.size, !WindowPlacementEngine.originDrifted(current, from: target) {
+                    guard AXWindowAccess.setPosition(target.origin, on: window) else { return nil }
+                    return AXWindowAccess.frame(of: window)
+                }
                 return AXWindowAccess.write(
                     placement.frame, anchor: placement.anchor, to: window, current: current,
                     canResize: canResize, canvas: canvas, dockLines: dockLines)
             case .own(let window):
                 return Self.writeOwn(
-                    placement, to: window, current: current, canResize: canResize,
+                    target, anchor: placement.anchor, to: window, canResize: canResize,
                     canvas: canvas, geometry: geometry, dockLines: dockLines)
             }
         }
 
         /// `setFrame` is atomic and local, so AX's size → position → size sequence buys nothing.
         private static func writeOwn(
-            _ placement: WindowPlacementEngine.Placement, to window: NSWindow, current: CGRect,
+            _ target: CGRect, anchor: WindowPlacementEngine.Anchor, to window: NSWindow,
             canResize: Bool, canvas: CGRect?, geometry: AXGeometry, dockLines: () -> [WindowPlacementEngine.DockLine]
         ) -> CGRect? {
-            var target =
-                canResize
-                ? placement.frame : placement.anchor.place(current.size, in: placement.frame)
-            if !canResize, let canvas {
-                target = WindowPlacementEngine.clamped(target, into: canvas)
-            }
-            if current.approximatelyEquals(target, tolerance: AXWindowAccess.clampTolerance) { return current }
             window.setFrame(geometry.flip(WindowPlacementEngine.rounded(target)), display: true)
             let actual = geometry.flip(window.frame)
             guard canResize, !actual.approximatelyEquals(target, tolerance: AXWindowAccess.clampTolerance)
             else { return actual }
             let dockFit = WindowPlacementEngine.clampedHoldFrame(
-                asked: target, applied: actual, anchor: placement.anchor, canResize: true,
+                asked: target, applied: actual, anchor: anchor, canResize: true,
                 lines: dockLines(), tolerance: AXWindowAccess.clampTolerance) != nil
             let slot = WindowPlacementEngine.correctedFrame(
-                for: actual, target: target, anchor: placement.anchor, canvas: canvas, dockFit: dockFit)
+                for: actual, target: target, anchor: anchor, canvas: canvas, dockFit: dockFit)
             guard WindowPlacementEngine.originDrifted(actual, from: slot) else { return actual }
             window.setFrameOrigin(geometry.flip(slot).origin)
             return geometry.flip(window.frame)

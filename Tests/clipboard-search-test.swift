@@ -117,6 +117,20 @@ struct ClipboardSearchTests {
             all.dropFirst(240).map(\.id) == entries[60..<260].reversed().map(\.id),
             "and the newest 200 unpinned matches follow")
         checks += 3
+
+        store.clearAll()
+        for text in ["https://needle.com", "needle prose", "needle@example.com"] {
+            store.addText(text, sourceBundleID: "app.sender")
+        }
+        for index in 0..<205 { store.addFiles(["/needle/newer/\(index)"], sourceBundleID: "app.sender") }
+        for (type, text) in [
+            ("link", "https://needle.com"), ("text", "needle prose"), ("email", "needle@example.com")
+        ] {
+            for query in ["type:\(type) needle", "type:\(type) from:sender needle"] {
+                let found = store.search(query, filter: .all).filter { !$0.isPinned }.compactMap(\.text)
+                check(found == [text], "\(query) is found behind 205 newer files")
+            }
+        }
     }
 
     static func queriesParse() {
@@ -224,6 +238,16 @@ struct ClipboardSearchTests {
             check(settled, "\(query) settles under the text the palette holds")
             check(found(query) == (matches ? ["/needle.pdf"] : []), "\(query) narrows recognized text")
         }
+
+        let gone = store.search("needle from long ago", filter: .all)[0]
+        check(!store.items.contains(gone), "a match can lie past the resident window")
+        store.promote(gone)
+        check(store.items.first?.id == gone.id, "and promoting it brings it in")
+        store.remove(gone)
+        store.promote(gone)
+        check(!store.items.contains { $0.id == gone.id }, "but not once it has been deleted")
+        store.addText("before\0needle after a NUL", sourceBundleID: nil)
+        check(found("after a NUL").count == 1, "text past a NUL is searched too")
     }
 
     static func check(_ condition: Bool, _ label: String) {
@@ -247,7 +271,14 @@ struct ClipboardSearchTests {
             let matching = trimmed.isEmpty ? unpinned : unpinned.filter { $0.matches(trimmed) }
             let normalPins = trimmed.isEmpty ? pins : pins.filter { $0.matches(trimmed) }
             for filter in ClipboardFilter.allCases {
-                let eligible = filter == .file ? matching.filter { $0.kind == .file } : matching
+                let eligible = matching.filter { item in
+                    switch filter {
+                    case .all: true
+                    case .file: item.kind == .file
+                    case .image: item.kind == .image
+                    case .text, .link, .color, .email: item.kind == .text
+                    }
+                }
                 let normal = Array(eligible.prefix(trimmed.count < 3 ? Int.max : 200))
                 _ = store.search("", filter: .all)
                 var completed = false

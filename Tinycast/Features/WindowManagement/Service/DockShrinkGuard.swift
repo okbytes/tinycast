@@ -114,7 +114,9 @@ final class DockShrinkGuard {
         guard subscription != nil else { return [] }
         guard snapshot.preferences.allowsBottomEpisode else {
             reset()
-            return []
+            // Nothing to recover from a pinned Dock, but windows still stop at its edge.
+            guard let pinned = snapshot.displays.first(where: { $0.screen.id == display }) else { return [] }
+            return Engine.pinnedLines(on: pinned.screen, inset: pinned.bottomInset)
         }
         if snapshot.bottomDockReservations != state.activeReservations || snapshot.screens != state.screens {
             observe(AXScreens.Sample(.poll, snapshot: snapshot))
@@ -317,7 +319,7 @@ final class DockShrinkGuard {
         let snapshot = AXScreens.Snapshot()
         guard snapshot.preferences.allowsBottomEpisode, snapshot.screens == state.screens,
             snapshot.bottomDockReservations[live.displayID] == nil,
-            let host = snapshot.screens.first(where: { $0.id == live.displayID }),
+            snapshot.screens.contains(where: { $0.id == live.displayID }),
             let visible = AXScreens.windows(on: snapshot.screens)?.visible,
             let current = visible[id], current.frame.approximatelyEquals(live.frame, tolerance: Engine.tolerance),
             state.canRestore(id, live: current), !app.isTerminated, !app.isHidden,
@@ -339,9 +341,10 @@ final class DockShrinkGuard {
             }
             return
         }
+        // No canvas: this is the window's own earlier frame, which may hang off the display.
         let landed = AXWindowAccess.write(
             target, anchor: watch?.anchor ?? .topLeading, to: window, current: current.frame,
-            canResize: canResize, canvas: Engine.canvas(host.usableFrame),
+            canResize: canResize, canvas: nil,
             dockLines: { state.lines(on: live.displayID) })
         let detail = "pid \(live.pid) #\(id) from \(current.frame) requested \(target)"
         let actual = landed.map { String(describing: $0) } ?? "unavailable"

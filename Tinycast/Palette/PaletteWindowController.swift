@@ -21,6 +21,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private var popToRootTimer: Timer?
     private var memoryReliefTask: Task<Void, Never>?
     private var focusGuard = PaletteFocusGuard()
+    private var scheduledFocusGeneration: Int?
     private var summonSignpost: OSSignpostIntervalState?
     // Reopen beat the timeout, so select the preserved query.
     private var queryWasPreserved = false
@@ -95,21 +96,42 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
             panel.makeKeyAndOrderFront(nil)
             panel.orderFrontRegardless()
             // A never-activated login item can drop the first key request, so verify once next turn.
-            DispatchQueue.main.async { [weak self, weak panel] in
-                guard let self, let panel else { return }
-                let action = self.focusGuard.evaluateFocusCheck(
-                    generation: generation, isVisible: panel.isVisible, isKey: panel.isKeyWindow,
-                    frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
-                switch action {
-                case .none:
-                    break
-                case .retryFocus:
-                    Self.logger.notice("Palette missed initial key focus; retrying once")
-                    panel.makeKeyAndOrderFront(nil)
-                case .hideDeferred:
-                    self.core.paletteCoordinator.hidePalette(restoreFocus: false)
-                }
+            DispatchQueue.main.async { [weak self] in
+                self?.checkFocus(generation: generation)
             }
+        }
+    }
+
+    private func checkFocus(generation: Int) {
+        guard let panel, !core.isShowingDialog, !quickLook.acceptsControl, !core.palette.menuOpen,
+            NSApp.modalWindow == nil
+        else { return }
+        let action = focusGuard.evaluateFocusCheck(
+            generation: generation, isVisible: panel.isVisible, isKey: panel.isKeyWindow,
+            frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            at: ProcessInfo.processInfo.systemUptime)
+        switch action {
+        case .none:
+            break
+        case .retryFocus:
+            Self.logger.notice("Palette missed initial key focus; retrying once")
+            panel.makeKeyAndOrderFront(nil)
+            scheduleFocusCheck()
+        case .hideDeferred:
+            core.paletteCoordinator.hidePalette(restoreFocus: false)
+        }
+    }
+
+    private func scheduleFocusCheck() {
+        let generation = focusGuard.showGeneration
+        guard scheduledFocusGeneration != generation,
+            let delay = focusGuard.graceRemaining(at: ProcessInfo.processInfo.systemUptime)
+        else { return }
+        scheduledFocusGeneration = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, scheduledFocusGeneration == generation else { return }
+            scheduledFocusGeneration = nil
+            checkFocus(generation: generation)
         }
     }
 
@@ -184,8 +206,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
             popToRoot()
             return
         }
-        popToRootTimer = Timer.scheduledTimer(withTimeInterval: timeout.interval, repeats: false) {
-            [weak self] _ in
+        popToRootTimer = Timer.scheduledTimer(withTimeInterval: timeout.interval, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.popToRootTimer = nil
@@ -275,6 +296,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
             mouseButtonsDown: NSEvent.pressedMouseButtons != 0,
             frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
         {
+            scheduleFocusCheck()
             return
         }
         core.paletteCoordinator.hidePalette(restoreFocus: false)

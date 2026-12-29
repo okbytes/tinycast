@@ -667,6 +667,21 @@ struct WindowCommandTests {
                 == .other,
             "a horizontal shift is not the Dock")
 
+        // An animated fit passes through every height between the held frame and the line.
+        for (current, expected) in [
+            (CGRect(x: 0, y: 30, width: 960, height: 1020), true),
+            (CGRect(x: 0, y: 30, width: 960, height: 990), false),
+            (CGRect(x: 0, y: 30, width: 960, height: 960), false),
+            (CGRect(x: 0, y: 60, width: 960, height: 990), false),
+            (CGRect(x: 40, y: 30, width: 960, height: 1020), false),
+            (full, false)
+        ] {
+            expect(
+                WindowPlacementEngine.isRising(
+                    from: full, to: current, toward: lines[0], tolerance: tolerance) == expected,
+                "\(current) is \(expected ? "" : "not ")part-way to the line")
+        }
+
         // Shorter bottom-edge window (bottom quarter / Move Down) pushed up by the Dock.
         let bottomQuarter = CGRect(x: 0, y: 555, width: 960, height: 525)
         let shiftedUp = CGRect(x: 0, y: 495, width: 960, height: 525)
@@ -776,6 +791,13 @@ struct WindowCommandTests {
         check(source, source.offsetBy(dx: 1, dy: 2), [], "skip redundant writes")
         check(source, source.offsetBy(dx: 3, dy: 0), [.position], "skip redundant resize")
         check(larger, canvas, [.size], "a same-origin restore needs one resize")
+        // Quarters of an odd height: 475 pt above 474 pt.
+        let upper = CGRect(x: 720, y: 0, width: 720, height: 475)
+        let lower = CGRect(x: 720, y: 475, width: 720, height: 474)
+        let odd = CGRect(x: 0, y: 0, width: 1440, height: 949)
+        for (from, to, plan) in [(upper, lower, [Engine.Setter.size, .position]), (lower, upper, [.position, .size])] {
+            expect(Engine.writePlan(from: from, to: to, canvas: odd) == plan, "one point is still a resize")
+        }
         let fallback: [Engine.Setter] = [.size, .position, .size]
         check(nil, larger, fallback, "unknown source")
         check(source.offsetBy(dx: 1440, dy: 0), larger, fallback, "cross-display move")

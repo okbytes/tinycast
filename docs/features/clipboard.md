@@ -90,10 +90,14 @@ next poll reads that copy with its own markers.
 **Size is checked before content.** Text is weighed as raw bytes first — over three per UTF-16 unit
 of `maxTextLength` it can never fit — because decoding and counting a 10 MB copy holds the main
 thread for about a second, with the summon shortcut dead meanwhile. An image is refused over 32 MiB
-encoded, over 8,192 pixels on an edge, or over 32 MiB decoded at four bytes a pixel, which its header
-answers without a decode. That last bound admits a 4K screenshot (3840 × 2160) and refuses a 5K one
-(5120 × 2880) or a 12-megapixel photo; a refusal is logged. Images are converted one at a time, in
-the order they were copied, so a run of TIFFs never holds more than one decoded bitmap.
+encoded or over 8,192 pixels on an edge, and a refusal is logged. Images are converted one at a time,
+in the order they were copied, so a run of TIFFs never holds more than one decoded bitmap.
+
+**An image's own header says what it is, not the type it was offered as.** `storablePNG` keeps a real
+PNG byte for byte and re-encodes anything else, so a JPEG offered as `.png` is not stored as one. What
+is re-encoded has to be decoded first, so its header must also promise no more than 64 MiB of pixels,
+counted as four channels at the image's bit depth: a 5K screenshot (5120 × 2880) fits at 8 bits a
+channel and not at 16. The PNG that comes out is held to the same 32 MiB.
 
 With inline pixels present, the source app’s own sandbox container counts as temporary storage.
 If the board supplies no usable file, plain text or image, capture can extract text from RTF or
@@ -168,13 +172,16 @@ the others are left to age out.
 
 **An image is matched by the SHA-256 of its PNG**, kept in `item_hash` and computed off the main actor
 before anything is written, so a repeated screenshot costs no second file. The match counts only
-while its file is still on disk. Images captured before this table existed, or restored from a
-backup, have no hash, so the first repeat of one is stored again.
+while its file is still on disk. Restored images are hashed once their rows commit. Images captured
+before this table existed have no hash, so the first repeat of one is stored again.
 
 **Unpinned clips may hold 512 MiB on disk**, `defaultMaxStorageBytes`: the image files Tinycast owns,
 plus the bytes in `item_rich`. Past that `prune` evicts the oldest clips that hold any, in the same
 transaction as the retention cut, and removes their files once it commits. Rows without such bytes are
-passed over. Weighing every clip took 137 ms at 200,000 rows, so `storageBound` keeps a figure the
+passed over. **Oldest means `created_at DESC, rowid DESC`, never the rowid alone**: a restore gives
+old clips the newest rowids, and by rowid they would push out newer copies made here. A clip that does
+not fit in what is left is evicted without being counted, so it costs no older clip that still fits.
+Unpinning ends a clip's exemption and runs the cap at once. Weighing every clip took 137 ms at 200,000 rows, so `storageBound` keeps a figure the
 true total never exceeds: it starts as everything on disk, grows with each copy, and the clips are
 weighed only when it passes the cap.
 
@@ -191,7 +198,8 @@ nor a full disk — while the retention setting offers **Forever** and a pin is 
   files stay where they are, since the damaged rows still point at them.
 - **Anything else** — busy, locked, unreadable, out of space, an I/O error. No file is touched. The
   history lives in memory for the session, and the next `open()` tries again. Those copies are not
-  written back afterwards, which is why the message says how long they last.
+  written back afterwards, which is why the message says how long they last. **Images are not kept at
+  all without a database**: no row would name the file, so nothing could ever delete it.
 
 `onPersistenceFailure` carries a sentence fit to show. Failures the reader's own action caused always
 speak; ones every copy would repeat speak once, until a write succeeds. The store opens in `init`,
@@ -226,6 +234,12 @@ already in the table costs its own row, and any other failure rolls the whole ba
 the blobs it had moved in. `adoptingImagesInto` is nil where the paths
 handed in are already the ones to keep.
 
+**A file already under a restored image's name is reused only if it is that image**: a regular file,
+not a link, with the same bytes. Anything else is left as it is and the image gets a fresh
+`<UUID>.png`. Its row then no longer matches the backup by path, so a repeat of that restore is
+recognized by hash. A clip already in history whose file is gone gets the file back. Adoption first
+waits for the queue that deletes blobs, or a file it reuses could still be removed with its old row.
+
 **The load query is deliberately two indexed branches**, not one `pinned_at IS NOT NULL OR rowid >= ?`.
 It fetches every pinned row plus the newest `memoryWindow` unpinned ones, keyed off the floor rowid
 that `windowFloor` looks up. The planner cannot drive an `OR` from an index while preserving row
@@ -237,16 +251,16 @@ no-database fallback path, filter the in-memory window instead. Results are memo
 with a second memo for the empty query, and both are invalidated whenever `items` changes.
 The FTS query stops at the newest `searchLimit` rows that qualify, so a broad query never builds more
 items than it can show. **Eligibility sits inside that limit.** Pins are matched separately in
-memory, so the statement skips them, and Files Only has a statement of its own that skips everything
-else; filtering afterwards let 200 newer pins or clips hide every older match. The other type filters
-are derived in Swift and still apply after the limit. `promote` updates the row's timestamp and rowid in one statement
+memory, so the statement skips them, and it takes the one `kind` a type filter can match; filtering
+afterwards let 200 newer pins or files hide every older match. Telling a link, colour or email from
+prose is done in Swift and still applies after the limit. `promote` updates the row's timestamp and rowid in one statement
 rather than deleting and re-inserting it, because a delete would take the row's recognized text with
 it; an update trigger moves the original-text FTS entry to the new rowid. The UUID and the image blob
 are untouched.
 
 Files under the store's own `imagesDir` are **owned**: pruned and deleted with their row. External
 references — an image imported from another app's cache — are left on disk when the row goes. A
-retention cut can strand hundreds of files, so those deletions run off the main actor to keep
+retention cut can strand hundreds of files, so those deletions run on `ImageDerivative.queue` to keep
 capture-time pruning from hitching.
 
 ## Image and PDF text search
@@ -374,9 +388,9 @@ under the wrong type, and `clipboard-test` pins the cases that matter.
 `search(_:filter:)` filters **after** the pinned/rest split, so a matching pin still leads its block
 in pin order, and the filter joins the search memo's key — keying on the query alone would serve
 stale rows for a render or more, since the filter changes without the query moving. One consequence
-of filtering after the fact: for every type but files, the FTS statement's `LIMIT 200` applies to the
-*unfiltered* unpinned matches, so a narrow filter over a broad query can show fewer rows than the
-history holds.
+of filtering after the fact: the FTS statement knows a row's `kind` but not its text form, so its
+`LIMIT 200` covers links, colours, emails and prose together. A narrow filter over a broad query can
+show fewer rows than the history holds, though never because files crowded them out.
 
 ## Search operators
 
@@ -401,7 +415,7 @@ recognized text alike, so 200 newer matches from other apps cannot hide the one 
 with no words, or fewer than three characters of them, filters the resident window, as the type menu
 does. The memo carries the day it was made on, so `today` empties at midnight.
 
-`Model/` cannot ask what an app is called, so `ClipboardScreen` hands the store a lookup into
+`Model/` cannot ask what an app is called, so `AppCore` hands the store a lookup into
 `AppIndex`. It is a property of the store and not an argument, because the coordinator resolves rows
 through the same search and must land on the same ones. An app no longer installed matches by bundle
 ID alone.
@@ -482,7 +496,8 @@ Pins change five things:
   for matching pins is queried separately off-main without the unpinned result limit.
 - **Unpinning re-recencies.** An unpinned row rejoins the history as its _newest_ entry (Raycast does
   the same) rather than dropping back into the date bucket it came from, which would scroll the list
-  out from under the selection. It uses the same atomic timestamp and rowid update as `promote`.
+  out from under the selection. It uses the same atomic timestamp and rowid update as `promote`. Its
+  bytes count toward the storage cap from then on, so older clips can go in the same step.
 - **Retention.** Pruning skips pinned rows (`AND pinned_at IS NULL`), so a pin outlives the retention
   window — and "Clear History" skips them on the same condition, so only `remove` drops a pin.
 - **Selection.** Pinning lifts a row out of its date bucket, so `ClipboardCoordinator.togglePinnedClip` moves the

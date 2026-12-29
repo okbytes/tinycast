@@ -11,6 +11,13 @@ extension CalcValue.Kind: Equatable {
     }
 }
 
+extension CalcValue {
+    init?<Integer: BinaryInteger>(exactly integer: Integer) {
+        guard let amount = Double(exactly: integer) else { return nil }
+        self.init(amount: amount, kind: .scalar)
+    }
+}
+
 extension CalcValue: Equatable {
     static func == (lhs: CalcValue, rhs: CalcValue) -> Bool {
         lhs.amount == rhs.amount && lhs.kind == rhs.kind && lhs.isPercent == rhs.isPercent
@@ -153,7 +160,7 @@ enum CalcEngine {
                     expression: query,
                     sourceBadge: base.name, targetBadge: "Decimal",
                     payload: .value(display: display, copyText: String(value)),
-                    lastAnswer: CalcValue(amount: Double(value), kind: .scalar))
+                    lastAnswer: CalcValue(exactly: value))
             }
             if case .compactNumber(let value) = tokens[0] {
                 return CalcResult(
@@ -269,6 +276,9 @@ enum CalcEngine {
 
     /// Parses canonical copy text (e.g. a copied history row) back into a chainable `CalcValue`.
     static func answerValue(for copyText: String) -> CalcValue? {
+        // Decimal history text loses the low bits if it reaches the floating-point tokenizer.
+        if let integer = UInt64(copyText) { return CalcValue(exactly: integer) }
+        if let integer = Int64(copyText) { return CalcValue(exactly: integer) }
         guard let tokens = CalcTokenizer.tokenize(copyText), !tokens.isEmpty,
             let value = CalcExpressionParser.value(tokens),
             !value.isBoolean, value.effective.isFinite
@@ -382,7 +392,7 @@ enum CalcEngine {
                 rates: rates, region: region, preserveStandaloneUnit: true,
                 lastAnswer: lastAnswer)
         {
-            return quantity
+            return replacingExpression(quantity, with: "\(quantity.expression) \(operatorText)")
         }
 
         // A conversion's echo drops its target, so echo the typed text; the badges name both.
@@ -520,7 +530,7 @@ enum CalcEngine {
             targetBadge: target.name,
             payload: .value(
                 display: output, copyText: output.replacingOccurrences(of: ",", with: "")),
-            lastAnswer: CalcValue(amount: Double(source), kind: .scalar))
+            lastAnswer: CalcValue(exactly: source))
     }
 
     // Both spellings of a plain decimal literal — "255" and the compact "10k" — echo verbatim.

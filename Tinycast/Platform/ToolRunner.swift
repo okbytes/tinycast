@@ -32,28 +32,23 @@ enum ToolRunner {
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
-        let collector = OutputCollector(maxBytes: maxOutputBytes)
+        let collector = try OutputCollector(reader: pipe.fileHandleForReading, maxBytes: maxOutputBytes)
         let termination = TerminationGuard()
-        let reader = pipe.fileHandleForReading
-        Self.setNonBlocking(reader)
-        reader.readabilityHandler = { handle in
-            if collector.drain(handle) { handle.readabilityHandler = nil }
-        }
 
         return try await withCheckedThrowingContinuation { continuation in
             process.terminationHandler = { finished in
                 termination.markFinished()
-                reader.readabilityHandler = nil
-                let output = collector.finish(reader)
-                continuation.resume(returning: Result(status: finished.terminationStatus, output: output))
+                let status = finished.terminationStatus
+                collector.finish(keepDraining: timeout == nil) { output in
+                    continuation.resume(returning: Result(status: status, output: output))
+                }
             }
             do {
                 try process.run()
             } catch {
                 // The handler never fires for a process that never started, so resume here instead.
                 termination.markFinished()
-                reader.readabilityHandler = nil
-                collector.close(reader)
+                collector.cancel()
                 process.terminationHandler = nil
                 continuation.resume(throwing: error)
                 return
@@ -67,14 +62,6 @@ enum ToolRunner {
             }
             termination.setTimeoutTask(timer)
         }
-    }
-
-    /// Non-blocking reads let post-exit draining finish even if a grandchild keeps the pipe open.
-    private static func setNonBlocking(_ handle: FileHandle) {
-        let fd = handle.fileDescriptor
-        guard fd >= 0 else { return }
-        let flags = fcntl(fd, F_GETFL)
-        if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
     }
 }
 
@@ -119,65 +106,64 @@ private final class TerminationGuard: @unchecked Sendable {
     }
 }
 
-/// Read from the pipe's queue and the termination handler, so the lock is load-bearing.
+/// One serial queue owns the buffer and the lifetime of the nonblocking read descriptor.
 private final class OutputCollector: @unchecked Sendable {
-    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "com.tinycast.tool-output", qos: .utility)
+    private let source: any DispatchSourceRead
     private let maxBytes: Int?
     private var buffer = Data()
     private var truncated = false
-    private var closed = false
+    private var discarding = false
 
-    init(maxBytes: Int?) {
+    init(reader: FileHandle, maxBytes: Int?) throws {
         self.maxBytes = maxBytes
-    }
-
-    /// Drains all ready bytes without blocking; returns true on EOF or after `finish`.
-    func drain(_ handle: FileHandle) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !closed else { return true }
-        return drainLocked(handle)
-    }
-
-    /// Final drain and handle close, serialized against any in-flight `readabilityHandler`.
-    func finish(_ handle: FileHandle) -> String {
-        lock.lock()
-        defer { lock.unlock() }
-        if !closed {
-            _ = drainLocked(handle)
-            closed = true
-            try? handle.close()
+        let fd = reader.fileDescriptor
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
-        return decodeLocked()
+        source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        // Keep one reader alive until EOF even when a background job outlives its shell.
+        source.setEventHandler { [self] in drain() }
+        source.setCancelHandler { try? reader.close() }
+        source.activate()
     }
 
-    func close(_ handle: FileHandle) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !closed else { return }
-        closed = true
-        try? handle.close()
+    func cancel() {
+        source.cancel()
     }
 
-    private func drainLocked(_ handle: FileHandle) -> Bool {
-        let fd = handle.fileDescriptor
-        guard fd >= 0 else { return true }
+    func finish(keepDraining: Bool, completion: @escaping @Sendable (String) -> Void) {
+        queue.async { [self] in
+            drain()
+            if !keepDraining { source.cancel() }
+            let output = decode()
+            buffer = Data()
+            discarding = true
+            completion(output)
+        }
+    }
+
+    private func drain() {
+        guard !source.isCancelled else { return }
         var chunk = [UInt8](repeating: 0, count: 8192)
-        while true {
-            let count = Darwin.read(fd, &chunk, chunk.count)
+        // More than a full pipe, but a continuous writer must yield the queue to finish().
+        for _ in 0..<16 {
+            let count = Darwin.read(Int32(source.handle), &chunk, chunk.count)
             if count > 0 {
-                absorbLocked(chunk, count: count)
-            } else if count == 0 {
-                return true
-            } else if errno == EINTR {
+                if !discarding { absorb(chunk, count: count) }
+            } else if count < 0, errno == EINTR {
                 continue
+            } else if count < 0, errno == EAGAIN || errno == EWOULDBLOCK {
+                return
             } else {
-                return false
+                source.cancel()
+                return
             }
         }
     }
 
-    private func decodeLocked() -> String {
+    private func decode() -> String {
         let bytes = alignedUTF8Slice()
         // Latin-1 cannot fail, so other encodings still reach the user.
         return String(bytes: bytes, encoding: .utf8)
@@ -185,7 +171,7 @@ private final class OutputCollector: @unchecked Sendable {
     }
 
     /// Buffers bytes, not text: a read landing mid-character would decode to a replacement.
-    private func absorbLocked(_ chunk: [UInt8], count: Int) {
+    private func absorb(_ chunk: [UInt8], count: Int) {
         guard count > 0 else { return }
         let slice = chunk.prefix(count)
         guard let maxBytes else {

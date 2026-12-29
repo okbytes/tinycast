@@ -32,9 +32,8 @@ struct CalcExpressionParser {
                 openStack.removeLast()
             }
         }
-        guard let firstOpen = openStack.first else { return nil }
-        guard openStack.contains(where: \.isFunction)
-            || hasInnerOperation(tokens, from: firstOpen.index + 1)
+        guard let innermost = openStack.last,
+            innermost.isFunction || hasInnerOperation(tokens, from: innermost.index + 1)
         else { return nil }
         var closed = tokens
         closed.append(contentsOf: repeatElement(.op(.close), count: openStack.count))
@@ -93,6 +92,7 @@ struct CalcExpressionParser {
     var dimensionCount = 0
     var usedLastAnswer = false
     var usedCurrency = false
+    var hasCompoundCurrency = false
     var usedCurrencyRate = false
     var currencyCodes: [String] = []
     var issue: String?
@@ -329,7 +329,7 @@ struct CalcExpressionParser {
             guard let unit = arithmeticUnit(right.kind), let inverted = CalcUnitExpression.power(unit, -1),
                 let dimension = inverted.dimension
             else { return nil }
-            if inverted.currency != nil { usedCurrencyRate = true }
+            if inverted.currency != nil { hasCompoundCurrency = true }
             return derived(
                 left.effective / (right.effective * unit.factor), dimension: dimension,
                 unit: CalcUnits.baseUnits[dimension] ?? inverted)
@@ -389,7 +389,7 @@ struct CalcExpressionParser {
         else {
             return fail("Multiplication of these unit values is not supported.")
         }
-        if lhs.currency != nil || rhs.currency != nil { usedCurrencyRate = true }
+        if lhs.currency != nil || rhs.currency != nil { hasCompoundCurrency = true }
         let base =
             dividing
             ? left.effective * lhs.factor / (amount * rhs.factor)
@@ -451,7 +451,7 @@ struct CalcExpressionParser {
                     let combined = CalcUnitExpression.combine(unit, next.unit, dividing: op == .divide)
                 else { return value }
                 value.kind = .unit(combined)
-                if combined.currency != nil { usedCurrencyRate = true }
+                if combined.currency != nil { hasCompoundCurrency = true }
                 dimensionCount += 1
                 position = next.end
             case .op(.percent):
@@ -477,7 +477,7 @@ struct CalcExpressionParser {
             return CalcValue(amount: value, kind: .scalar)
         case .intLiteral(let value, _):
             position += 1
-            return CalcValue(amount: Double(value), kind: .scalar)
+            return CalcValue(exactly: value)
         case .op(.bitNot):
             position += 1
             guard let value = parseExpression(minBindingPower: Self.unaryBindingPower),
@@ -521,7 +521,7 @@ struct CalcExpressionParser {
                     break
                 case .unit(let unit):
                     dimensionCount += 1
-                    if unit.currency != nil { usedCurrencyRate = true }
+                    if unit.currency != nil { hasCompoundCurrency = true }
                 case .currency(let currency):
                     dimensionCount += 1
                     recordCurrency(currency.code)
@@ -651,7 +651,7 @@ struct CalcExpressionParser {
         {
             position = end
             dimensionCount += 1
-            if unit.currency != nil { usedCurrencyRate = true }
+            if unit.currency != nil { hasCompoundCurrency = true }
             return CalcValue(amount: 1, kind: .unit(unit))
         }
         guard let value = parseExpression(minBindingPower: 0), position == end else { return nil }
@@ -745,6 +745,7 @@ struct CalcExpressionParser {
     private mutating func convertedCurrency(
         _ amount: Double, from: CurrencyDef, to: CurrencyDef
     ) -> Double? {
+        usedCurrencyRate = true
         recordCurrency(from.code)
         recordCurrency(to.code)
         guard let rates else {

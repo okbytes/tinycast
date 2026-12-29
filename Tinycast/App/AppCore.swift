@@ -114,6 +114,9 @@ final class AppCore {
             launcherRanking.onPersistenceFailure = { [weak self] in
                 self?.showMessage("Couldn't save launcher ranking", tone: .danger)
             }
+            clipboardStore.appName = { [weak appIndex] bundleID in
+                appIndex?.apps.first { $0.kind == .application && $0.bundleID == bundleID }?.name
+            }
             clipboardStore.onPersistenceFailure = { [weak self] in
                 self?.showMessage($0, tone: .danger)
             }

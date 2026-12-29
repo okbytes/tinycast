@@ -487,6 +487,10 @@ struct CalcTests {
         expectDisplay("8hr * 25 USD/hr", "200.00 USD")
         expectDisplay("25 USD/hr to EUR/min", "0.3833333333 EUR/min")
         expectDisplay("25 USD/hr / 23 EUR/hr", "1")
+        for query in ["10 USD / 5 EUR", "10 USD > 5 EUR", "25 USD/hr to EUR/min", "100 usd/kg in eur/kg"] {
+            let result = evaluate(query)
+            check(query + " uses rates", expected: "true", got: "\(result?.isCurrency == true && result?.isActionable == true)")
+        }
         expectErrorWithoutRates("25 USD/hr to EUR/hr", "Exchange rates unavailable — check your connection.")
         expectError("2 celsius * 3m", "Multiplication of these unit values is not supported.")
         expectDisplay("1 / 1kg", "1 kg^-1")
@@ -1618,7 +1622,10 @@ struct CalcTests {
         expectDisplay("max(12, 48", "48")
         expectExpression("max(12, 48", "max(12, 48)")
         expectDisplay("(1920 * 1080 +", "2,073,600")
-        expectExpression("(1920 * 1080 +", "(1920 × 1080)")
+        expectExpression("(1920 * 1080 +", "(1920 × 1080) +")
+        expectExpression("(10 + 5 +", "(10 + 5) +")
+        expectNil("1 + (2 + (3")
+        expectDisplay("(1 + (2 + 3", "6")
         expectDisplay("((2 + 3) * 4", "20")
         expectExpression("((2 + 3) * 4", "((2 + 3) × 4)")
         expectDisplay("((2 + 3) * (4 + 5", "45")
@@ -1629,13 +1636,13 @@ struct CalcTests {
         expectDisplay("(10kg + 500g", "10,500 g")
         expectExpression("(10kg + 500g", "(10 kg + 500 g)")
         expectDisplay("(10kg + 500g +", "10,500 g")
-        expectExpression("(10kg + 500g +", "(10 kg + 500 g)")
+        expectExpression("(10kg + 500g +", "(10 kg + 500 g) +")
         expectDisplay("(20 eur to usd", "21.74 USD")
         expectExpression("(20 eur to usd", "(20 EUR to USD)")
         expectDisplay("hypot(3m, 400cm", "5 m")
         expectExpression("hypot(3m, 400cm", "hypot(3 m, 400 cm)")
         expectDisplay("sqrt(144 +", "12")
-        expectExpression("sqrt(144 +", "sqrt(144)")
+        expectExpression("sqrt(144 +", "sqrt(144) +")
         expectDisplay("(5!", "120")
         expectDisplay("(-5 + 2", "-3")
         expectDisplay("(1920 * 1080 =", "2,073,600")
@@ -1691,6 +1698,16 @@ struct CalcTests {
         expectDisplayWithAnswer("_ *", "4", four)
         expectExpressionWithAnswer("_ *", "_ ×", four)
         expectDisplayWithAnswer("ans to hex", "0x4", four)
+        let regional = CalcEngine.evaluate(
+            "ans usd", now: clock.now, calendar: clock.calendar, rates: fx, region: "EUR", lastAnswer: four)
+        check("ans usd converts to regional currency", expected: "Euro", got: regional?.targetBadge ?? "nil")
+        for query in ["0x20000000000001", "0x20000000000001 to decimal"] {
+            expectCopy(query, "9007199254740993")
+            check(query + " avoids rounded ans", expected: "true", got: "\(evaluate(query)?.lastAnswer == nil)")
+        }
+        for text in ["0x20000000000001", "9007199254740993"] {
+            check(text + " history avoids rounded ans", expected: "true", got: "\(CalcEngine.answerValue(for: text) == nil)")
+        }
         expectDisplayWithAnswer("ans kg to lb", "8.818490487 lb", four)
         expectDisplayWithAnswer("what is ans + 5?", "9", four)
         expectDisplayWithAnswer("-ans", "-4", four)
@@ -1808,6 +1825,20 @@ struct CalcTests {
         // Trailing connector holds the default counterpart instead of flashing blank mid-typing
         expectDisplay("10km to", "6.213711922 mi")
         expectBadges("10km to", source: "Kilometers", target: "Miles")
+        expectDisplay("(5) in", "12.7 cm")
+        expectDisplay("(555) in", "1,409.7 cm")
+        expectBadges("sin (555) in", source: "Inches", target: "Centimeters")
+        expectDisplay("12 km to k", "7.456454307 mi")
+        expectDisplay("12 kg to k", "26.45547146 lb")
+        expectDisplay("10 kg to l", "22.04622622 lb")
+        expectDisplay("1 hr to m", "60 min")
+        expectDisplay("1 hr to mi", "60 min")
+        expectDisplay("1000 MB to g", "1 GB")
+        expectDisplay("1000 GB to m", "1,000,000 MB")
+        expectDisplay("1000 GB to t", "1 TB")
+        expectDisplay("1 L to m", "1,000 mL")
+        expectDisplay("1 L to g", "0.2641720524 gal")
+        expectDisplay("100 mph to km", "160.9344 km/h")
         expectDisplay("12 lb in", "5.44310844 kg")
         expectBadges("12 lb in", source: "Pounds", target: "Kilograms")
         expectDisplay("12 lb as", "5.44310844 kg")
@@ -1817,7 +1848,9 @@ struct CalcTests {
 
         // Incompatible or self-only targets never produce a wrong conversion
         expectError("5 km to kg", "Cannot convert Length to Weight.")
-        for query in ["5 km to k", "5 km to ki", "5 km to kilog", "12 lb in p", "100 km to p", "100 km to q"]
+        expectError("1kg to m", "Cannot convert Weight to Length.")
+        expectDisplay("5 km to k", "3.106855961 mi")
+        for query in ["5 km to ki", "5 km to kilog", "12 lb in p", "100 km to p", "100 km to q"]
         {
             expectNil(query)
         }

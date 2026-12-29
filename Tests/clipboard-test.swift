@@ -12,7 +12,9 @@ struct ClipboardTests {
         pinOrder()
         unpinRejoinsAsNewest()
         pasteLeavesPinsAlone()
+        staleItemsFollowTheLiveRow()
         pinsSurvivePruningAndTheWindow()
+        importedClipsExpireOutOfOrder()
         pinsLeadFilteredSearches()
         pinnedSlotResolutionUsesVisiblePins()
         landingSkipsThePins()
@@ -26,6 +28,7 @@ struct ClipboardTests {
         persistence()
         exportSeesPastTheMemoryWindow()
         importedImagesArriveOnce()
+        aRestoreReusesOnlyMatchingFiles()
         multiFileCopyMakesOneRowEach()
         batchTrimming()
         aFailedOpenKeepsTheHistory()
@@ -38,6 +41,9 @@ struct ClipboardTests {
         try richContentFollowsItsClip()
         try await repeatedImagesShareOneFile()
         try await theByteCapEvictsTheOldest()
+        try await aRestoreNeverEvictsNewerCopies()
+        unpinningMeetsTheCap()
+        await sessionOnlyImagesLeaveNoFile()
         referencedFilesOutliveTheirRows()
         filePathsAreNeverATextForm()
         fileEntriesAreFoundByNameAndFolder()
@@ -115,6 +121,34 @@ struct ClipboardTests {
         }
     }
 
+    /// An open menu acts on the copy it was built with, whatever became of the clip since.
+    static func staleItemsFollowTheLiveRow() {
+        withStore { store, dir in
+            for text in ["deleted", "draft", "newest"] { store.addText(text, sourceBundleID: nil) }
+            let (deleted, draft) = (item(store, "deleted"), item(store, "draft"))
+            var messages: [String] = []
+            store.onPersistenceFailure = { messages.append($0) }
+
+            store.remove(deleted)
+            store.promote(deleted)
+            store.togglePinned(deleted)
+            store.togglePinned(deleted.with(pinnedAt: Date()))
+            expect(texts(store) == ["newest", "draft"], "no stale action brings a deleted clip back")
+            expect(messages.isEmpty, "nor calls its absence a failure")
+
+            store.togglePinned(draft)
+            store.promote(draft)
+            expect(item(store, "draft").isPinned, "pasting a clip just pinned leaves it pinned")
+            _ = try? store.updateText("final", of: draft)
+            store.togglePinned(draft.with(pinnedAt: Date()))
+            expect(texts(store) == ["final", "newest"], "and unpinning one just edited keeps the edit")
+
+            let reopened = ClipboardStore(directory: dir)
+            reopened.load()
+            expect(reopened.items.map(\.id) == store.items.map(\.id), "SQLite agrees")
+        }
+    }
+
     /// Retention sweeps everything around a pin but never the pin itself.
     static func pinsSurvivePruningAndTheWindow() {
         withStore { store, dir in
@@ -140,6 +174,17 @@ struct ClipboardTests {
             expect(
                 Set(texts(reopened)) == ["ancient-pinned", "fresh"],
                 "a pin outlives retention across a relaunch")
+        }
+    }
+
+    /// A restore gives old clips the newest rowids, so they expire from the front of the list.
+    static func importedClipsExpireOutOfOrder() {
+        withStore { store, _ in
+            store.maxAge = 86_400
+            store.addText("recent", sourceBundleID: nil)
+            store.importEntries([entry("expired", at: Date().addingTimeInterval(-2 * 86_400))])
+            expect(count("items", in: store) == 1, "the expired row leaves the table")
+            expect(texts(store) == ["recent"], "and the list with it")
         }
     }
 
@@ -597,16 +642,56 @@ struct ClipboardTests {
             let images =
                 (try? FileManager.default.contentsOfDirectory(atPath: store.imagesDir.path)) ?? []
             expect(images == ["blob.png"], "and no second copy of the blob")
+        }
+    }
 
-            // Restoring after a database reset must reuse a blob that is already on disk.
-            let preExisting = store.imagesDir.appendingPathComponent("orphan.png")
-            let stagedOrphan = staging.appendingPathComponent("orphan.png")
-            try? Data("old-png".utf8).write(to: preExisting)
-            try? Data("new-png".utf8).write(to: stagedOrphan)
-            let orphanItem = ClipboardItem(imagePath: stagedOrphan.path, sourceBundleID: nil)
-            let restored = ClipboardStore.importStoredItems(
-                inDatabaseAt: store.dbURL, adoptingImagesInto: store.imagesDir, [orphanItem])
-            expect(restored == 1, "import restores an image whose blob already exists on disk")
+    /// A file already under a restored image's name is reused only when it holds that image.
+    static func aRestoreReusesOnlyMatchingFiles() {
+        withStore { store, dir in
+            let staging = dir.appendingPathComponent("staged", isDirectory: true)
+            try? FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+            @MainActor func restore(_ name: String) -> Int {
+                let blob = staging.appendingPathComponent(name)
+                try? Data("staged \(name)".utf8).write(to: blob)
+                chmod(blob.path, 0o644)
+                let inserted = ClipboardStore.importStoredItems(
+                    inDatabaseAt: store.dbURL, adoptingImagesInto: store.imagesDir,
+                    [ClipboardItem(imagePath: blob.path, sourceBundleID: nil)])
+                store.load()
+                return inserted
+            }
+            func bytes(_ url: URL) -> String? { try? String(contentsOf: url, encoding: .utf8) }
+            @MainActor func files() -> Int {
+                (try? FileManager.default.contentsOfDirectory(atPath: store.imagesDir.path))?.count ?? -1
+            }
+
+            let same = store.imagesDir.appendingPathComponent("same.png")
+            try? Data("staged same.png".utf8).write(to: same)
+            expect(restore("same.png") == 1 && files() == 1, "a matching file is reused")
+            expect(store.items.first?.imagePath == same.path, "under its own name")
+
+            let outside = dir.appendingPathComponent("outside.png")
+            try? Data("staged link.png".utf8).write(to: outside)
+            let link = store.imagesDir.appendingPathComponent("link.png")
+            try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+            for (name, left) in [("stale.png", "stale"), ("empty.png", ""), ("link.png", "staged link.png")] {
+                let taken = store.imagesDir.appendingPathComponent(name)
+                if name != "link.png" { try? Data(left.utf8).write(to: taken) }
+                let before = files()
+                expect(restore(name) == 1 && files() == before + 1, "\(name): the image gets its own file")
+                let restored = store.items.first.flatMap(store.imageURL) ?? taken
+                expect(restored != taken && bytes(restored) == "staged \(name)", "\(name): holding the backup's")
+                expect(store.items.first.map(store.ownsImage) == true, "\(name): which is ours to delete")
+                let mode = try? FileManager.default.attributesOfItem(atPath: restored.path)[.posixPermissions]
+                expect(mode as? Int == 0o600, "\(name): and only its owner can read")
+                expect(bytes(taken) == left, "\(name): while the file in the way is left alone")
+                expect(restore(name) == 0 && files() == before + 1, "\(name): a second restore adds nothing")
+            }
+            let target = try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)
+            expect(target == outside.path, "a link is neither followed nor replaced")
+
+            try? FileManager.default.removeItem(at: same)
+            expect(restore("same.png") == 0 && bytes(same) == "staged same.png", "a lost file comes back")
         }
     }
 
@@ -1020,6 +1105,9 @@ struct ClipboardTests {
             let reopened = ClipboardStore(directory: dir)
             reopened.load()
             expect(reopened.items.map(\.id) == store.items.map(\.id), "SQLite holds the same order")
+            reopened.addText("B\0tail", sourceBundleID: nil)
+            expect(reopened.items.count == 4, "and text past a NUL whole, so its repeat is found")
+            expect(reopened.items.first?.text == "B\0tail", "and leads")
         }
         withStore { store, _ in
             let start = Date().addingTimeInterval(-10_000)
@@ -1102,6 +1190,15 @@ struct ClipboardTests {
         expect(count("item_hash", in: store) == 0, "a hash goes with its row")
         await copy("one")
         expect(store.items.count == 1 && files().count == 1, "so a deleted image can be copied again")
+
+        let staged = directory.appendingPathComponent("restored.png")
+        try Data("backed up".utf8).write(to: staged)
+        _ = ClipboardStore.importStoredItems(
+            inDatabaseAt: store.dbURL, adoptingImagesInto: store.imagesDir,
+            [ClipboardItem(imagePath: staged.path, sourceBundleID: nil)])
+        store.load()
+        await copy("backed up")
+        expect(store.items.count == 2 && files().count == 2, "a restored image is repeated, not stored twice")
     }
 
     /// Only bytes Tinycast wrote count toward the cap, and only what holds them is evicted.
@@ -1155,8 +1252,68 @@ struct ClipboardTests {
         expect(store.items.map(\.id) == ids, "and SQLite agrees")
 
         store.togglePinned(store.items.first { $0.isPinned } ?? store.items[0])
-        store.addText("next", sourceBundleID: nil)
         expect(!store.items.contains { $0.imagePath == pinned.path }, "an unpinned image counts again")
+        expect(store.items.contains { $0.text == "rich" }, "and takes no older clip that still fits")
+    }
+
+    /// A restored clip has the newest rowid and an old date, and the date is what counts.
+    static func aRestoreNeverEvictsNewerCopies() async throws {
+        let directory = scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardStore(directory: directory)
+        store.maxStorageBytes = 10
+        await store.addImage(
+            Data("local 8b".utf8), sourceBundleID: nil, capture: store.captureGeneration)?.value
+        guard let local = store.items.first, let url = store.imageURL(for: local) else {
+            return fail("the local image is stored")
+        }
+        let staged = directory.appendingPathComponent("backup.png")
+        try Data("older 8b".utf8).write(to: staged)
+        let older = ClipboardItem(
+            imagePath: staged.path, createdAt: Date().addingTimeInterval(-3 * 86_400), sourceBundleID: nil)
+        let inserted = ClipboardStore.importStoredItems(
+            inDatabaseAt: store.dbURL, adoptingImagesInto: store.imagesDir, [older])
+        expect(inserted == 1, "the backup's image is restored")
+        store.load()
+        expect(store.items.map(\.id) == [local.id], "and is the one to go when both do not fit")
+        let restored = store.imagesDir.appendingPathComponent("backup.png").path
+        for _ in 0..<500 where exists(restored) { try await Task.sleep(for: .milliseconds(2)) }
+        expect(exists(url.path) && !exists(restored), "its file with it, and not the newer copy's")
+    }
+
+    static func unpinningMeetsTheCap() {
+        withStore { store, _ in
+            store.addText("pinned", sourceBundleID: nil, rtf: Data(count: 8))
+            store.togglePinned(item(store, "pinned"))
+            store.addText("loose", sourceBundleID: nil, rtf: Data(count: 8))
+            store.maxStorageBytes = 10
+            store.enforceLimits()
+            expect(texts(store) == ["pinned", "loose"], "a pin's bytes are exempt")
+            store.togglePinned(item(store, "pinned"))
+            expect(texts(store) == ["pinned"], "until it is unpinned, which evicts at once")
+            expect(count("item_rich", in: store) == 1, "on disk too")
+        }
+    }
+
+    /// Without a database nothing could name the file again, so it must never be written.
+    static func sessionOnlyImagesLeaveNoFile() async {
+        let directory = scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ClipboardStore(directory: directory)
+        var messages: [String] = []
+        store.onPersistenceFailure = { messages.append($0) }
+        store.close()
+        for name in ["one", "two"] {
+            await store.addImage(
+                Data(name.utf8), sourceBundleID: nil, capture: store.captureGeneration)?.value
+        }
+        let files = try? FileManager.default.contentsOfDirectory(atPath: store.imagesDir.path)
+        expect(files == [] && store.items.isEmpty, "an image copied without a database is not kept")
+        expect(messages.count == 1, "which is said once")
+        store.open()
+        await store.addImage(
+            Data("one".utf8), sourceBundleID: nil, capture: store.captureGeneration)?.value
+        expect(store.items.count == 1, "and images are kept again once it opens")
     }
 
     static func count(_ table: String, in store: ClipboardStore) -> Int {

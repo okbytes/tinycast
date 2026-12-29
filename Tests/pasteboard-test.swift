@@ -3,6 +3,8 @@
 // reader's own running Tinycast as a genuine copy.
 import AppKit
 import Carbon.HIToolbox
+import ImageIO
+import UniformTypeIdentifiers
 
 @main
 @MainActor
@@ -28,6 +30,7 @@ struct PasteboardTests {
         fileEntriesWriteBackAsFiles()
         aVanishedFileWritesNothing()
         await imagesWritePixelsAndPaths()
+        imagesAreJudgedByTheirOwnHeader()
         richTextCapture()
         formattingSurvivesTheRoundTrip()
         formattingIsKeptWholeOrNotAtAll()
@@ -443,6 +446,43 @@ struct PasteboardTests {
         expect(Paster.copyString("internal", to: pb), "marked text publishes")
         expect(ClipboardManager.volatileRoots(on: pb, copiedFrom: source, roots: []).isEmpty,
             "a normal path is kept")
+    }
+
+    /// A board can call a JPEG a PNG, and a small file can hold a very large bitmap.
+    static func imagesAreJudgedByTheirOwnHeader() {
+        func type(of data: Data?) -> String? {
+            data.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+                .flatMap { CGImageSourceGetType($0) as String? }
+        }
+        let png = encoded(.png, edge: 8, depth: 8)
+        expect(!png.isEmpty && ClipboardManager.storablePNG(from: png) == png, "a PNG is kept byte for byte")
+        let jpeg = encoded(.jpeg, edge: 8, depth: 8)
+        expect(type(of: jpeg) == UTType.jpeg.identifier, "a JPEG to offer as a PNG")
+        expect(type(of: ClipboardManager.storablePNG(from: jpeg)) == UTType.png.identifier, "is re-encoded")
+        expect(ClipboardManager.storablePNG(from: Data("not an image".utf8)) == nil, "anything else is refused")
+
+        let deep = encoded(.tiff, edge: 4096, depth: 16)
+        expect((1...ClipboardManager.maxImageBytes).contains(deep.count), "a 16-bit TIFF compresses well")
+        expect(ClipboardManager.storablePNG(from: deep) == nil, "but is refused for its 128 MiB of pixels")
+        let shallow = encoded(.tiff, edge: 4096, depth: 8)
+        expect(type(of: ClipboardManager.storablePNG(from: shallow)) == UTType.png.identifier, "8-bit fits")
+    }
+
+    /// A blank square, LZW-compressed where the format allows it.
+    static func encoded(_ type: UTType, edge: Int, depth: Int) -> Data {
+        let data = NSMutableData()
+        guard
+            let context = CGContext(
+                data: nil, width: edge, height: edge, bitsPerComponent: depth, bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                    | (depth == 16 ? CGBitmapInfo.byteOrder16Little.rawValue : 0)),
+            let image = context.makeImage(),
+            let destination = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil)
+        else { return Data() }
+        let options = [kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFCompression: 5]]
+        CGImageDestinationAddImage(destination, image, options as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? data as Data : Data()
     }
 
     static func richTextCapture() {

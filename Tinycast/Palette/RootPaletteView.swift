@@ -566,6 +566,7 @@ struct RootPaletteView: View {
         }
         switch event.specialKey {
         case .some(.carriageReturn), .some(.enter):
+            if isComposing { return false }
             let screen = screen
             let selection = selection(in: screen)
             if modifiers.contains([.command, .control]), screen.tertiary(at: selection) { return true }
@@ -581,7 +582,7 @@ struct RootPaletteView: View {
             activateMenuItem(menuSelection)
             return true
         case .some(.tab), .some(.backTab):
-            return true
+            return !isComposing
         default:
             break
         }
@@ -813,8 +814,10 @@ struct RootPaletteView: View {
         case .last:
             jumpMenu(toStart: false)
             return true
-        case .reorderPin:
-            return false
+        case .reorderPin(let delta):
+            guard vm.mode == .emoji else { return false }
+            _ = movePin(delta)
+            return true
         }
     }
 

@@ -89,6 +89,25 @@ struct CurrencyRateTests {
         precondition(!offline && store.refreshFailed && !store.isRefreshing && store.rates == latest)
         precondition(CurrencyRateStore(fileURL: file).rates == latest)
         try Data("bad cache".utf8).write(to: file)
-        precondition(CurrencyRateStore(fileURL: file).rates == nil)
+        let cold = Server([nil, nil, payload(today)])
+        let uncached = CurrencyRateStore(fileURL: file) { try await cold.download($0) }
+        precondition(uncached.rates == nil)
+        await uncached.refreshIfNeeded()
+        precondition(uncached.refreshFailed)
+        await uncached.refreshIfNeeded(at: .now.addingTimeInterval(29 * 60))
+        let attempts = await cold.requests.count
+        precondition(attempts == 2 && uncached.refreshFailed)
+        let manual = await uncached.refresh()
+        precondition(manual && !uncached.refreshFailed && uncached.rates != nil)
+
+        let expired = try CurrencyFeed.snapshot(payload(older), now: .now.addingTimeInterval(-2 * 86_400))
+        try JSONEncoder().encode(expired).write(to: file)
+        let retry = Server([nil, nil, payload(today)])
+        let cached = CurrencyRateStore(fileURL: file) { try await retry.download($0) }
+        await cached.refreshIfNeeded()
+        await cached.refreshIfNeeded(at: .now.addingTimeInterval(29 * 60))
+        precondition(cached.refreshFailed && cached.rates == expired)
+        await cached.refreshIfNeeded(at: .now.addingTimeInterval(30 * 60))
+        precondition(!cached.refreshFailed && cached.rates?.asOf == (try? format.parse(today)))
     }
 }

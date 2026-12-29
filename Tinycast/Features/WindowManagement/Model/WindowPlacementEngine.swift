@@ -218,15 +218,17 @@ enum WindowPlacementEngine {
 
     static func writePlan(from source: CGRect?, to target: CGRect, canvas: CGRect?) -> [Setter] {
         guard let source else { return fallback }
-        if source.approximatelyEquals(target, tolerance: tolerance) { return [] }
+        // The tolerance judges landings; applied to a size write, it leaves a seam between tiles.
+        let resizes = source.size != target.size
+        if !resizes, !originDrifted(source, from: target) { return [] }
         guard let canvas, canvas.contains(CGPoint(x: source.midX, y: source.midY)),
             canvas.contains(target)
         else { return fallback }
 
         let width = target.width - source.width
         let height = target.height - source.height
-        let move = originDrifted(source, from: target)
-        if abs(width) <= tolerance && abs(height) <= tolerance { return [.position] }
+        let move = source.origin != target.origin
+        if !resizes { return [.position] }
         if width >= 0, height >= 0,
             canvas.contains(CGRect(origin: target.origin, size: source.size))
         {
@@ -271,6 +273,11 @@ enum WindowPlacementEngine {
         }
     }
 
+    /// Where windows stop above a Dock that is always shown; empty when it takes no bottom space.
+    static func pinnedLines(on screen: Screen, inset: CGFloat) -> [DockLine] {
+        inset > tolerance ? [DockLine(screen: screen, inset: inset)] : []
+    }
+
     /// What happened to a frame we placed since we placed it.
     enum HeldFrameChange: Equatable, Sendable {
         case unchanged
@@ -286,10 +293,7 @@ enum WindowPlacementEngine {
     static func heldFrameChange(
         from held: CGRect, to current: CGRect, lines: [DockLine], tolerance: CGFloat
     ) -> HeldFrameChange {
-        let keepsHorizontal =
-            abs(current.minX - held.minX) <= tolerance
-            && abs(current.width - held.width) <= tolerance
-        guard keepsHorizontal else { return .other }
+        guard keepsHorizontal(held, current, tolerance: tolerance) else { return .other }
         let lift = held.maxY - current.maxY
         let topShift = held.minY - current.minY
         if abs(lift) <= tolerance && abs(topShift) <= tolerance { return .unchanged }
@@ -298,6 +302,22 @@ enum WindowPlacementEngine {
         else { return .other }
         // Full-height windows shrink from the bottom; shorter bottom-edge windows shift up.
         return topShift >= -tolerance && topShift <= lift + tolerance ? .dockShrink : .other
+    }
+
+    private static func keepsHorizontal(_ held: CGRect, _ current: CGRect, tolerance: CGFloat) -> Bool {
+        abs(current.minX - held.minX) <= tolerance && abs(current.width - held.width) <= tolerance
+    }
+
+    /// An animated Dock fit caught part-way: rising toward `line`, but not there yet.
+    static func isRising(
+        from held: CGRect, to current: CGRect, toward line: DockLine, tolerance: CGFloat
+    ) -> Bool {
+        let lift = held.maxY - current.maxY
+        let topShift = held.minY - current.minY
+        return keepsHorizontal(held, current, tolerance: tolerance)
+            && held.maxY <= line.bottom + tolerance && lift > tolerance
+            && current.maxY > line.y + tolerance
+            && topShift >= -tolerance && topShift <= lift + tolerance
     }
 
     /// True when a held mouse button sits on `current`, rather than on the Dock or another window.
@@ -508,13 +528,14 @@ extension WindowPlacementEngine {
                     guard let live = windows[id] else { continue }
                     let cleared = episodes[live.displayID]?.clearedAt
                     let stale = cleared.map { now - $0 > Self.freshness } ?? false
+                    let dragged = pointer.map { isPointerOnWindow($0, frame: live.frame) } ?? false
                     switch change(record, live: live, ignoreLine: stale && !record.shortened) {
                     case .other:
-                        release(id)
+                        if dragged || !isSettling(record, live: live) { release(id) }
                     case .unchanged:
                         records[id]?.shortened = false
                     case .dockShrink:
-                        if let pointer, isPointerOnWindow(pointer, frame: live.frame) {
+                        if dragged {
                             release(id)
                         } else {
                             records[id]?.shortened = true
@@ -580,6 +601,16 @@ extension WindowPlacementEngine {
             return heldFrameChange(
                 from: before.frame, to: live.frame, lines: ignoreLine ? [] : lines(on: live.displayID),
                 tolerance: tolerance)
+        }
+
+        /// Undecided rather than changed, while the Dock still holds the space being fitted to.
+        private func isSettling(_ record: Record, live: Window) -> Bool {
+            let before = record.before
+            guard before.pid == live.pid, before.displayID == live.displayID,
+                let episode = episodes[live.displayID], episode.clearedAt == nil,
+                let line = episode.lines.last
+            else { return false }
+            return isRising(from: before.frame, to: live.frame, toward: line, tolerance: tolerance)
         }
 
         func canRestore(_ id: CGWindowID, live: Window?) -> Bool {

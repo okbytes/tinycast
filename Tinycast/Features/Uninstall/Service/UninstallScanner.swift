@@ -35,10 +35,13 @@ enum UninstallScanner {
                     ownBundleID: Bundle.main.bundleIdentifier, ownBundleURL: Bundle.main.bundleURL)
             else { throw Failure.refused }
 
-            let bundlePath = target.bundleURL.standardizedFileURL.path
-            let bundle = row(
+            let bundleURL = target.bundleURL.standardizedFileURL
+            let bundlePath = bundleURL.path
+            guard let bundle = row(
                 path: bundlePath, evidence: .bundle, environment: environment,
-                displayName: target.bundleURL.deletingPathExtension().lastPathComponent)
+                displayName: target.bundleURL.deletingPathExtension().lastPathComponent),
+                bundle.isDirectory, let bundleIdentity = bundle.fileIdentity
+            else { throw Failure.refused }
 
             var buckets = [[UninstallCandidate]](repeating: [], count: roots.count)
             try await withThrowingTaskGroup(of: (Int, [UninstallCandidate]).self) { group in
@@ -58,7 +61,7 @@ enum UninstallScanner {
             }
 
             let gathered =
-                [bundle].compactMap { $0 } + buckets.flatMap { $0 }
+                [bundle] + buckets.flatMap { $0 }
                 + (try binRows(environment: environment, bundlePath: bundlePath))
 
             // One pass, in gathered order: a `Set` shared across tasks is what would race.
@@ -68,9 +71,9 @@ enum UninstallScanner {
             // Bundle pinned first; the rest by path, which is the order the list shows.
             let leftovers = candidates.filter { $0.evidence != .bundle }.sorted { $0.path < $1.path }
             let scannedTarget = UninstallTarget(
-                bundleURL: target.bundleURL, bundleID: target.bundleID,
+                bundleURL: bundleURL, bundleID: target.bundleID,
                 displayName: target.displayName, bundleName: target.bundleName,
-                fileIdentity: bundle?.fileIdentity ?? target.fileIdentity)
+                fileIdentity: bundleIdentity)
             return UninstallPlan(
                 target: scannedTarget,
                 candidates: candidates.filter { $0.evidence == .bundle } + leftovers,

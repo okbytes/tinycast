@@ -181,16 +181,19 @@ enum AXWindowAccess {
 
             func run(_ plan: [Engine.Setter], from source: CGRect) -> CGRect? {
                 var resized = false
+                var moved = false
                 for (index, setter) in plan.enumerated() {
                     switch setter {
                     case .size:
                         resized = size(target.size)
-                        if !resized && !(index == 0 && plan == Engine.fallback) { return nil }
+                        // Once the window has moved, nil would tell the caller nothing changed.
+                        if !resized && !moved && !(index == 0 && plan == Engine.fallback) { return nil }
                     case .position:
                         guard position(target.origin) else {
                             if resized { _ = size(source.size) }
                             return nil
                         }
+                        moved = true
                     }
                 }
                 return read()

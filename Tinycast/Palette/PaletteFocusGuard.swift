@@ -18,14 +18,14 @@ struct PaletteFocusGuard: Sendable, Equatable {
 
     private(set) var showGeneration = 0
     private var state: State = .idle
-    private var pendingResign = false
+    private var pendingVerification = false
 
     @discardableResult
     mutating func noteShow(at now: TimeInterval, frontmostPID: Int32?) -> Int {
         showGeneration &+= 1
         state = .awaitingCheck(
             generation: showGeneration, shownAt: now, frontmostPID: frontmostPID)
-        pendingResign = false
+        pendingVerification = false
         return showGeneration
     }
 
@@ -33,12 +33,12 @@ struct PaletteFocusGuard: Sendable, Equatable {
     mutating func noteHide() -> Int {
         showGeneration &+= 1
         state = .idle
-        pendingResign = false
+        pendingVerification = false
         return showGeneration
     }
 
     mutating func noteBecameKey() {
-        pendingResign = false
+        pendingVerification = false
         guard case .awaitingCheck(let generation, let shownAt, let pid) = state else { return }
         state = .settled(generation: generation, shownAt: shownAt, frontmostPID: pid)
     }
@@ -53,20 +53,25 @@ struct PaletteFocusGuard: Sendable, Equatable {
             return false
         case .awaitingCheck(_, _, let expectedPID):
             guard !Self.switchedApps(from: expectedPID, to: frontmostPID) else { return false }
-            pendingResign = true
+            pendingVerification = true
             return true
         case .settled(_, let shownAt, let expectedPID):
             guard now - shownAt < Self.blurGraceInterval,
                 !Self.switchedApps(from: expectedPID, to: frontmostPID)
             else { return false }
-            pendingResign = true
+            pendingVerification = true
             return true
         }
     }
 
-    /// Runs once on the turn after `show()`: retries focus at most once or drains a held blur.
+    func graceRemaining(at now: TimeInterval) -> TimeInterval? {
+        guard pendingVerification, case .settled(_, let shownAt, _) = state else { return nil }
+        return max(0, shownAt + Self.blurGraceInterval - now)
+    }
+
+    /// A blur can precede the initial check, so only drain it once the grace window ends.
     mutating func evaluateFocusCheck(
-        generation: Int, isVisible: Bool, isKey: Bool, frontmostPID: Int32?
+        generation: Int, isVisible: Bool, isKey: Bool, frontmostPID: Int32?, at now: TimeInterval
     ) -> Action {
         guard generation == showGeneration, isVisible else { return .none }
         switch state {
@@ -75,22 +80,22 @@ struct PaletteFocusGuard: Sendable, Equatable {
         case .awaitingCheck(let gen, let shownAt, let expectedPID):
             if isKey {
                 state = .settled(generation: gen, shownAt: shownAt, frontmostPID: expectedPID)
-                pendingResign = false
+                pendingVerification = false
                 return .none
             }
             if Self.switchedApps(from: expectedPID, to: frontmostPID) {
-                let shouldHide = pendingResign
                 state = .idle
-                pendingResign = false
-                return shouldHide ? .hideDeferred : .none
+                pendingVerification = false
+                return .hideDeferred
             }
             state = .settled(generation: gen, shownAt: shownAt, frontmostPID: expectedPID)
-            pendingResign = false
+            pendingVerification = true
             return .retryFocus
         case .settled:
-            let shouldHide = pendingResign && !isKey
-            pendingResign = false
-            return shouldHide ? .hideDeferred : .none
+            if isKey { pendingVerification = false }
+            guard graceRemaining(at: now) == 0 else { return .none }
+            pendingVerification = false
+            return .hideDeferred
         }
     }
 

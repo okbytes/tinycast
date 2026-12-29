@@ -24,7 +24,7 @@ enum AppPaths {
             .appending(path: "settings.json", directoryHint: .notDirectory)
     }
 
-    /// `~/.config/tinycast/commands/`, beside the settings file and suffixed the same way per channel.
+    /// Commands share the settings file's per-channel directory.
     static func commandFolder(
         bundleID: String = Bundle.main.bundleIdentifier ?? "com.tinycast.app"
     ) -> URL {
@@ -45,7 +45,9 @@ enum AppPaths {
         let url = FileManager.default
             .urls(for: directory, in: .userDomainMask)[0]
             .appendingPathComponent(bundleID, isDirectory: true)
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(
+            at: url, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         return url
     }
 }

@@ -50,6 +50,7 @@ struct EmojiSearchTests {
         for (query, glyph, maxRank) in [
             ("pray", "🙏", 5),
             (":+1:", "👍", 1),
+            (":thumbs_up:", "👍", 1),
             (":-1:", "👎", 1),
             (":rocket:", "🚀", 1),
             ("hand waving", "👋", 1),

@@ -26,7 +26,7 @@ enum CalcQuantity {
             else { return nil }
             return CalcResult(
                 expression: CalcFormatter.expression(query), sourceBadge: "Expression",
-                targetBadge: "Result", payload: .number(value.effective),
+                targetBadge: "Result", payload: .number(value.effective), isCurrency: parser.usedCurrencyRate,
                 lastAnswer: CalcValue(amount: value.effective, kind: .scalar))
         }
         if value.isBoolean {
@@ -35,10 +35,10 @@ enum CalcQuantity {
             return CalcResult(
                 expression: expressionText(split.expressionTokens), sourceBadge: "Expression",
                 targetBadge: "Boolean", payload: .value(display: text, copyText: text),
-                canChain: false)
+                canChain: false, isCurrency: parser.usedCurrencyRate)
         }
 
-        if parser.usedCurrency && !parser.usedCurrencyRate {
+        if parser.usedCurrency && !parser.hasCompoundCurrency {
             guard let rates else {
                 return CalcResult(
                     expression: query,
@@ -63,7 +63,7 @@ enum CalcQuantity {
                     expression: expressionText(split.expressionTokens),
                     sourceBadge: parser.operationCount == 0 ? unit.name : "Expression",
                     targetBadge: "Timespan", payload: .value(display: text, copyText: text),
-                    lastAnswer: CalcValue(amount: value.amount, kind: value.kind))
+                    isCurrency: parser.usedCurrencyRate, lastAnswer: CalcValue(amount: value.amount, kind: value.kind))
             }
             guard let output = parser.converted(value, to: targetName) else {
                 guard let message = parser.issue else { return nil }
@@ -80,7 +80,8 @@ enum CalcQuantity {
                 badge = "Expression"
             }
             return convertedResult(
-                output, expression: expressionText(split.expressionTokens), sourceBadge: badge)
+                output, expression: expressionText(split.expressionTokens), sourceBadge: badge,
+                isCurrency: parser.usedCurrencyRate)
         }
 
         let operatedOnLastAnswer = parser.usedLastAnswer && split.expressionTokens.count > 1
@@ -90,7 +91,7 @@ enum CalcQuantity {
             return CalcResult(
                 expression: expressionText(split.expressionTokens),
                 sourceBadge: "Expression", targetBadge: "Result",
-                payload: .number(value.effective),
+                payload: .number(value.effective), isCurrency: parser.usedCurrencyRate,
                 lastAnswer: CalcValue(amount: value.effective, kind: .scalar))
         case .unit(let unit):
             // A bare `50cm` auto-converts below; with an operator the typed units are kept.
@@ -106,9 +107,10 @@ enum CalcQuantity {
                 return nil
             }
             return measurementResult(
-                value.amount, unit: unit, expression: expressionText(split.expressionTokens))
+                value.amount, unit: unit, expression: expressionText(split.expressionTokens),
+                isCurrency: parser.usedCurrencyRate)
         case .currency(let definition):
-            guard parser.operationCount == 0 && !operatedOnLastAnswer else {
+            guard parser.operationCount == 0, !operatedOnLastAnswer || lastAnswer?.isCurrency == false else {
                 return currencyResult(
                     value.amount, definition: definition,
                     expression: expressionText(split.expressionTokens))
@@ -134,14 +136,15 @@ enum CalcQuantity {
     }
 
     private static func convertedResult(
-        _ value: CalcValue, expression: String, sourceBadge: String = "Expression"
+        _ value: CalcValue, expression: String, sourceBadge: String, isCurrency: Bool
     ) -> CalcResult? {
         switch value.kind {
         case .scalar:
             return nil
         case .unit(let unit):
             return measurementResult(
-                value.amount, unit: unit, expression: expression, sourceBadge: sourceBadge)
+                value.amount, unit: unit, expression: expression, sourceBadge: sourceBadge,
+                isCurrency: isCurrency)
         case .currency(let definition):
             return currencyResult(
                 value.amount, definition: definition, expression: expression,
@@ -150,12 +153,13 @@ enum CalcQuantity {
     }
 
     private static func measurementResult(
-        _ amount: Double, unit: UnitDef, expression: String, sourceBadge: String = "Expression"
+        _ amount: Double, unit: UnitDef, expression: String, sourceBadge: String = "Expression",
+        isCurrency: Bool
     ) -> CalcResult {
         CalcResult(
             expression: expression,
             sourceBadge: sourceBadge, targetBadge: unit.name,
-            payload: .measurement(amount, unit: unit),
+            payload: .measurement(amount, unit: unit), isCurrency: isCurrency,
             lastAnswer: CalcValue(amount: amount, kind: .unit(unit)))
     }
 

@@ -13,12 +13,12 @@ final class CurrencyRateStore {
     private static let retryInterval: TimeInterval = 30 * 60
 
     private(set) var rates: CurrencyRates?
-    private(set) var refreshFailed = false
+    private var lastFailedAt: Date?
+    var refreshFailed: Bool { lastFailedAt != nil && !isRefreshing }
     var isRefreshing: Bool { refreshTask != nil }
 
     private let fileURL: URL
     private let download: Download
-    @ObservationIgnored private var pump: Task<Void, Never>?
     private var refreshTask: Task<Bool, Never>?
 
     init(
@@ -34,42 +34,29 @@ final class CurrencyRateStore {
         rates = cached
     }
 
-    func start() {
-        pump?.cancel()
-        pump = Task { [weak self] in
-            while !Task.isCancelled, let delay = self?.nextRefresh {
-                if delay > 0 {
-                    try? await Task.sleep(for: .seconds(delay))
-                } else if await self?.refresh() == false {
-                    try? await Task.sleep(for: .seconds(Self.retryInterval))
-                }
-            }
-        }
+    func refreshIfNeeded(at now: Date = .now) async {
+        guard refreshDelay(at: now) == 0 else { return }
+        await refresh()
     }
 
-    /// Lazy refresh on currency demand, avoiding network traffic on cold launch.
-    func refreshIfNeeded() async {
-        guard nextRefresh == 0 else { return }
-        _ = await refresh()
-    }
-
-    private var nextRefresh: TimeInterval {
-        guard let rates, rates.asOf != nil else { return 0 }
-        let age = Date.now.timeIntervalSince(rates.fetchedAt)
-        return age < 0 ? 0 : max(0, Self.refreshInterval - age)
+    func refreshDelay(at now: Date = .now) -> TimeInterval {
+        let age = rates.map { now.timeIntervalSince($0.fetchedAt) } ?? -1
+        let freshness = rates?.asOf != nil && age >= 0 ? Self.refreshInterval - age : 0
+        let retry = lastFailedAt.map { Self.retryInterval - now.timeIntervalSince($0) } ?? 0
+        return max(0, freshness, retry)
     }
 
     @discardableResult
     func refresh() async -> Bool {
         if let refreshTask { return await refreshTask.value }
-        refreshFailed = false
         let task = Task {
             defer { refreshTask = nil }
             let snapshot = await Self.fetch(download, since: rates?.asOf, cache: fileURL)
             guard let snapshot else {
-                refreshFailed = true
+                lastFailedAt = .now
                 return false
             }
+            lastFailedAt = nil
             rates = snapshot
             return true
         }

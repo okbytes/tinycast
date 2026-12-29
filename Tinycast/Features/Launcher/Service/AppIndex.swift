@@ -226,7 +226,7 @@ final class AppIndex {
     /// Repeated renders for the same query reuse the ranking instead of re-matching every frame.
     @ObservationIgnored private var matchMemo = Memo<MatchKey, Results>()
     @ObservationIgnored private var resultsMemo = Memo<ResultsKey, Results>()
-    /// Bumped whenever `apps` changes, so both memos above name the entry set they were built from.
+    /// Both memos depend on the entries and their locale-specific title ranks.
     private var entriesRevision = 0
 
     private static let systemActionEntries: [AppEntry] = SystemActionCatalog.all
@@ -258,12 +258,20 @@ final class AppIndex {
     private let ranking: LauncherRankingStore
     private let aliases: AliasStore
     private var settings: AppSettings?
-    /// Fired after every scan, even an unchanged one: LaunchServices can trail a deletion by seconds.
+    /// Fires even for unchanged scans because LaunchServices can lag behind deletions.
     @ObservationIgnored var onScan: (() -> Void)?
+    @ObservationIgnored private var localeObserver: NotificationToken?
 
     init(ranking: LauncherRankingStore, aliases: AliasStore) {
         self.ranking = ranking
         self.aliases = aliases
+        let center = NotificationCenter.default
+        let token = center.addObserver(
+            forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rebuildTitleRanks() }
+        }
+        localeObserver = NotificationToken(token, center: center)
     }
 
     /// The always-relevant built-ins, plus whatever a disabled feature has not hidden.
@@ -350,10 +358,9 @@ final class AppIndex {
         onScan?()
     }
 
-    /// A summon's refresh: a scan that ended within `rescanInterval` stands, so a burst of reopens
-    /// costs one scan rather than one each. Scope edits and uninstalls still call `refresh()`.
+    /// A burst of reopens shares a scan. Scope edits and uninstalls still force a refresh.
     func refreshIfStale() async {
-        // A scan in flight is as fresh as one just ended; asking again would only queue a trailing one.
+        // Asking again mid-scan would queue a redundant follow-up.
         guard !isRefreshing else { return }
         if let lastScanEnded, ContinuousClock.now - lastScanEnded < Self.rescanInterval { return }
         await refresh()
@@ -469,11 +476,15 @@ final class AppIndex {
                     + commandEntries)
         guard updated != apps else { return }
         apps = updated
-        titleRanks = Self.computeTitleRanks(for: updated)
-        entriesRevision &+= 1
+        rebuildTitleRanks()
     }
 
     @ObservationIgnored private var titleRanks: [String: Int] = [:]
+
+    private func rebuildTitleRanks() {
+        titleRanks = Self.computeTitleRanks(for: apps)
+        entriesRevision &+= 1
+    }
 
     /// Assigns equal ranks to titles that compare `.orderedSame` under `localizedStandardCompare`.
     private static func computeTitleRanks(for entries: [AppEntry]) -> [String: Int] {

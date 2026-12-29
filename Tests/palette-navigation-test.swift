@@ -251,25 +251,51 @@ struct PaletteNavigationTests {
             "switching to another app is never suppressed")
         expect(
             guardState.evaluateFocusCheck(
-                generation: first, isVisible: true, isKey: false, frontmostPID: 42) == .retryFocus,
+                generation: first, isVisible: true, isKey: false, frontmostPID: 42, at: 10.01) == .retryFocus,
             "missed initial key focus retries once")
         expect(
             guardState.evaluateFocusCheck(
-                generation: first, isVisible: true, isKey: false, frontmostPID: 42) == .none,
-            "retry happens at most once per show")
+                generation: first, isVisible: true, isKey: false, frontmostPID: 42, at: 10.18) == .hideDeferred,
+            "a failed retry dismisses at grace end")
+        let settled = guardState.noteShow(at: 10.0, frontmostPID: 42)
+        guardState.noteBecameKey()
+        expect(
+            guardState.evaluateFocusCheck(
+                generation: settled, isVisible: true, isKey: true, frontmostPID: 42, at: 10.01) == .none,
+            "the initial check passes while key")
         expect(
             guardState.shouldSuppressResignKey(
                 at: 10.10, mouseButtonsDown: false, frontmostPID: 42),
             "blur inside the 180 ms grace window is suppressed")
+        let remaining = guardState.graceRemaining(at: 10.10)
+        expect(remaining.map { abs($0 - 0.08) < 0.0001 } == true, "a late blur waits only the remaining grace")
+        expect(
+            guardState.evaluateFocusCheck(
+                generation: settled, isVisible: true, isKey: false, frontmostPID: 42, at: 10.11) == .none,
+            "an early check cannot drain a held blur")
+        expect(
+            guardState.evaluateFocusCheck(
+                generation: settled, isVisible: true, isKey: false, frontmostPID: 42, at: 10.18) == .hideDeferred,
+            "a blur after the initial check drains at grace end")
         expect(
             !guardState.shouldSuppressResignKey(
                 at: 10.25, mouseButtonsDown: false, frontmostPID: 42),
             "blur after the grace window dismisses normally")
+        let recovered = guardState.noteShow(at: 10.5, frontmostPID: 42)
+        _ = guardState.evaluateFocusCheck(
+            generation: recovered, isVisible: true, isKey: false, frontmostPID: 42, at: 10.51)
+        guardState.noteBecameKey()
+        expect(guardState.graceRemaining(at: 10.52) == nil, "key return cancels retry verification")
+        let missed = guardState.noteShow(at: 11, frontmostPID: 42)
+        expect(
+            guardState.evaluateFocusCheck(
+                generation: missed, isVisible: true, isKey: false, frontmostPID: 99, at: 11.01) == .hideDeferred,
+            "an app switch dismisses even if the palette never became key")
         let hidden = guardState.noteHide()
         expect(hidden != first, "hiding advances the show generation")
         expect(
             guardState.evaluateFocusCheck(
-                generation: first, isVisible: true, isKey: false, frontmostPID: 42) == .none,
+                generation: first, isVisible: true, isKey: false, frontmostPID: 42, at: 12) == .none,
             "stale focus checks from an earlier summon are ignored")
     }
 }

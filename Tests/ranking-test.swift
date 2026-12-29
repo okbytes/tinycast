@@ -3,9 +3,10 @@ import Foundation
 @main
 struct RankingTest {
     @MainActor
-    static func main() async {
-        let fileURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("tinycast-ranking-\(UUID().uuidString).json")
+    static func main() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tinycast-ranking-\(UUID().uuidString)", isDirectory: true)
+        let fileURL = folder.appending(path: "ranking.json")
 
         var clock = Date(timeIntervalSince1970: 2_000_000_000)
         let store = LauncherRankingStore(fileURL: fileURL) { clock }
@@ -86,6 +87,10 @@ struct RankingTest {
 
         await store.flush()
         let reloaded = LauncherRankingStore(fileURL: fileURL) { clock }
+        let folderAttributes = try FileManager.default.attributesOfItem(atPath: folder.path)
+        let fileAttributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+        check("a new storage directory is private", folderAttributes[.posixPermissions] as? Int == 0o700)
+        check("a published ranking is private", fileAttributes[.posixPermissions] as? Int == 0o600)
         check("a visit survives a relaunch", reloaded.visits[slack] == store.visits[slack])
         check("an entry whose score has floored is pruned on load", !reloaded.hasRanking(for: safari))
         check("…the live one stays", reloaded.hasRanking(for: slack))
@@ -111,15 +116,73 @@ struct RankingTest {
 
         await store.flush()
 
+        let visit = LauncherVisit(anchor: clock + day, openedAt: clock, searchTerms: ["term"])
+        store.replace(Dictionary(uniqueKeysWithValues: (0..<20_000).map { ("item-\($0)", visit) }))
+        try await Task.sleep(for: .milliseconds(1))
+        store.resetAll()
+        store.flushForTermination()
+        let empty = Data("{}".utf8)
+        check("the termination flush writes the reset immediately", (try? Data(contentsOf: fileURL)) == empty)
+        try await Task.sleep(for: .milliseconds(800))
+        check("an earlier large save cannot undo the reset", (try? Data(contentsOf: fileURL)) == empty)
+
+        let retryURL = folder.appending(path: "retry.json")
+        let retry = LauncherRankingStore(fileURL: retryURL) { clock }
+        try FileManager.default.createDirectory(at: retryURL, withIntermediateDirectories: false)
+        var failed = false
+        retry.onPersistenceFailure = { failed = true }
+        retry.visit(itemKey: "retry", query: nil)
+        retry.flushForTermination()
+        check("a failed termination save is reported", failed)
+        try FileManager.default.removeItem(at: retryURL)
+        retry.flushForTermination()
+        let retried = LauncherRankingStore(fileURL: retryURL) { clock }
+        check("a failed termination save remains dirty", retried.hasRanking(for: "retry"))
+
         // Damaged JSON is quarantined instead of silently overwritten on next visit.
         let truncated = Data("{\"kept\":".utf8)
-        try? truncated.write(to: fileURL)
+        try truncated.write(to: fileURL)
         let damagedStore = LauncherRankingStore(fileURL: fileURL) { clock }
         check("damaged ranking starts empty", damagedStore.isEmpty)
         let damagedURL = URL(fileURLWithPath: fileURL.path + ".damaged")
         check(
             "damaged bytes are preserved beside the file",
             (try? Data(contentsOf: damagedURL)) == truncated)
+
+        let second = Data("another broken document".utf8)
+        try second.write(to: fileURL)
+        let recovery = JSONFile<[String: LauncherVisit]>(url: fileURL)
+        _ = recovery.load()
+        let numbered = folder.appending(path: "ranking.json.damaged-1")
+        check("a previous recovery file survives a second quarantine", (try? Data(contentsOf: damagedURL)) == truncated)
+        check("new damaged bytes get a fresh recovery name", (try? Data(contentsOf: numbered)) == second)
+        let directoryURL = folder.appending(path: "other.json.damaged", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: false)
+        let marker = directoryURL.appending(path: "keep")
+        try second.write(to: marker)
+        let other = folder.appending(path: "other.json")
+        try truncated.write(to: other)
+        _ = LauncherRankingStore(fileURL: other)
+        check("a populated recovery directory stays intact", (try? Data(contentsOf: marker)) == second)
+        let sibling = folder.appending(path: "other.json.damaged-1")
+        check("quarantine skips an occupied directory", (try? Data(contentsOf: sibling)) == truncated)
+
+        try truncated.write(to: fileURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        let protected = LauncherRankingStore(fileURL: fileURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        protected.visit(itemKey: "later", query: nil)
+        protected.flushForTermination()
+        await protected.flush()
+        check("a failed quarantine blocks later writes", (try? Data(contentsOf: fileURL)) == truncated)
+
+        let link = folder.appending(path: "link.json")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder.appending(path: "missing"))
+        let linked = LauncherRankingStore(fileURL: link)
+        linked.visit(itemKey: "later", query: nil)
+        linked.flushForTermination()
+        await linked.flush()
+        check("a dangling link stays intact", (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil)
 
         // Unreadable JSON must never be overwritten during the session.
         let validBytes = Data("{\"keep\":true}".utf8)
@@ -136,8 +199,7 @@ struct RankingTest {
             "unreadable ranking file stays intact on disk",
             (try? Data(contentsOf: fileURL)) == validBytes)
 
-        try? FileManager.default.removeItem(at: fileURL)
-        try? FileManager.default.removeItem(at: damagedURL)
+        try FileManager.default.removeItem(at: folder)
 
         print(failures == 0 ? "\nALL PASSED" : "\n\(failures) FAILED")
         exit(failures == 0 ? 0 : 1)

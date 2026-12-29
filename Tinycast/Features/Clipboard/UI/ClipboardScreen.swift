@@ -129,15 +129,7 @@ struct ClipboardScreen: PaletteScreen {
                     old, new in
                     follow(from: old, to: new)
                 }
-                .onAppear(perform: nameSources)
         )
-    }
-
-    /// Lets `from:` match the name an app is listed under, which the store cannot look up.
-    private func nameSources() {
-        store.appName = { [weak appIndex = core.appIndex] bundleID in
-            appIndex?.apps.first { $0.kind == .application && $0.bundleID == bundleID }?.name
-        }
     }
 
     @ViewBuilder

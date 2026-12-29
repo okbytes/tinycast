@@ -43,6 +43,7 @@ enum CalcMemo {
 /// The inline answer card above the app results; selectable like a row, Enter copies.
 struct CalculatorCard: View {
     @Environment(AppCore.self) private var core
+    @Environment(CurrencyRateStore.self) private var currencyRates
     let result: CalcResult
     let selected: Bool
     let onActivate: () -> Void
@@ -66,10 +67,16 @@ struct CalculatorCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             case .error(let message):
                 HStack(spacing: Theme.Spacing.md) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .symbolRenderingMode(.hierarchical)
-                    Text(message)
-                        .lineLimit(1)
+                    if result.isCurrency, currencyRates.rates == nil,
+                        currencyRates.isRefreshing || !currencyRates.refreshFailed
+                    {
+                        Text("Loading exchange rates…")
+                    } else {
+                        Image(systemName: "exclamationmark.triangle")
+                            .symbolRenderingMode(.hierarchical)
+                        Text(message)
+                            .lineLimit(1)
+                    }
                 }
                 .font(.body)
                 .foregroundStyle(.secondary)
@@ -88,6 +95,7 @@ struct CalculatorCard: View {
 }
 
 private struct RatesFreshness: View {
+    @Environment(PaletteState.self) private var palette
     @Environment(CurrencyRateStore.self) private var currencyRates
 
     private static let formatter: DateFormatter = {
@@ -124,7 +132,12 @@ private struct RatesFreshness: View {
         .lineLimit(1)
         .padding(.trailing, Theme.Spacing.xl)
         .padding(.bottom, Theme.Spacing.sm)
-        .task { await currencyRates.refreshIfNeeded() }
+        .task(id: palette.isVisible) {
+            while palette.isVisible && !Task.isCancelled {
+                await currencyRates.refreshIfNeeded()
+                try? await Task.sleep(for: .seconds(currencyRates.refreshDelay()))
+            }
+        }
     }
 }
 

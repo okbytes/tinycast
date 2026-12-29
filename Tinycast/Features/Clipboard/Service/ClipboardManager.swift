@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import OSLog
+import UniformTypeIdentifiers
 
 @MainActor
 final class ClipboardManager {
@@ -20,9 +21,9 @@ final class ClipboardManager {
     ]
     private static let sensitivePrefixes = ["com.agilebits.onepassword.", "com.lastpass."]
 
-    /// Encoded PNG/TIFF cap; TIFFs also check decoded RGBA size since capture re-encodes them.
+    /// Encoded cap, as copied and as stored; what has to be re-encoded is capped decoded as well.
     nonisolated static let maxImageBytes = 32 * 1024 * 1024
-    nonisolated static let maxTIFFDecodedBytes = 64 * 1024 * 1024
+    nonisolated static let maxDecodedBytes = 64 * 1024 * 1024
     nonisolated static let maxImageEdge = 8192
     /// UTF-8 spends at most three bytes on a UTF-16 unit, so more than this can never fit.
     private static let maxTextBytes = ClipboardStore.maxTextLength * 3
@@ -184,7 +185,7 @@ final class ClipboardManager {
 
         if let type = pb.availableType(from: [.png, .tiff]), let data = pb.data(forType: type) {
             guard pb.changeCount == changeCount else { return }
-            captureImage(data, isPNG: type == .png, sourceBundleID: sourceBundleID)
+            captureImage(data, sourceBundleID: sourceBundleID)
             return
         }
 
@@ -223,7 +224,7 @@ final class ClipboardManager {
 
     private static func isBlank(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
 
-    private func captureImage(_ data: Data, isPNG: Bool, sourceBundleID: String?) {
+    private func captureImage(_ data: Data, sourceBundleID: String?) {
         let store = store
         let capture = store.captureGeneration
         let previous = imageCapture
@@ -232,21 +233,16 @@ final class ClipboardManager {
             // In turn, so a run of copies keeps its order and only ever decodes one bitmap.
             await previous?.value
             guard !Task.isCancelled else { return }
-            guard Self.admitsImage(data, isPNG: isPNG) else {
+            guard let png = autoreleasepool(invoking: { Self.storablePNG(from: data) }) else {
                 Self.logger.notice("Skipped an oversized or unreadable image, \(data.count) bytes")
                 return
             }
-            let png: Data? = autoreleasepool {
-                if isPNG { return data }
-                return NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
-            }
-            guard let png else { return }
             await store.addImage(png, sourceBundleID: sourceBundleID, capture: capture)?.value
         }
     }
 
-    /// Answers from the header so unreadable or oversized images fail before any pixel decode.
-    nonisolated static func admitsImage(_ data: Data, isPNG: Bool = false) -> Bool {
+    /// The type is the data's own, not the one offered; the header refuses before any decode.
+    nonisolated static func storablePNG(from data: Data) -> Data? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard data.count <= maxImageBytes,
             let source = CGImageSourceCreateWithData(data as CFData, options),
@@ -255,8 +251,15 @@ final class ClipboardManager {
             let width = properties[kCGImagePropertyPixelWidth] as? Int,
             let height = properties[kCGImagePropertyPixelHeight] as? Int,
             (1...maxImageEdge).contains(width), (1...maxImageEdge).contains(height)
-        else { return false }
-        return isPNG || width * height * 4 <= maxTIFFDecodedBytes
+        else { return nil }
+        if CGImageSourceGetType(source) as String? == UTType.png.identifier { return data }
+        let depth = properties[kCGImagePropertyDepth] as? Int ?? 8
+        let pixelBytes = 4 * max(1, (depth + 7) / 8)
+        guard width * height * pixelBytes <= maxDecodedBytes,
+            let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]),
+            png.count <= maxImageBytes
+        else { return nil }
+        return png
     }
 
     private static func richText(on board: NSPasteboard) -> String? {

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// One entry's usage: a decaying score, and the terms it was last opened by.
 struct LauncherVisit: Codable, Hashable, Sendable {
@@ -32,6 +33,8 @@ final class LauncherRankingStore {
     private nonisolated static let exponentCeiling = 709.78
     /// Caps pasted input, so one visit cannot store a paragraph as a term.
     private static let queryLimit = 64
+    private nonisolated static let logger = Logger(
+        subsystem: "com.tinycast.app", category: "launcher-ranking")
 
     private let file: JSONFile<[String: LauncherVisit]>
     private let now: () -> Date
@@ -44,8 +47,10 @@ final class LauncherRankingStore {
     /// Part of `AppIndex`'s cache key, invalidating a result after a visit or a reset.
     private(set) var revision = 0
 
-    /// The in-flight persist, awaited by the next one so a burst can't land out of order.
-    @ObservationIgnored private var writeTask: Task<Void, Never>?
+    /// Serializes background and quit-time writes so an older snapshot can never land last.
+    @ObservationIgnored private let persistQueue = DispatchQueue(
+        label: "com.tinycast.launcher-ranking.persist", qos: .utility)
+    @ObservationIgnored private var pendingWrite: DispatchWorkItem?
 
     init(fileURL: URL? = nil, now: @escaping () -> Date = Date.init) {
         let resolved = fileURL ?? Self.defaultFileURL()
@@ -66,16 +71,32 @@ final class LauncherRankingStore {
 
     /// Awaits the pending persist. The launcher never needs it; reading the file back does.
     func flush() async {
-        await writeTask?.value
+        await withCheckedContinuation { continuation in
+            persistQueue.async {
+                DispatchQueue.main.async {
+                    continuation.resume()
+                }
+            }
+        }
     }
 
     /// Synchronous save on app termination so the latest launches are never dropped on quit.
     func flushForTermination() {
         guard dirty, !writeProtected else { return }
-        writeTask?.cancel()
-        writeTask = nil
-        dirty = false
-        try? file.save(visits)
+        let snapshot = visits
+        let file = file
+        pendingWrite?.cancel()
+        pendingWrite = nil
+        do {
+            try persistQueue.sync {
+                try file.save(snapshot)
+            }
+            dirty = false
+        } catch {
+            Self.logger.error(
+                "Termination ranking save failed: \(error.localizedDescription, privacy: .public)")
+            onPersistenceFailure?()
+        }
     }
 
     /// `query` is nil when the text was no search for the entry, like a category word.
@@ -167,24 +188,32 @@ final class LauncherRankingStore {
             return
         }
         dirty = true
-        // Off-main: this lands on ↵, in front of the launch. Chained, so writes stay ordered.
         let snapshot = visits
         let file = file
-        let previous = writeTask
-        let currentRevision = revision
-        writeTask = Task.detached(priority: .utility) {
-            await previous?.value
-            guard !Task.isCancelled else { return }
+        let saveRevision = revision
+        pendingWrite?.cancel()
+        let work = DispatchWorkItem { @Sendable [weak self] in
+            let succeeded: Bool
             do {
                 try file.save(snapshot)
-                await MainActor.run { [weak self] in
-                    guard let self, self.revision == currentRevision else { return }
-                    self.dirty = false
-                }
+                succeeded = true
             } catch {
-                await MainActor.run { [weak self] in self?.onPersistenceFailure?() }
+                Self.logger.error(
+                    "Ranking save failed: \(error.localizedDescription, privacy: .public)")
+                succeeded = false
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.revision == saveRevision, self.pendingWrite != nil else { return }
+                self.pendingWrite = nil
+                if succeeded {
+                    self.dirty = false
+                } else {
+                    self.onPersistenceFailure?()
+                }
             }
         }
+        pendingWrite = work
+        persistQueue.async(execute: work)
     }
 
     /// Application Support, not Caches: relearning a ranking takes the user weeks of use.
@@ -193,7 +222,9 @@ final class LauncherRankingStore {
         let base = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(bundleID, isDirectory: true)
-        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(
+            at: base, withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         return base.appendingPathComponent("launcher-ranking.json")
     }
 }

@@ -16,7 +16,8 @@ struct SettingsFileTest {
         try await testRepository()
         try testCommit()
         try testReplace()
-        try testUnreadable()
+        try await testUnreadable()
+        try await testConcurrentEdits()
         try await testSymlink()
         testPaths()
 
@@ -294,6 +295,10 @@ struct SettingsFileTest {
         try await Task.sleep(for: .milliseconds(50))
         synced.flush()
         check("flush writes a pending change at once", contents(of: url).contains(#""ABC""#))
+
+        fixture.name = "Immediate"
+        synced.flush()
+        check("a same-turn quit also flushes", contents(of: url).contains(#""Immediate""#))
     }
 
     private static func testCommit() throws {
@@ -329,19 +334,86 @@ struct SettingsFileTest {
             contents(of: url).contains(#""popToRootSeconds": 0"#))
     }
 
-    private static func testUnreadable() throws {
+    private static func testUnreadable() async throws {
         let folder = scratchFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appending(path: "settings.json")
         try write("{}", to: url)
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path)
-        let repository = SettingsFileRepository(fileURL: url, bindings: bindings(Fixture()))
+        let fixture = Fixture()
+        let repository = SettingsFileRepository(fileURL: url, bindings: bindings(fixture))
         var reported: [[SettingsFileIssue]] = []
         repository.onIssues = { reported.append($0) }
         repository.start(importing: true)
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
         check("a file that can't be read is reported", reported == [[.unreadable]])
-        check("and never replaced", contents(of: url) == "{}")
+        fixture.seconds = 30
+        try await Task.sleep(for: .milliseconds(50))
+        repository.flush()
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        check("a local edit after a failed import leaves the file intact", contents(of: url) == "{}")
+
+        let target = folder.appending(path: "dotfiles.json")
+        let link = folder.appending(path: "link.json")
+        try write("{}", to: target)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let second = Fixture()
+        let synced = SettingsFileRepository(fileURL: link, bindings: bindings(second))
+        var issues: [SettingsFileIssue] = []
+        synced.onIssues = { issues += $0 }
+        synced.start(importing: true)
+        second.seconds = 15
+        try await Task.sleep(for: .milliseconds(50))
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: target.path)
+        synced.flush()
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+        check("a save-time read failure is reported", issues.contains(.unreadable))
+        check("a save-time read failure protects the dotfile", contents(of: target) == "{}")
+
+        try FileManager.default.removeItem(at: target)
+        let third = Fixture()
+        let dangling = SettingsFileRepository(fileURL: link, bindings: bindings(third))
+        var broken: [SettingsFileIssue] = []
+        dangling.onIssues = { broken += $0 }
+        dangling.start(importing: true)
+        third.seconds = 60
+        try await Task.sleep(for: .milliseconds(50))
+        dangling.flush()
+        check("a dangling link is reported", broken.contains(.unreadable))
+        check("a dangling link survives", (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil)
+        check("its absent target stays absent", !FileManager.default.fileExists(atPath: target.path))
+    }
+
+    private static func testConcurrentEdits() async throws {
+        let folder = scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "settings.json")
+        let fixture = Fixture()
+        let repository = SettingsFileRepository(fileURL: url, bindings: bindings(fixture))
+        repository.start(importing: true)
+        fixture.shows = false
+        try await Task.sleep(for: .milliseconds(50))
+        try write(#"{"general":{"showInMenuBar":true,"popToRootSeconds":30}}"#, to: url)
+        repository.flush()
+        check("flush keeps the edited toggle and imports a sibling", !fixture.shows && fixture.seconds == 30)
+        let saved = try SettingsFileFormat.parse(Data(contentsOf: url))
+        check("flush saves both edits", saved.values[.showInMenuBar] == false && saved.values[.popToRootTimeout] == 30)
+
+        fixture.seconds = 45
+        try write(#"{"general":{"showInMenuBar":true,"popToRootSeconds":30}}"#, to: url)
+        await settle { contents(of: url).contains(#""popToRootSeconds": 45"#) }
+        check("a monitor reload preserves a pending edit", fixture.shows && fixture.seconds == 45)
+        let monitored = try SettingsFileFormat.parse(Data(contentsOf: url))
+        check("the merged result reaches disk", monitored.values[.popToRootTimeout] == 45)
+
+        try write("{", to: url)
+        fixture.seconds = 60
+        repository.flush()
+        check("an invalid external edit remains intact", contents(of: url) == "{")
+        try write(#"{"general":{"showInMenuBar":false,"popToRootSeconds":45}}"#, to: url)
+        await settle(within: .seconds(2)) { contents(of: url).contains(#""popToRootSeconds": 60"#) }
+        check("a readable file resumes sync with the pending edit", !fixture.shows && fixture.seconds == 60)
+        check("the recovered file receives the pending edit", contents(of: url).contains(#""popToRootSeconds": 60"#))
+        withExtendedLifetime(repository) {}
     }
 
     private static func testSymlink() async throws {

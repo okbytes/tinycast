@@ -14,7 +14,8 @@ final class CameraCoordinator {
     @ObservationIgnored private unowned let core: AppCore
     @ObservationIgnored private var panel: CameraPanel?
     /// Held across the camera warm-up too, so a chord repeating into it cannot stack panels.
-    @ObservationIgnored private var opening = false
+    @ObservationIgnored private var opening: UUID?
+    @ObservationIgnored private var takingPhoto = false
 
     init(core: AppCore) {
         self.core = core
@@ -27,35 +28,52 @@ final class CameraCoordinator {
             panel.makeKey()
             return
         }
-        guard !opening else { return }
-        opening = true
-        defer { opening = false }
-        feed = await session.start()
+        guard opening == nil else { return }
+        let request = UUID()
+        opening = request
+        let started = await session.start()
+        guard opening == request else { return }
+        opening = nil
+        guard !Task.isCancelled else {
+            session.stop()
+            return
+        }
+        feed = started
         canSwitchCamera = session.hasMultipleDevices
         present()
     }
 
     func close() {
+        if opening != nil {
+            opening = nil
+            session.stop()
+            return
+        }
         guard let closing = panel else { return }
         panel = nil
+        takingPhoto = false
         closing.onAction = nil
         // The camera goes with the panel, not before it: tearing it down mid-fade blanks the feed.
         closing.fadeOut(duration: Theme.Duration.exit) { [weak self] in
             // Unless a panel raised inside the fade already owns the camera.
-            guard let self, !opening, panel == nil else { return }
+            guard let self, opening == nil, panel == nil else { return }
             session.stop()
+            feed = .noCamera
         }
     }
 
     func switchCamera() {
-        Task { await session.switchToNextDevice() }
+        guard panel != nil, !takingPhoto else { return }
+        session.switchToNextDevice()
     }
 
     /// The panel goes with the shot: the command is done, and the camera light goes out with it.
     func takePhoto() {
-        guard case .live = feed, let shooting = panel else { return }
+        guard case .live = feed, let shooting = panel, !takingPhoto else { return }
+        takingPhoto = true
         let mirrored = mirrored
         Task {
+            guard panel === shooting else { return }
             let png = await session.capturePhoto(mirrored: mirrored)
             guard panel === shooting else { return }
             close()

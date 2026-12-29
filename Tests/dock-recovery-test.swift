@@ -13,6 +13,8 @@ struct DockRecoveryTests {
         testDockEvidence()
         testLateRefits()
         testConstrainedCenter()
+        testPinnedDock()
+        testAnimatedRefit()
 
         for status: AXError in [.cannotComplete, .failure] {
             let transient = Failure(attribute: "AXWindows", status: status)
@@ -213,5 +215,73 @@ struct DockRecoveryTests {
             from: display.frame, canResize: true, dockLines: { lines },
             position: { origins.append($0); return true }, size: { _ in true }, read: { shifted })
         precondition(placed == shifted && origins == [quarter.origin, CGPoint(x: 6, y: 495)])
+
+        let hanging = CGRect(x: -300, y: 30, width: 960, height: 1050)
+        var restored = hanging
+        restored.size.height -= 60
+        let recovered = AXWindowAccess.FrameWrite(target: hanging, anchor: .topLeading, canvas: nil).apply(
+            from: restored, canResize: true, dockLines: { lines },
+            position: { restored.origin = $0; return true }, size: { restored.size = $0; return true },
+            read: { restored })
+        precondition(recovered == hanging, "recovery leaves a window hanging off the display where it was")
+
+        let small = CGRect(x: 10, y: 50, width: 600, height: 400)
+        var moved = small
+        let unsized = AXWindowAccess.FrameWrite(target: asked, anchor: .topLeading, canvas: display.frame).apply(
+            from: small, canResize: true, dockLines: { [] },
+            position: { moved.origin = $0; return true }, size: { _ in false }, read: { moved })
+        precondition(unsized == CGRect(origin: asked.origin, size: small.size), "report a move whose resize failed")
+    }
+
+    /// The app keeps its bottom above the Dock; the tile must not be pushed back under it.
+    static func testPinnedDock() {
+        let usable = CGRect(x: 0, y: 30, width: 1920, height: 1050)
+        let display = Engine.Screen(id: 1, frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), usableFrame: usable)
+        precondition(Engine.pinnedLines(on: display, inset: 0).isEmpty, "a side Dock takes no bottom space")
+        let lines = Engine.pinnedLines(on: display, inset: 70)
+        for (command, step) in [(WindowCommand.ID.center, 0), (.quarter, 2), (.quarter, 3)] {
+            var live = CGRect(x: 100, y: 100, width: 600, height: 400)
+            guard let placement = Engine.placement(
+                for: Engine.Input(command: command, windowFrame: live, screens: [display], step: step))
+            else { preconditionFailure("no placement") }
+            let landed = AXWindowAccess.FrameWrite(
+                target: placement.frame, anchor: placement.anchor, canvas: usable
+            ).apply(
+                from: live, canResize: true, dockLines: { lines },
+                position: { live.origin = $0; return true },
+                size: {
+                    live.size = CGSize(width: $0.width, height: min($0.height, 1010 - live.minY))
+                    return true
+                },
+                read: { live })
+            precondition(placement.frame.maxY == 1080 && landed?.maxY == 1010, "\(command) ends at the Dock")
+            precondition(landed?.origin == placement.frame.origin, "\(command) keeps its place")
+        }
+    }
+
+    static func testAnimatedRefit() {
+        let start = ContinuousClock.now
+        let full = CGRect(x: 0, y: 30, width: 960, height: 1050)
+        let screen = Engine.Screen(id: 1, frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), usableFrame: full)
+        let before = Recovery.Window(pid: 7, displayID: 1, frame: full)
+        var partway = before
+        partway.frame.size.height -= 30
+        var short = before
+        short.frame.size.height -= 60
+        let onset: [CGWindowID: Recovery.Window] = [10: before, 11: before, 12: before]
+        var state = Recovery()
+        state.poll(screens: [screen], reservations: [1: 60], windows: onset, now: start)
+        state.poll(
+            screens: [screen], reservations: [1: 60], windows: [10: partway, 11: partway], now: start + .seconds(1))
+        precondition(state.records[10]?.before == before, "a sample taken mid-animation decides nothing")
+        state.poll(
+            screens: [screen], reservations: [1: 60], windows: [12: partway],
+            mouseDownAt: CGPoint(x: 400, y: 1050), now: start + .seconds(2))
+        precondition(state.records[12] == nil, "unless the pointer is what is resizing it")
+        state.poll(
+            screens: [screen], reservations: [:], windows: [10: short, 11: partway], now: start + .seconds(3))
+        precondition(state.canRestore(10, live: short), "the finished animation is still repaired")
+        state.poll(screens: [screen], reservations: [:], windows: [11: partway], now: start + .seconds(4))
+        precondition(state.records[11] == nil, "and a resize that never reached the line is the reader's own")
     }
 }

@@ -478,10 +478,11 @@ silently rewrite expressions like `450 + 20% - 5`.
 
 A query ending in a binary operator keeps the last complete prefix visible while the next operand is
 being typed: `10 +` shows `10`, `10kg + 500g +` shows `10,500 g`, and `$10 +` shows `10.00 USD`
-when currency is enabled. Unclosed opening parentheses also auto-close when they contain an operator
-or function call and end on a complete operand: `(1920 * 1080` shows `(1920 × 1080)` → `2,073,600`,
-`sqrt(144` shows `sqrt(144)` → `12`, `max(12, 48` shows `max(12, 48)` → `48`, and `(1920 * 1080 +`
-drops `+` and auto-closes to `(1920 × 1080)`. Bare `(` or `(5` stay silent. The partial result
+when currency is enabled. Unclosed groups auto-close when the innermost one contains an operation,
+conversion or function call and ends on a complete operand. For example, `(1920 * 1080` shows
+`(1920 × 1080)` → `2,073,600`, `sqrt(144` shows `sqrt(144)` → `12`, and `max(12, 48` shows
+`max(12, 48)` → `48`. A trailing operator stays visible, so `(1920 * 1080 +` echoes `(1920 × 1080) +`.
+Bare `(`, `(5` and `1 + (2 + (3` stay silent. The partial result
 preserves the complete prefix's target badge, making the result's unit or currency explicit beneath
 the value. Only operators qualify — a trailing English word such as `of` does not, so `10 of` stays
 a search. When the prefix was a conversion the card echoes the typed text (`10km to mi ×`) rather
@@ -492,11 +493,10 @@ reads Hexadecimal → Decimal.
 
 Unit conversions accept `to`, `in`, `as`, and `->`/`→`. While typing a conversion, a trailing
 connector (`10km to`, `12 lb in`, `20 c to`) holds the source unit's default conversion counterpart
-so the card never flashes blank mid-typing. When the destination spelling is still a prefix that does
-not match a unit yet (`12 lb in o`, `100 km to mil`, `10 kg to p`), `CalcUnits.resolveTarget`
-resolves it within the source unit's own category against curated units — skipping the source unit
-itself so `5 km to k` never self-converts, while exact cross-category units (`5 km to kg`) still
-report the category mismatch error.
+so the card stays visible. `CalcUnits.resolveTarget` matches partial targets within the source
+category. Short prefixes can overlap other units, so `1 hr to m` suggests minutes and `10 kg to l`
+suggests pounds. When `k` only matches the source, `12 km to k` keeps miles and `12 kg to k` keeps
+pounds. Incompatible targets such as `5 km to kg` and `1 kg to m` show a category mismatch.
 
 ## Previous accepted answer (`ans` and `_`)
 
@@ -506,7 +506,9 @@ records `lastAnswer` only when the user accepts an answer (Enter, `⌘↵`, `⇧
 row), never merely on display, and `CalcMemo` keys its cache on `lastAnswer` so stale answers
 invalidate immediately. `ans` and `_` resolve with full unit and currency fidelity (`100 usd to eur`
 followed by `ans * 12` stays in `EUR`; `5kg + 5kg` followed by `ans to lb` converts to pounds).
-Bare `ans` and `_` always stay silent so they never hijack app search.
+Bare `ans` and `_` always stay silent so they never hijack app search. Accepting a result without a
+structured value clears recall. This includes radix answers that a `Double` cannot represent exactly.
+The card and clipboard retain the full integer.
 
 ## Currency
 
@@ -608,9 +610,12 @@ USD at 1 and key fiat and crypto quotes. Neither host can replace a newer table 
 A failed refresh leaves the last good snapshot available offline. The only on-disk cache is
 `~/Library/Caches/<bundle-id>/currency-rates.json`.
 
-The app checks at launch and refreshes every 24 hours from the last successful download, retrying
-failed scheduled requests after 30 minutes. The currency card shows the feed date in UTC. Its
-refresh button shares any in-flight fetch and stays available even before the first successful one.
+The first visible currency card requests rates on demand. A dated snapshot stays fresh for 24 hours
+after download. While the card is visible, it checks again when that window ends. A failed fetch
+delays automatic retries for 30 minutes, even across reopening the palette. The refresh button
+bypasses this delay and shares any in-flight download. During the first download, the card shows
+“Loading exchange rates…”. Results that use rates show the feed date in UTC, including ratios,
+comparisons and compound conversions such as `25 USD/hr to EUR/min`.
 `CalcMemo` uses the download time to invalidate the previous answer. The engine itself has no network I/O.
 
 Money rounds to two decimals (`CalcFormatter.currency`), widening to four significant digits below a

@@ -103,7 +103,7 @@ enum EmojiGridZoom: Sendable {
     case zoomOut
 }
 
-/// Grid density; zoom changes it for the current picker session only.
+/// Zoom changes persist as the preferred grid density.
 enum EmojiGridColumns: Int, CaseIterable, Sendable {
     case six = 6
     case seven = 7
@@ -111,7 +111,7 @@ enum EmojiGridColumns: Int, CaseIterable, Sendable {
     case nine = 9
     case ten = 10
 
-    /// Hardcoded by choice rather than a preference; change it here.
+    /// Default density before the user zooms, and the target of ⌘0.
     static let `default`: Self = .ten
 
     /// Nil when the zoom would change nothing: already at the default, or at six or ten columns.

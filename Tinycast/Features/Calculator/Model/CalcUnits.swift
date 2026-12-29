@@ -77,10 +77,14 @@ enum CalcUnits {
     static func resolveTarget(_ toName: String, from: UnitDef) -> TargetResolution? {
         if let exact = byName[toName] {
             if from.isCompatible(with: exact) { return .unit(exact) }
-            // Single-letter temperature aliases (c/f/k) are also common prefixes (cm/ft/kg/km).
-            if ["c", "f", "k"].contains(toName) {
+            // Keep meters a mismatch for weight even though milligrams also start with m.
+            if toName.count <= 2, !(from.category == .weight && toName == "m") {
+                let counterpart = autoTargets[from.symbol].flatMap { byName[$0.to] }
+                if let counterpart, counterpart.symbol.lowercased().hasPrefix(toName) {
+                    return .unit(counterpart)
+                }
                 if let prefixed = resolvePrefix(toName, for: from) { return .unit(prefixed) }
-                if hasPrefixAlias(toName, for: from) { return nil }
+                if let counterpart, hasPrefixAlias(toName, for: from) { return .unit(counterpart) }
             }
             return .mismatch(exact)
         }
@@ -130,7 +134,8 @@ enum CalcUnits {
                 compound: mapping.compound)
         }
 
-        let hasTrailingConnector = tokens.count >= 3 && isConnector(tokens[tokens.count - 1])
+        let trailingInches = tokens.last == .ident("in") && tokens.dropLast().last == .op(.close)
+        let hasTrailingConnector = tokens.count >= 3 && !trailingInches && isConnector(tokens[tokens.count - 1])
         let body = hasTrailingConnector ? Array(tokens.dropLast()) : tokens
         guard body.count >= 2, case .ident(let fromName) = body[body.count - 1],
             hasTrailingConnector || !["c", "f", "k"].contains(fromName),
@@ -239,6 +244,9 @@ enum CalcUnits {
                 if lhs.unit.symbol.count != rhs.unit.symbol.count {
                     return lhs.unit.symbol.count < rhs.unit.symbol.count
                 }
+                // Prefer ml over m3 while only the m has been typed.
+                let numeric = lhs.key.last?.isNumber == true
+                if numeric != (rhs.key.last?.isNumber == true) { return !numeric }
                 return lhs.key < rhs.key
             }
         }

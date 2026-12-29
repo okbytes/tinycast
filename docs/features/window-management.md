@@ -177,20 +177,26 @@ readable geometry or writable position. Fixed-size windows keep their size insid
 Move commands only write position. For resizable windows, `WindowPlacementEngine.writePlan` chooses
 the setters from the current frame, target and destination canvas.
 
+**Only an exact match is skipped.** One point out is a visible seam between two tiles, so the 2 pt
+tolerance judges where a window landed and whether a cycle continues, never whether to write. Sizes
+are compared exactly in `writePlan`. It still lets a drift of up to 2 pt in the origin alone stand, so
+`WindowMover` moves such a window itself.
+
 | Geometry | Setters |
 | --- | --- |
-| Already within 2 pt | None |
+| Same size, origin within 2 pt | None |
 | Only one component needs changing on a safe same-display path | Position or size alone |
 | Growing, old size fits at the new origin | Position → size |
 | Shrinking, new size fits at the old origin | Size → position |
 | Unknown source, another display, mixed growth and shrinkage, or unsafe intermediate frame | Size → position → size |
 
 The first size in the long sequence is best effort. A failed move after a resize attempts to restore
-the original size. The writer reads back the result before correcting any drift. An unexpected origin
-after a short plan can trigger the long sequence once. A measured Dock fit preserves the observed Y
-even when an app also caps its width. The writer makes at most one final anchored position correction
-and reads back again if it moved. For example, Center asking for `(240, 30, 1440, 1050)` and getting
-`(240, 30, 1434, 990)` at line 1020 moves X to 243. The guard keeps `(243, 30, 1434, 1050)`.
+the original size. A failed resize after a move reports where the window is, since it did change.
+The writer reads back the result before correcting any drift. An unexpected origin after a short
+plan can trigger the long sequence once. A measured Dock fit preserves the observed Y even when an
+app also caps its width. The writer makes at most one final anchored position correction and reads
+back again if it moved. For example, Center asking for `(240, 30, 1440, 1050)` and getting `(240,
+30, 1434, 990)` at line 1020 moves X to 243. The guard keeps `(243, 30, 1434, 1050)`.
 
 Resizable AX operations temporarily clear `AXEnhancedUserInterface` when enabled and restore it on
 exit. This mitigation remains unverified on macOS 27. It is skipped whenever VoiceOver is running.
@@ -210,11 +216,13 @@ The monitor logs observations regardless of the feature switch. Only an enabled 
 subscribes for recovery. Disabling it cancels work, removes observers and clears all recovery state.
 
 Each sample carries raw optional Dock preferences. Explicitly disabled auto-hide or a known left or
-right orientation rules out a hidden-bottom episode and discards pending recovery. A missing value
-stays unknown. Bottom insets up to 2 pt count as normal. A larger inset blocks automatic writes on
-that display. Neither the tile size nor the presence of a Dock surface establishes a shrink.
-Every tick refreshes the insets even when the window query fails. Commands also report live changes
-before and during placement, covering an onset with no screen notification.
+right orientation rules out a hidden-bottom episode and discards pending recovery. A pinned bottom
+Dock still stops windows at its edge, so a command gets that edge from `pinnedLines` as a boundary
+to judge its landing by. Without it the final correction pushes the shortened tile back under the
+Dock. A missing value stays unknown. Bottom insets up to 2 pt count as normal. A larger inset blocks
+automatic writes on that display. Neither the tile size nor the presence of a Dock surface
+establishes a shrink. Every tick refreshes the insets even when the window query fails. Commands
+also report live changes before and during placement, covering an onset with no screen notification.
 
 While enabled with Accessibility access, the guard keeps up to 128 normal on-screen windows from
 other apps, keyed by WindowServer number with PID, display ID, AX frame and a monotonic snapshot
@@ -233,6 +241,10 @@ The guard remembers up to 16 measured boundaries per display during an episode. 
   the window beyond tolerance. X and width stay within 2 pt.
 - A pressed pointer on the changed window, including 16 pt of edge margin, cancels recovery.
   An unrelated move or resize also releases ownership.
+
+**A fit caught mid-animation decides nothing.** While the reservation stands, a window whose bottom
+has risen but not yet reached the latest line keeps its record, unless the pointer is on it. One still
+short of the line when the reservation clears was resized by its owner and is released.
 
 A 60 pt reservation can therefore lift a bottom-aligned window by 60 pt or a window already inset
 20 pt by 40 pt. An unrelated 8 pt terminal resize misses that line. The clearing sample is compared
@@ -263,6 +275,7 @@ long mouse hold can resume on a later sample after mouse-up.
 
 The final mouse veto spends no attempt. A window gets at most two attempts in ten seconds. After
 1.2 seconds the verification pass reads first and writes only if the measured shrink still holds.
+The frame it restores is the window's own, so one that hung off the display goes back there unclamped.
 A transient AX read error can retry once. A successful or independently adjusted landing therefore
 avoids a second resize. All tracking is in memory.
 
