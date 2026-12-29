@@ -951,6 +951,30 @@ struct UninstallTests {
         }
     }
 
+    static func testFileIdentity() {
+        let first = FileIdentity(device: 16_777_233, inode: 42)
+        let same = FileIdentity(device: 16_777_233, inode: 42)
+        let swapped = FileIdentity(device: 16_777_233, inode: 43)
+        expect(first == same, "identical device and inode match")
+        expect(first != swapped, "a different inode on the same device does not match")
+
+        let target = UninstallTarget(
+            bundleURL: URL(fileURLWithPath: "/Applications/Test App.app"),
+            bundleID: "com.foo.Bar", displayName: "Test App", bundleName: nil,
+            fileIdentity: first)
+        expect(target.fileIdentity == first, "UninstallTarget preserves its scanned FileIdentity")
+
+        let item = UninstallCandidate(
+            path: "/tmp/a", name: "a", locationLabel: "/tmp", evidence: .bundleID,
+            isDirectory: false, size: nil, protection: .removable, fileIdentity: first)
+        var plan = UninstallPlan(target: target, candidates: [item], isTargetRunning: false)
+        plan.setSize(MeasuredSize(bytes: 12), forPath: "/tmp/a")
+        plan.protectSharedData()
+        expect(
+            plan.candidates[0].fileIdentity == first,
+            "size updates and protection changes preserve candidate FileIdentity")
+    }
+
     static func main() {
         testBundleIDMatching()
         testExtensionStripping()
@@ -969,6 +993,7 @@ struct UninstallTests {
         testStreamedSizes()
         testCrossIdentitySweep()
         testRootTable()
+        testFileIdentity()
 
         print("\(passes) passed, \(failures) failed")
         if failures > 0 { exit(1) }

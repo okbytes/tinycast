@@ -62,32 +62,31 @@ final class WindowMover {
             }
         }
 
-        /// Nothing to suppress on our own windows: it is a remote app's Accessibility setting.
-        func suppressEnhancedUserInterface() -> () -> Void {
-            guard case .external(let application, _) = self else { return {} }
-            return AXWindowAccess.suppressEnhancedUserInterface(on: application)
-        }
-
         func write(
             _ placement: WindowPlacementEngine.Placement, current: CGRect, canResize: Bool,
-            canvas: CGRect?, geometry: AXGeometry
+            canvas: CGRect?, geometry: AXGeometry, dockLines: () -> [WindowPlacementEngine.DockLine]
         ) -> CGRect? {
             switch self {
-            case .external(_, let window):
-                AXWindowAccess.write(
+            case .external(let application, let window):
+                if canResize, current.approximatelyEquals(placement.frame, tolerance: AXWindowAccess.clampTolerance) {
+                    return current
+                }
+                let restore = canResize ? AXWindowAccess.suppressEnhancedUserInterface(on: application) : {}
+                defer { restore() }
+                return AXWindowAccess.write(
                     placement.frame, anchor: placement.anchor, to: window, current: current,
-                    canResize: canResize, canvas: canvas)
+                    canResize: canResize, canvas: canvas, dockLines: dockLines)
             case .own(let window):
-                Self.writeOwn(
+                return Self.writeOwn(
                     placement, to: window, current: current, canResize: canResize,
-                    canvas: canvas, geometry: geometry)
+                    canvas: canvas, geometry: geometry, dockLines: dockLines)
             }
         }
 
         /// `setFrame` is atomic and local, so AX's size → position → size sequence buys nothing.
         private static func writeOwn(
             _ placement: WindowPlacementEngine.Placement, to window: NSWindow, current: CGRect,
-            canResize: Bool, canvas: CGRect?, geometry: AXGeometry
+            canResize: Bool, canvas: CGRect?, geometry: AXGeometry, dockLines: () -> [WindowPlacementEngine.DockLine]
         ) -> CGRect? {
             var target =
                 canResize
@@ -95,19 +94,19 @@ final class WindowMover {
             if !canResize, let canvas {
                 target = WindowPlacementEngine.clamped(target, into: canvas)
             }
+            if current.approximatelyEquals(target, tolerance: AXWindowAccess.clampTolerance) { return current }
             window.setFrame(geometry.flip(WindowPlacementEngine.rounded(target)), display: true)
-            var actual = geometry.flip(window.frame)
-
-            // Content size limits can override the width or raise the height; re-seat once.
-            if abs(actual.width - target.width) > AXWindowAccess.clampTolerance
-                || actual.height > target.height + AXWindowAccess.clampTolerance
-            {
-                var slot = placement.anchor.place(actual.size, in: placement.frame)
-                if let canvas { slot = WindowPlacementEngine.clamped(slot, into: canvas) }
-                window.setFrameOrigin(geometry.flip(WindowPlacementEngine.rounded(slot)).origin)
-                actual = geometry.flip(window.frame)
-            }
-            return actual
+            let actual = geometry.flip(window.frame)
+            guard canResize, !actual.approximatelyEquals(target, tolerance: AXWindowAccess.clampTolerance)
+            else { return actual }
+            let dockFit = WindowPlacementEngine.clampedHoldFrame(
+                asked: target, applied: actual, anchor: placement.anchor, canResize: true,
+                lines: dockLines(), tolerance: AXWindowAccess.clampTolerance) != nil
+            let slot = WindowPlacementEngine.correctedFrame(
+                for: actual, target: target, anchor: placement.anchor, canvas: canvas, dockFit: dockFit)
+            guard WindowPlacementEngine.originDrifted(actual, from: slot) else { return actual }
+            window.setFrameOrigin(geometry.flip(slot).origin)
+            return geometry.flip(window.frame)
         }
     }
 
@@ -181,9 +180,10 @@ final class WindowMover {
                 Permissions.canControl(app, prompt: true)
             else { return nil }
 
-            let application = AXWindowAccess.application(for: app.processIdentifier)
+            let application: AXUIElement
             let window: AXUIElement
             do {
+                application = try AXWindowAccess.application(for: app.processIdentifier)
                 guard let target = try AXWindowAccess.targetWindow(in: application) else { return nil }
                 window = target
             } catch {
@@ -191,7 +191,6 @@ final class WindowMover {
                 Self.logger.notice("Window command failed to read \(detail, privacy: .public)")
                 return nil
             }
-            AXUIElementSetMessagingTimeout(window, AXWindowAccess.messagingTimeout)
             return FocusedWindow(
                 surface: .external(application: application, window: window),
                 key: .external(ExternalKey(pid: app.processIdentifier, element: window)))
@@ -206,11 +205,11 @@ final class WindowMover {
         preferences: WindowPlacementEngine.Preferences
     ) -> Bool {
         let surface = focused.surface
-        let geometry = AXGeometry(screens: NSScreen.screens)
+        let snapshot = AXScreens.Snapshot()
         // Tiling a natively fullscreen window fights the window server; leave it alone.
-        guard !surface.isFullScreen, let current = surface.frame(in: geometry) else { return false }
+        guard !surface.isFullScreen, let current = surface.frame(in: snapshot.geometry) else { return false }
 
-        let screens = AXScreens.converted(NSScreen.screens, geometry: geometry)
+        let screens = snapshot.screens
         guard let host = WindowPlacementEngine.screen(containing: current, in: screens) else {
             return false
         }
@@ -231,54 +230,58 @@ final class WindowMover {
         guard surface.canMove else { return false }
         let canResize = placement.resizes && surface.canResize
 
-        let destination = screens.first { $0.id == placement.screenID }
-        let canvas = destination.map { WindowPlacementEngine.canvas($0.usableFrame) }
-        if case .external(_, let window) = surface { dockShrinkGuard.release(window) }
-        let restoreEnhancedUI = canResize ? surface.suppressEnhancedUserInterface() : {}
-        defer { restoreEnhancedUI() }
+        let canvas = WindowPlacementEngine.canvas(host.usableFrame)
+        var latest = snapshot
+        var lines: [WindowPlacementEngine.DockLine] = []
+        var windowID: CGWindowID?
+        if case .external(let key) = focused.key {
+            lines = dockShrinkGuard.discover(snapshot, on: host.id)
+            windowID = dockShrinkGuard.prepare(
+                window: key.element, pid: key.pid, frame: current, snapshot: snapshot)
+        }
+
+        func readDockLines() -> [WindowPlacementEngine.DockLine] {
+            latest = AXScreens.Snapshot()
+            let observed = dockShrinkGuard.discover(latest, on: host.id)
+            if !observed.isEmpty || !latest.preferences.allowsBottomEpisode { lines = observed }
+            return lines
+        }
 
         guard
             var applied = surface.write(
                 placement, current: current, canResize: canResize, canvas: canvas,
-                geometry: geometry)
+                geometry: snapshot.geometry, dockLines: readDockLines)
         else { return false }
 
-        // A new chain whose first slot changed nothing was already there: take the next, once.
+        // A new chain whose first slot changed nothing was already there.
         if continued == nil, cycleLength > 1,
             applied.approximatelyEquals(current, tolerance: WindowActionMemory<WindowKey>.tolerance)
         {
-            input.step = (input.step + 1) % cycleLength
-            if let next = WindowPlacementEngine.placement(for: input),
+            var candidate = input
+            candidate.step = (input.step + 1) % cycleLength
+            if let next = WindowPlacementEngine.placement(for: candidate),
                 let landed = surface.write(
                     next, current: applied, canResize: canResize, canvas: canvas,
-                    geometry: geometry)
+                    geometry: snapshot.geometry, dockLines: readDockLines)
             {
+                input = candidate
                 placement = next
                 applied = landed
             }
         }
 
-        if case .external(_, let window) = surface, case .external(let key) = focused.key {
-            dockShrinkGuard.didPlace(pid: key.pid, from: current, to: applied)
-            if let canvas, placement.frame.maxY >= canvas.maxY - AXWindowAccess.clampTolerance {
-                // Under a standing reservation the write was clamped; hold the un-clamped height.
-                let clamped =
-                    AXScreens.bottomDockReservation(for: placement.frame) > 0
-                    ? WindowPlacementEngine.clampedHoldFrame(
-                        asked: placement.frame, applied: applied, anchor: placement.anchor,
-                        canResize: canResize, tolerance: AXWindowAccess.clampTolerance)
-                    : nil
-                dockShrinkGuard.hold(
-                    clamped ?? applied, anchor: placement.anchor, of: window, pid: key.pid,
-                    canResize: canResize, exactHeld: clamped == nil)
-            }
+        if case .external(let key) = focused.key {
+            if !canResize { _ = readDockLines() }
+            dockShrinkGuard.didPlace(
+                id: windowID, window: key.element, pid: key.pid, placement: placement, applied: applied,
+                canResize: canResize, snapshot: latest, lines: lines)
         }
-        // A short landing with no app minimum in play is the hidden-Dock bug; leave a trace of it.
-        let short = Int(placement.frame.height - applied.height)
-        if canResize, short > Int(AXWindowAccess.clampTolerance) {
-            Self.logger.notice(
-                "\(command.rawValue, privacy: .public) landed \(short, privacy: .public) pt short of its height"
-            )
+        let expected = canResize ? placement.frame : placement.anchor.place(current.size, in: placement.frame)
+        let short = expected.height - applied.height
+        let upward = expected.minY - applied.minY
+        if short > AXWindowAccess.clampTolerance || upward > AXWindowAccess.clampTolerance {
+            let detail = "\(command.rawValue) asked \(expected), landed \(applied), height loss \(short), up \(upward) pt"
+            Self.logger.notice("\(detail, privacy: .public)")
         }
 
         let landedOn =

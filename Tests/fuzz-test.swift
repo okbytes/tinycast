@@ -24,6 +24,7 @@ struct FuzzTest {
         denseIndex()
         suggestions()
         sharedFold()
+        typoSwap()
         properties()
         print(failures == 0 ? "\nALL PASSED" : "\n\(failures) FAILED")
         exit(failures == 0 ? 0 : 1)
@@ -491,6 +492,36 @@ struct FuzzTest {
                 && FuzzyMatch.normalized("I")
                     != "I".folding(options: [.caseInsensitive], locale: Locale(identifier: "tr_TR"))
         )
+    }
+
+    // MARK: - Typo swap fallback
+
+    static func typoSwap() {
+        print("\n# typo swap")
+        check(
+            "nonSeparatorCount skips separators and survives joins",
+            SearchText("vs-code", transliterated: true).nonSeparatorCount == 6
+                && SearchText("brew", transliterated: true)
+                    .joined(with: SearchText("search", transliterated: true)).nonSeparatorCount == 10)
+        let catalog = index + [Item(name: "OpenCode", priority: 4)]
+        check("adjacent swap finds Safari", rank("sfaari", catalog).first == "Safari")
+        check("adjacent swap finds OpenCode", rank("opnecode", catalog).first == "OpenCode")
+        check("adjacent swap finds a later word", rank("chrmoe", catalog).first == "Google Chrome")
+        check("adjacent swap works on a 5-letter query", rank("slakc", catalog).first == "Slack")
+        check("queries under five letters never trigger typo swap", rank("sfaa", catalog).isEmpty)
+        check(
+            "exact-length typo swap beats a prefix typo swap",
+            rank("caluclator", catalog) == ["Calculator", "Calculator History"])
+        let normalVsTypo = [
+            Item(name: "Safari", frecency: 900, priority: 4),
+            Item(name: "Sfaari Notes", frecency: 1, priority: 1)
+        ]
+        check(
+            "any normal match ranks strictly above a typo swap regardless of frecency",
+            rank("sfaari", normalVsTypo) == ["Sfaari Notes", "Safari"])
+        check(
+            "standard matcher itself does not emit typo matches",
+            outcome("sfaari", "Safari") == nil && outcome("opnecode", "OpenCode") == nil)
     }
 
     // MARK: - Randomized properties

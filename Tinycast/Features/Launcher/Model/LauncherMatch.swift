@@ -6,6 +6,8 @@ struct SearchText: Sendable, Hashable {
     let units: [UInt16]
     /// Word starts no separator marks, such as a capital after a lowercase letter.
     let humps: [Int]
+    /// Precomputed once per prepared text so matching avoids recounting per candidate field.
+    let nonSeparatorCount: Int
 
     var isEmpty: Bool { units.isEmpty }
     var string: String { String(decoding: units, as: UTF16.self) }
@@ -13,20 +15,30 @@ struct SearchText: Sendable, Hashable {
     /// `transliterated` reads another script the way it is typed: `微信` as `wei xin`.
     init(_ raw: String, transliterated: Bool) {
         let latin = transliterated ? ScriptRomanization.latin(raw) : nil
-        units = Array((latin ?? FuzzyMatch.normalized(raw)).utf16)
+        let folded = Array((latin ?? FuzzyMatch.normalized(raw)).utf16)
+        units = folded
         humps = latin == nil ? Self.humps(in: raw) : []
+        nonSeparatorCount = LauncherMatch.countNonSeparators(folded)
     }
 
     init(units: [UInt16], humps: [Int] = []) {
         self.units = units
         self.humps = humps
+        nonSeparatorCount = LauncherMatch.countNonSeparators(units)
+    }
+
+    private init(units: [UInt16], humps: [Int], nonSeparatorCount: Int) {
+        self.units = units
+        self.humps = humps
+        self.nonSeparatorCount = nonSeparatorCount
     }
 
     /// Two texts as one phrase, so `brew search` reaches `Search` under `Brew`.
     func joined(with other: SearchText) -> SearchText {
         SearchText(
             units: units + [LauncherMatch.space] + other.units,
-            humps: humps + other.humps.map { $0 + units.count + 1 })
+            humps: humps + other.humps.map { $0 + units.count + 1 },
+            nonSeparatorCount: nonSeparatorCount + other.nonSeparatorCount)
     }
 
     private static let lowercase = UInt8(ascii: "a")...UInt8(ascii: "z")
@@ -70,6 +82,7 @@ enum LauncherMatch {
     }
 
     static let space: UInt16 = 0x20
+    static let typoSwapMinimumLength = 5
 
     /// Below this many letters the pre-check costs more than the alignment it would skip.
     private static let precheckThreshold = 2
@@ -79,10 +92,39 @@ enum LauncherMatch {
         let t = target.units
         guard !q.isEmpty else { return nil }
         if q == t { return .exact }
-        let letters = q.reduce(0) { isSeparator($1) ? $0 : $0 + 1 }
+        let letters = query.nonSeparatorCount
         guard letters <= t.count else { return nil }
         if letters > precheckThreshold, !isRoughSubsequence(q, of: t) { return nil }
         return align(q, t, humps: target.humps, letters: letters)
+    }
+
+    /// Single adjacent non-separator transposition at the title start or a word start.
+    static func typoSwap(_ query: SearchText, in target: SearchText) -> Int? {
+        let q = query.units
+        let t = target.units
+        guard query.nonSeparatorCount >= typoSwapMinimumLength, q.count >= typoSwapMinimumLength,
+            q.count <= t.count
+        else { return nil }
+        let lastStart = t.count - q.count
+        var offset = 0
+        while offset <= lastStart {
+            let isStart =
+                offset == 0
+                || (isSeparator(t[offset - 1]) && !isSeparator(t[offset]))
+                || (!target.humps.isEmpty && target.humps.contains(offset))
+            if isStart, matchesWithSingleSwap(q, in: t, at: offset) {
+                if offset == 0 { return q.count == t.count ? 3 : 2 }
+                return 1
+            }
+            offset += 1
+        }
+        return nil
+    }
+
+    static func countNonSeparators(_ units: [UInt16]) -> Int {
+        var count = 0
+        for unit in units where !isSeparator(unit) { count += 1 }
+        return count
     }
 
     static func isSeparator(_ unit: UInt16) -> Bool {
@@ -90,6 +132,29 @@ enum LauncherMatch {
         case 0x09, 0x0A, 0x20, 0x28, 0x29, 0x2D, 0x2E, 0x2F, 0x5B, 0x5D: true
         default: false
         }
+    }
+
+    private static func matchesWithSingleSwap(_ q: [UInt16], in t: [UInt16], at offset: Int) -> Bool {
+        var swapped = false
+        var index = 0
+        let count = q.count
+        while index < count {
+            let expected = q[index]
+            let actual = t[offset + index]
+            if expected == actual || (isSeparator(expected) && isSeparator(actual)) {
+                index += 1
+                continue
+            }
+            guard !swapped, index + 1 < count else { return false }
+            let nextExpected = q[index + 1]
+            let nextActual = t[offset + index + 1]
+            guard !isSeparator(expected), !isSeparator(nextExpected),
+                expected == nextActual, nextExpected == actual
+            else { return false }
+            swapped = true
+            index += 2
+        }
+        return swapped
     }
 
     /// A query separator may skip ahead, so this only rules out a letter the text lacks.
@@ -109,66 +174,76 @@ enum LauncherMatch {
     /// One row per query character; a running maximum keeps a row linear in the text.
     private static func align(_ q: [UInt16], _ t: [UInt16], humps: [Int], letters: Int) -> Outcome? {
         let width = t.count
-        var previous = [Int](repeating: .min, count: width)
-        var current = [Int](repeating: .min, count: width)
-        // The first column the last kept row matched at; the next row starts after it.
-        var anchor = -1
-        var rowStart = 0
-        var rowEnd = 0
-        var matched = 0
-        var skipped = 0
+        guard width > 0 else { return nil }
+        return withUnsafeTemporaryAllocation(of: Int.self, capacity: 2 * width) { storage in
+            storage.initialize(repeating: .min)
+            defer { storage.deinitialize() }
+            guard let base = storage.baseAddress else { return nil }
+            var previous = UnsafeMutableBufferPointer(start: base, count: width)
+            var current = UnsafeMutableBufferPointer(start: base.advanced(by: width), count: width)
+            // The first column the last kept row matched at; the next row starts after it.
+            var anchor = -1
+            var rowStart = 0
+            var rowEnd = 0
+            var matched = 0
+            var skipped = 0
 
-        for unit in q {
-            let unitIsSeparator = isSeparator(unit)
-            let lower = anchor + 1
-            // Matched separators count against letters still owed, so the bound can pass the end.
-            let upper = min(width, width - (letters - 1 - matched))
-            var first = -1
-            var gapBest = Int.min
-            if lower < upper {
-                for column in lower..<upper {
-                    if anchor >= 0, column - 2 >= anchor { gapBest = max(gapBest, previous[column - 2]) }
-                    let candidate = t[column]
-                    let same = candidate == unit
-                    let bothSeparators = !same && unitIsSeparator && isSeparator(candidate)
-                    guard same || bothSeparators else {
-                        current[column] = .min
-                        continue
+            for unit in q {
+                let unitIsSeparator = isSeparator(unit)
+                let lower = anchor + 1
+                // Matched separators count against owed letters, so the bound can pass the end.
+                let upper = min(width, width - (letters - 1 - matched))
+                var first = -1
+                var gapBest = Int.min
+                if lower < upper {
+                    for column in lower..<upper {
+                        if anchor >= 0, column - 2 >= anchor {
+                            gapBest = max(gapBest, previous[column - 2])
+                        }
+                        let candidate = t[column]
+                        let same = candidate == unit
+                        let bothSeparators = !same && unitIsSeparator && isSeparator(candidate)
+                        guard same || bothSeparators else {
+                            current[column] = .min
+                            continue
+                        }
+                        let points =
+                            bothSeparators
+                            ? 1 : (anchor < 0 && column == 0 ? 4 : wordPoints(t, column, humps: humps))
+                        if anchor < 0 {
+                            current[column] = points
+                        } else {
+                            var best = Int.min
+                            let adjacent = previous[column - 1]
+                            if adjacent != .min { best = adjacent + points }
+                            if gapBest != .min { best = max(best, gapBest + points - 1) }
+                            current[column] = best
+                        }
+                        if first < 0 { first = column }
                     }
-                    let points =
-                        bothSeparators
-                        ? 1 : (anchor < 0 && column == 0 ? 4 : wordPoints(t, column, humps: humps))
-                    if anchor < 0 {
-                        current[column] = points
-                    } else {
-                        var best = Int.min
-                        let adjacent = previous[column - 1]
-                        if adjacent != .min { best = adjacent + points }
-                        if gapBest != .min { best = max(best, gapBest + points - 1) }
-                        current[column] = best
-                    }
-                    if first < 0 { first = column }
+                }
+                if first >= 0 {
+                    anchor = first
+                    matched += 1
+                    rowStart = lower
+                    rowEnd = upper
+                    swap(&previous, &current)
+                } else if unitIsSeparator {
+                    skipped += 1
+                } else {
+                    return nil
                 }
             }
-            if first >= 0 {
-                anchor = first
-                matched += 1
-                rowStart = lower
-                rowEnd = upper
-                swap(&previous, &current)
-            } else if unitIsSeparator {
-                skipped += 1
-            } else {
-                return nil
-            }
+            guard anchor >= 0 else { return nil }
+            var best = Int.min
+            for column in rowStart..<rowEnd { best = max(best, previous[column]) }
+            return best == .min ? nil : .scored(score: best, skipped: skipped)
         }
-        guard anchor >= 0 else { return nil }
-        let best = previous[rowStart..<rowEnd].max() ?? .min
-        return best == .min ? nil : .scored(score: best, skipped: skipped)
     }
 
     private static func wordPoints(_ t: [UInt16], _ column: Int, humps: [Int]) -> Int {
-        (isSeparator(t[column - 1]) && !isSeparator(t[column])) || humps.contains(column) ? 3 : 2
+        if isSeparator(t[column - 1]) && !isSeparator(t[column]) { return 3 }
+        return !humps.isEmpty && humps.contains(column) ? 3 : 2
     }
 }
 

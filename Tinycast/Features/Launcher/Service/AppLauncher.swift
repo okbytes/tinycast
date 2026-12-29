@@ -47,10 +47,11 @@ enum AppLauncher {
 
     /// No AppKit route for Get Info, so this drives Finder over Apple events — seconds when cold.
     static func showInfoInFinder(_ url: URL) async -> Bool {
+        let escapedPath = escapeAppleScript(url.path)
         let source = """
             tell application "Finder"
                 activate
-                open information window of (POSIX file "\(url.path)" as alias)
+                open information window of (POSIX file "\(escapedPath)" as alias)
             end tell
             """
         return await Task.detached(priority: .userInitiated) {
@@ -59,6 +60,15 @@ enum AppLauncher {
             script.executeAndReturnError(&errorInfo)
             return errorInfo == nil
         }.value
+    }
+
+    /// Escapes quotes, backslashes, and line breaks for safe AppleScript string interpolation.
+    static func escapeAppleScript(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\r", with: "\\r")
+            .replacingOccurrences(of: "\n", with: "\\n")
     }
 
     static func installationPath(_ url: URL) -> String {

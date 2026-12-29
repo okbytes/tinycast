@@ -1,20 +1,10 @@
 import AppKit
 
-/// The one Cocoa↔AX converter. See docs/features/window-management.md#coordinate-space.
 struct AXGeometry {
     let anchorHeight: CGFloat
 
-    /// Snapshot once per command: `NSScreen.screens` can change, and mixing anchors corrupts.
-    @MainActor
-    init(screens: [NSScreen]) {
-        let primary = screens.first { $0.frame.origin == .zero } ?? screens.first
-        anchorHeight = primary?.frame.height ?? 0
-    }
-
-    /// An involution through `maxY`, never scaled. docs/features/window-management.md
     func flip(_ rect: CGRect) -> CGRect {
-        CGRect(
-            x: rect.origin.x, y: anchorHeight - rect.maxY, width: rect.width, height: rect.height)
+        CGRect(x: rect.minX, y: anchorHeight - rect.maxY, width: rect.width, height: rect.height)
     }
 
     func flip(_ point: CGPoint) -> CGPoint {
@@ -22,74 +12,179 @@ struct AXGeometry {
     }
 }
 
-/// Displays, converted into the AX space the geometry layer works in.
 @MainActor
 enum AXScreens {
-    /// Cocoa screens flipped through one snapshotted anchor, never one each.
-    static func converted(
-        _ screens: [NSScreen], geometry: AXGeometry
-    ) -> [WindowPlacementEngine.Screen] {
-        screens.enumerated().map { index, screen in
-            WindowPlacementEngine.Screen(
-                id: screenID(screen, index: index),
-                frame: geometry.flip(screen.frame),
-                usableFrame: geometry.flip(belowMenuBar(screen)))
+    typealias Engine = WindowPlacementEngine
+    typealias Window = Engine.DockRecovery.Window
+
+    struct Display: Equatable {
+        let name: String
+        let screen: Engine.Screen
+        let visible: CGRect
+
+        var bottomInset: CGFloat { max(0, screen.frame.maxY - visible.maxY) }
+    }
+
+    struct Snapshot {
+        let geometry: AXGeometry
+        let displays: [Display]
+        let screens: [Engine.Screen]
+        let preferences: Engine.DockPreferences
+        let bottomDockReservations: [Int: CGFloat]
+
+        @MainActor
+        init() {
+            let raw = NSScreen.screens.map { ($0, $0.frame, $0.visibleFrame) }
+            let primary = raw.first { $0.1.origin == .zero } ?? raw.first
+            let geometry = AXGeometry(anchorHeight: primary?.1.height ?? 0)
+            let preferences = AXScreens.dockPreferences()
+            var reservations: [Int: CGFloat] = [:]
+            let displays = raw.enumerated().map { index, item in
+                let (screen, bounds, workArea) = item
+                let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+                let id = number?.intValue ?? -(index + 1)
+                let frame = geometry.flip(bounds)
+                let visible = geometry.flip(workArea)
+                // Only the menu bar affects placement. The Dock constrains what an app accepts.
+                let usable = CGRect(
+                    x: frame.minX, y: visible.minY, width: frame.width, height: frame.maxY - visible.minY)
+                let display = Display(
+                    name: screen.localizedName, screen: Engine.Screen(id: id, frame: frame, usableFrame: usable),
+                    visible: visible)
+                if preferences.reservesBottom(display.bottomInset) { reservations[id] = display.bottomInset }
+                return display
+            }
+            self.geometry = geometry
+            self.displays = displays
+            screens = displays.map(\.screen)
+            self.preferences = preferences
+            bottomDockReservations = reservations
         }
     }
 
-    /// Tiles cover the Dock, which never sits on the top edge, so only the menu bar is kept clear.
-    private static func belowMenuBar(_ screen: NSScreen) -> CGRect {
-        let frame = screen.frame
-        return CGRect(
-            x: frame.minX, y: frame.minY, width: frame.width,
-            height: screen.visibleFrame.maxY - frame.minY)
+    static func dockPreferences() -> Engine.DockPreferences {
+        let raw = UserDefaults.standard.persistentDomain(forName: "com.apple.dock")
+        return Engine.DockPreferences(
+            autohide: raw?["autohide"] as? Bool, orientation: raw?["orientation"] as? String,
+            tileSize: raw?["tilesize"] as? Int, magnification: raw?["magnification"] as? Bool)
     }
 
-    /// Space held back on a Dock edge, in points; the menu bar is the top edge and never counts.
-    static func dockReservation(of screen: NSScreen) -> CGFloat {
-        let frame = screen.frame
-        let visible = screen.visibleFrame
-        return max(
-            0, visible.minY - frame.minY, visible.minX - frame.minX, frame.maxX - visible.maxX)
+    struct DockWindow: Equatable {
+        let pid: pid_t
+        let nameOnly: Bool
+        let frame: CGRect
+        let layer: Int
+        let alpha: CGFloat
     }
 
-    /// Space held back on the bottom edge; side Docks change width rather than height.
-    static func bottomDockReservation(of screen: NSScreen) -> CGFloat {
-        max(0, screen.visibleFrame.minY - screen.frame.minY)
+    struct WindowList {
+        var visible: [CGWindowID: Window] = [:]
+        var owners: [CGWindowID: String] = [:]
+        var dock: [DockWindow] = []
     }
 
-    /// Bottom Dock reservation on the display holding `axFrame`, read live from `NSScreen.screens`.
-    static func bottomDockReservation(for axFrame: CGRect) -> CGFloat {
-        let screens = NSScreen.screens
-        let converted = converted(screens, geometry: AXGeometry(screens: screens))
-        guard let host = WindowPlacementEngine.screen(containing: axFrame, in: converted) else {
-            return 0
-        }
-        for (screen, candidate) in zip(screens, converted) where candidate.id == host.id {
-            return bottomDockReservation(of: screen)
-        }
-        return 0
-    }
-
-    /// Display ID → bottom Dock reservation in points, only for displays holding bottom space.
-    static func bottomDockReservations(
-        screens: [NSScreen], converted: [WindowPlacementEngine.Screen]
-    ) -> [Int: CGFloat] {
-        var result: [Int: CGFloat] = [:]
-        for (screen, candidate) in zip(screens, converted) {
-            let inset = bottomDockReservation(of: screen)
-            if inset > 0 { result[candidate.id] = inset }
+    static func windows(on screens: [Engine.Screen], diagnostics: Bool = false) -> WindowList? {
+        guard let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
+            as? [[String: Any]]
+        else { return nil }
+        let own = ProcessInfo.processInfo.processIdentifier
+        let dockPIDs = diagnostics
+            ? Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock")
+                .map(\.processIdentifier)) : []
+        var result = WindowList()
+        for row in rows {
+            guard let layer = row[kCGWindowLayer as String] as? Int, layer >= 0,
+                let pid = row[kCGWindowOwnerPID as String] as? Int32,
+                let bounds = row[kCGWindowBounds as String] as? NSDictionary,
+                let frame = CGRect(dictionaryRepresentation: bounds)
+            else { continue }
+            let alpha = (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1
+            let owner = row[kCGWindowOwnerName as String] as? String
+            if diagnostics, dockPIDs.contains(pid) || (dockPIDs.isEmpty && owner == "Dock") {
+                result.dock.append(DockWindow(
+                    pid: pid, nameOnly: dockPIDs.isEmpty, frame: frame, layer: layer, alpha: alpha))
+            }
+            guard layer == 0, alpha > 0, frame.width > 50, frame.height > 50, pid != own,
+                let id = row[kCGWindowNumber as String] as? CGWindowID, id != 0,
+                let host = Engine.screen(containing: frame, in: screens), host.frame.intersects(frame)
+            else { continue }
+            result.visible[id] = Window(pid: pid, displayID: host.id, frame: frame)
+            if diagnostics { result.owners[id] = owner }
         }
         return result
     }
 
-    /// A display without a hardware ID still needs a stable, collision-free ID for this call.
-    private static func screenID(_ screen: NSScreen, index: Int) -> Int {
-        displayID(screen).map(Int.init) ?? -(index + 1)
+    enum Event {
+        case start, poll, notified, space, wake, activated(pid_t)
     }
 
-    private static func displayID(_ screen: NSScreen) -> CGDirectDisplayID? {
-        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
-            .uint32Value
+    struct Sample: NotificationCenter.MainActorMessage {
+        typealias Subject = Sampler
+        let event: Event
+        let snapshot: Snapshot
+        let windows: WindowList?
+        let mouse: CGPoint
+        let buttons: Int
+        let time: ContinuousClock.Instant
+
+        @MainActor
+        init(_ event: Event, snapshot: Snapshot, diagnostics: Bool = false) {
+            self.event = event
+            self.snapshot = snapshot
+            time = .now
+            windows = AXScreens.windows(on: snapshot.screens, diagnostics: diagnostics)
+            mouse = snapshot.geometry.flip(NSEvent.mouseLocation)
+            buttons = NSEvent.pressedMouseButtons
+        }
+    }
+
+    /// One read-only source feeds independent diagnostic and recovery subscribers.
+    @MainActor
+    final class Sampler {
+        private var tokens: [NotificationToken] = []
+        private var poll: Task<Void, Never>?
+
+        func start() {
+            guard poll == nil else { return }
+            let workspace = NSWorkspace.shared.notificationCenter
+            let events: [(NotificationCenter, Notification.Name, Event)] = [
+                (.default, NSApplication.didChangeScreenParametersNotification, .notified),
+                (workspace, NSWorkspace.activeSpaceDidChangeNotification, .space),
+                (workspace, NSWorkspace.screensDidWakeNotification, .wake),
+                (workspace, NSWorkspace.didWakeNotification, .wake),
+            ]
+            for (center, name, event) in events {
+                let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in self?.publish(event) }
+                }
+                tokens.append(NotificationToken(token, center: center))
+            }
+            for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
+                let token = workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                    guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                    else { return }
+                    let pid = app.processIdentifier
+                    Task { @MainActor [weak self] in self?.publish(.activated(pid)) }
+                }
+                tokens.append(NotificationToken(token, center: workspace))
+            }
+            poll = Task { [weak self] in
+                self?.publish(.start)
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(2), tolerance: .milliseconds(250))
+                    guard let self, !Task.isCancelled else { return }
+                    publish(.poll)
+                }
+            }
+        }
+
+        private func publish(_ event: Event) {
+            let sample = Sample(event, snapshot: Snapshot(), diagnostics: true)
+            NotificationCenter.default.post(sample, subject: self)
+        }
+
+        deinit {
+            poll?.cancel()
+        }
     }
 }

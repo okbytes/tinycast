@@ -24,10 +24,12 @@
   cannot repeat or skip an entry and a deleted one is passed over rather than pasted.
 - `Model/ClipboardStore.swift` uses Foundation, SQLite3 and the Foundation-only `ImageDerivative`
   helper. The store uses `isolated deinit` to close SQLite.
-- A database that cannot be opened is deleted and recreated. That is sound because a history is
-  captured rather than authored, and there is no UI for an unavailable clipboard. It is **not** a
-  licence to treat the file as disposable: it lives in Application Support precisely because nothing
-  else can put it back.
+- **A database that cannot be opened is never deleted.** Clips are captured but pins are authored,
+  and nothing else can put either back. A damaged file is set aside as `.damaged`; a file that was
+  only locked, unreadable or short of disk is left exactly as it was. See [Store](#store).
+- **`items` and the image files follow what SQLite committed, never what was asked of it.** A
+  refused insert, pin, promotion, delete or retention cut changes nothing on screen or on disk and
+  says so through `onPersistenceFailure`.
 - **A link or an address is derived from the text, never persisted.** `ClipboardItem.Kind` holds
   only what capture can tell apart on the pasteboard — `text`, `image`, `file` — so improving the
   *classifier* stays a code change rather than a database migration plus a backfill, while a new
@@ -56,7 +58,8 @@
 **Edit Entry** (⌘E) opens a plain-text editor for the selected text clip. Return inserts a line,
 ⌘Return saves and Escape cancels. Saving updates the same row and its search index, preserves its
 source and pin, and copies the edit. The list keeps that entry selected, clearing a filter or query
-if necessary. Deleted entries stay deleted. Blank text and edits over 32,000 characters are rejected.
+if necessary. Deleted entries stay deleted. Blank text and edits `ClipboardStore.fits` refuses, over
+32,000 UTF-16 units, are rejected.
 
 **Quick Look** (⌘Y) toggles a preview for an image or a supported file. `QuickLookPolicy` filters
 file types. The panel closes when the selection changes or the palette closes, and moving focus
@@ -68,8 +71,23 @@ between the two panels keeps the palette open.
 Finder puts the file's *display name* on `public.utf8-plain-string` beside `public.file-url`, so a
 text-first poller records `IMG_1234.png` as prose. The read sits after the `internalType` and
 sensitive-type guards, which stay unconditional — a secret must never be recorded whatever shape it
-arrives in. A bare screenshot carries no file URL and still falls through to the `.png`/`.tiff`
-branch untouched.
+arrives in. `NSPasteboard.types` is the union over every item, so a marker on any one of them
+condemns the whole copy. A bare screenshot carries no file URL and still falls through to the
+`.png`/`.tiff` branch.
+
+**One capture reads one copy.** `poll` consumes the `changeCount` it saw, and `capture` admits a
+payload only if that count still stands once the payload is read. Another app can replace the board
+between two reads, and the markers checked at the start say nothing about the copy that replaced it:
+a password would be recorded as the plain text before it. The newer count is left unconsumed, so the
+next poll reads that copy with its own markers.
+
+**Size is checked before content.** Text is weighed as raw bytes first — over three per UTF-16 unit
+of `maxTextLength` it can never fit — because decoding and counting a 10 MB copy holds the main
+thread for about a second, with the summon shortcut dead meanwhile. An image is refused over 32 MiB
+encoded, over 8,192 pixels on an edge, or over 32 MiB decoded at four bytes a pixel, which its header
+answers without a decode. That last bound admits a 4K screenshot (3840 × 2160) and refuses a 5K one
+(5120 × 2880) or a 12-megapixel photo; a refusal is logged. Images are converted one at a time, in
+the order they were copied, so a run of TIFFs never holds more than one decoded bitmap.
 
 With inline pixels present, the source app’s own sandbox container counts as temporary storage.
 If the board supplies no usable file, plain text or image, capture can extract text from RTF or
@@ -87,12 +105,14 @@ app that stages a temp export beside better inline content must keep the inline 
 back reversed so the *first* file copied ends up leading the history. Durability checks stop after
 32 accepted files, and decoding stops with them: the reader takes the cap and the durability test
 together rather than filtering a list it has already decoded whole. Rejected paths do not consume
-the cap, and even a rejected modern file URL suppresses the legacy filenames fallback. The uncapped
+the cap, a path rejected once is not looked up again in the same pass, and even a rejected modern file URL suppresses the legacy filenames fallback. The uncapped
 `PasteboardFiles.urls(on:)` that attachments use is the same reader with no limit and no test.
 
 `ClipboardManager` runs a 0.5s `Timer` watching `NSPasteboard.general.changeCount`. To avoid
 re-capturing Tinycast's own writes, every write stamps a private `internalType` marker on the
-pasteboard and the poller skips anything carrying it.
+pasteboard and the poller skips anything carrying it. `Paster.willWriteGeneral` runs before every
+write `Paster` makes to the general pasteboard, whose previous copy the write would otherwise erase
+before a poll had seen it.
 
 `stop()` is the off switch: it drops the timer and the fast-user-switching observers, and clears the
 `isCapturing` flag that `prepareForTinycastPasteboardMutation` reads — so a paste Tinycast performs
@@ -106,16 +126,31 @@ who turns the feature off can still erase what it kept.
 ## Store
 
 `ClipboardStore` is SQLite-backed: rows plus a trigram FTS5 index in `clipboard.sqlite3`, with image
-blobs as loose PNG files, all under `~/Library/Application Support/<bundle-id>/`. The `items` window trims
-after each file in a batch, keeping up to 1,000 rows plus any pins that prevent further trimming.
-FTS search reaches older rows.
+blobs as loose PNG files, all under `~/Library/Application Support/<bundle-id>/`. The images folder
+is mode 0700, and a new database or image is 0600. The `items` window keeps up to 1,000 rows plus any
+pins that prevent further trimming. FTS search reaches older rows. A multi-file copy is one
+transaction and one write to `items`, since each write re-renders the list and restarts a text
+search.
 
 **Application Support, not Caches.** `~/Library/Caches` is excluded from Time Machine and the system
 may reclaim it at any time without telling the app, so a history kept there survives neither a restore
 nor a full disk — while the retention setting offers **Forever** and a pin is an explicit act.
 
-A database that won't open is deleted and recreated (worst case the store degrades to session-only
-in-memory history).
+**A failed open is classified by SQLite's result code**, read before the handle is closed:
+
+- **Damage** — `SQLITE_CORRUPT`, `SQLITE_NOTADB`, or `SQLITE_ERROR`, a schema this build cannot
+  prepare. The database moves to `clipboard.sqlite3.damaged` with its `-wal` and `-shm` beside it,
+  replacing any older set, and a new history starts. The suffixes stay last so that `sqlite3` can
+  still open the set, and the log moves too because the newest clips may exist only there. Image
+  files stay where they are, since the damaged rows still point at them.
+- **Anything else** — busy, locked, unreadable, out of space, an I/O error. No file is touched. The
+  history lives in memory for the session, and the next `open()` tries again. Those copies are not
+  written back afterwards, which is why the message says how long they last.
+
+`onPersistenceFailure` carries a sentence fit to show. Failures the reader's own action caused always
+speak; ones every copy would repeat speak once, until a write succeeds. The store opens in `init`,
+before anyone can listen, so news of a quarantine waits for the callback to be set. The connection
+waits 250 ms for a lock, on the main thread, which outlasts another connection's commit.
 
 Image capture (TIFF→PNG re-encode + blob write) runs off the main actor via detached tasks; row
 inserts, original-text search, and pruning stay on the main actor.
@@ -140,7 +175,9 @@ import rebuilds the same order it exported.
 **A restore streams back the same way.** `importStoredItems(inDatabaseAt:adoptingImagesInto:_:)` is the
 one insert path a bulk import takes, `importEntries` included: it hashes the existing rows once into a
 dedupe set rather than scanning the table per candidate, holds one transaction, and moves a staged blob
-into `imagesDir` only once the row is known to be new. `adoptingImagesInto` is nil where the paths
+into `imagesDir` only once the row is known to be new. It answers with the rows it committed: an id
+already in the table costs its own row, and any other failure rolls the whole batch back and removes
+the blobs it had moved in. `adoptingImagesInto` is nil where the paths
 handed in are already the ones to keep.
 
 **The load query is deliberately two indexed branches**, not one `pinned_at IS NOT NULL OR rowid >= ?`.
@@ -152,9 +189,11 @@ load everything — while the history is shorter than the window.
 Searching is trigram FTS, which needs **at least three characters**; shorter queries, and the
 no-database fallback path, filter the in-memory window instead. Results are memoized one query deep,
 with a second memo for the empty query, and both are invalidated whenever `items` changes.
-The FTS query picks its newest `searchLimit` row IDs before materializing rows, so a broad query
-never builds more items than it can show. Pins are still matched separately in memory, and the type
-filter applies after the limit. `promote` updates the row's timestamp and rowid in one statement
+The FTS query stops at the newest `searchLimit` rows that qualify, so a broad query never builds more
+items than it can show. **Eligibility sits inside that limit.** Pins are matched separately in
+memory, so the statement skips them, and Files Only has a statement of its own that skips everything
+else; filtering afterwards let 200 newer pins or clips hide every older match. The other type filters
+are derived in Swift and still apply after the limit. `promote` updates the row's timestamp and rowid in one statement
 rather than deleting and re-inserting it, because a delete would take the row's recognized text with
 it; an update trigger moves the original-text FTS entry to the new rowid. The UUID and the image blob
 are untouched.
@@ -184,7 +223,8 @@ that run winds down, which is why `applyClipboardTextSearch` can be called again
 
 Recognition runs in a bundled `ClipboardTextHelper`, one item at a time, and Vision's and PDFKit's
 state leaves with it. The parent accepts at most 32 KB from the helper's output pipe, propagates
-cancellation, and terminates and reaps a helper that runs past 60 seconds. `ClipboardTextWorker`
+cancellation, and terminates and reaps a helper that runs past 60 seconds. One that ignores
+`SIGTERM` for 600 ms is killed, so a wedged framework call cannot hold the queue. `ClipboardTextWorker`
 does its blocking read and wait on its own `DispatchQueue`, never the cooperative pool. No helper
 exists while text search is off or the queue is empty — a Copy Text trigger is the exception: the
 helper is bundled either way, so an explicit extraction spawns one with the search switch off.
@@ -288,8 +328,9 @@ under the wrong type, and `clipboard-test` pins the cases that matter.
 `search(_:filter:)` filters **after** the pinned/rest split, so a matching pin still leads its block
 in pin order, and the filter joins the search memo's key — keying on the query alone would serve
 stale rows for a render or more, since the filter changes without the query moving. One consequence
-of filtering after the fact: the FTS statement's `LIMIT 200` applies to the *unfiltered* matches, so
-a narrow filter over a broad query can show fewer rows than the history holds.
+of filtering after the fact: for every type but files, the FTS statement's `LIMIT 200` applies to the
+*unfiltered* unpinned matches, so a narrow filter over a broad query can show fewer rows than the
+history holds.
 
 ## Colours
 
@@ -457,8 +498,9 @@ Carrying file bytes would make a backup unbounded and defeat the point of refere
 ## Dragging out
 
 Every row is a drag source, so reaching another app costs one gesture instead of Reveal in Finder and
-a second drag. The press and the session are `onRowClick`'s `drag:` in
-`DesignSystem/Interaction/RowClick.swift`, shared with the launcher's
+a second drag. The press and the session belong to the list's one `listPressCatcher` in
+`DesignSystem/Interaction/RowClick.swift`, which resolves the row under the pointer from the frames
+`reportRowFrame` publishes, shared with the launcher's
 [application rows](launcher.md#dragging-an-application-out); `ClipDrag.swift` is only
 what a clip hands over. `ClipboardItem.dragPayload` says in what flavour: the file URL
 for an image or a referenced file, a URL and its text for a link, plain text for the rest. It is
@@ -477,9 +519,8 @@ copy-only for the reverse reason: the path is the user's own file, and Tinycast 
 first.** The overlay owns the whole press: select on the way down, activate on a double click, and
 start the session once the pointer passes 4pt of slop. A press that stays inside the slop was a
 click, which is why the press takes `select` and `activate` instead of sitting beside a tap gesture
-that would never fire. It declines the right button in `hitTest`, the mirror of what
-`RightClickCatcher` does with the left one — an overlay that answers every event would sit on top of
-the actions catcher and silently swallow the menu.
+that would never fire. A right click opens the row's Actions menu through the same catcher, and a
+point on no row, such as a section header, is declined in `hitTest` and falls through.
 
 **The payload resolves on mouse-down, not on every row render.**
 `ClipboardCoordinator.dragPayload` stats the file first, so a vanished one raises the HUD rather

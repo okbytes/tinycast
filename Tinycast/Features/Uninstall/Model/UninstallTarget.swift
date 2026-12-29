@@ -1,5 +1,11 @@
 import Foundation
 
+/// Device and inode from `lstat`, so trashing verifies the path wasn't swapped after scanning.
+struct FileIdentity: Hashable, Sendable {
+    let device: UInt64
+    let inode: UInt64
+}
+
 /// What an uninstall is aimed at. Pure, for `Tests/uninstall-test.swift`.
 struct UninstallTarget: Hashable, Sendable {
     let bundleURL: URL
@@ -7,6 +13,18 @@ struct UninstallTarget: Hashable, Sendable {
     let displayName: String
     /// Some apps name their support folder after `CFBundleName` rather than the display name.
     let bundleName: String?
+    let fileIdentity: FileIdentity?
+
+    init(
+        bundleURL: URL, bundleID: String?, displayName: String, bundleName: String?,
+        fileIdentity: FileIdentity? = nil
+    ) {
+        self.bundleURL = bundleURL
+        self.bundleID = bundleID
+        self.displayName = displayName
+        self.bundleName = bundleName
+        self.fileIdentity = fileIdentity
+    }
 }
 
 /// How a candidate was attributed to the target.

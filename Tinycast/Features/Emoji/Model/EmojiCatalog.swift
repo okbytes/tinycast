@@ -126,7 +126,7 @@ enum EmojiGridColumns: Int, CaseIterable, Sendable {
     }
 }
 
-/// Fitzpatrick skin tone; `modifier` is the scalar appended to tone-capable emoji.
+/// Fitzpatrick skin tone for an emoji modifier base.
 enum EmojiSkinTone: Sendable {
     case none, light, mediumLight, medium, mediumDark, dark
 
@@ -163,11 +163,21 @@ struct EmojiEntry: Identifiable, Hashable, Sendable {
 }
 
 enum EmojiCatalog {
-    /// Base scalar + tone modifier; VS16 is stripped, the modifier already forcing emoji (UTS #51).
+    private static func hasSingleBase(_ glyph: String) -> Bool {
+        let scalars = glyph.unicodeScalars
+        return scalars.first?.properties.isEmojiModifierBase == true
+            && !scalars.dropFirst().contains { $0.properties.isEmojiModifierBase }
+    }
+
     static func applyTone(_ tone: EmojiSkinTone, to glyph: String) -> String {
-        guard let modifier = tone.modifier else { return glyph }
-        var scalars = String.UnicodeScalarView(glyph.unicodeScalars.filter { $0.value != 0xFE0F })
-        scalars.append(modifier)
+        guard let modifier = tone.modifier, hasSingleBase(glyph) else { return glyph }
+        var scalars = glyph.unicodeScalars
+        let start = scalars.index(after: scalars.startIndex)
+        // Only the modified base loses VS16. Joined components keep their own presentation.
+        let next = scalars[start...].first
+        let replace = next?.value == 0xFE0F || next?.properties.isEmojiModifier == true
+        let end = replace ? scalars.index(after: start) : start
+        scalars.replaceSubrange(start..<end, with: CollectionOfOne(modifier))
         return String(scalars)
     }
 
@@ -181,6 +191,8 @@ enum EmojiCatalog {
             guard fields.count == 5, let category = EmojiCategory(rawValue: String(fields[2]))
             else { continue }
             let glyph = String(fields[0])
+            let joined = glyph.unicodeScalars.contains("\u{200D}")
+            let supportsTone = joined ? hasSingleBase(glyph) : fields[3] == "1"
             var keywords = String(fields[4])
             for pack in localizedTerms[glyph] ?? [] {
                 if !keywords.isEmpty { keywords += "," }
@@ -189,7 +201,7 @@ enum EmojiCatalog {
             result.append(
                 EmojiEntry(
                     glyph: glyph, name: String(fields[1]), category: category,
-                    supportsSkinTone: fields[3] == "1", keywords: keywords))
+                    supportsSkinTone: supportsTone, keywords: keywords))
         }
         return result
     }

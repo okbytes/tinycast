@@ -2,7 +2,6 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// Writes the last days of the `dock-watch` and `window-management` log to a file the user picks.
-/// See docs/features/window-management.md#recording-dock-episodes.
 enum DockLogExport {
     static let days = 3
     private static let predicate =
@@ -37,19 +36,14 @@ enum DockLogExport {
         let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") ?? "?"
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") ?? "?"
         let os = ProcessInfo.processInfo.operatingSystemVersionString
-        let dock = UserDefaults(suiteName: "com.apple.dock")
-        let dockSettings = [
-            "autohide \(dock?.bool(forKey: "autohide") ?? false)",
-            "orientation \(dock?.string(forKey: "orientation") ?? "bottom")",
-            "tilesize \(dock?.integer(forKey: "tilesize") ?? 0)",
-            "magnification \(dock?.bool(forKey: "magnification") ?? false)",
-        ].joined(separator: ", ")
-        let screens = NSScreen.screens.map { screen in
-            "\(screen.localizedName) frame \(screen.frame) visible \(screen.visibleFrame)"
-        }.joined(separator: "; ")
+        let snapshot = AXScreens.Snapshot()
+        let sample = AXScreens.Sample(.poll, snapshot: snapshot, diagnostics: true)
+        let dockSettings = DockReservationMonitor.describePreferences(snapshot.preferences)
+        let screens = DockReservationMonitor.describeScreens(snapshot)
         return """
             Tinycast \(version) (\(build)) on \(os), exported \(Date().ISO8601Format())
             Dock: \(dockSettings)
+            Dock windows (AX pt): \(DockReservationMonitor.describeDock(sample))
             Screens: \(screens)
 
             """

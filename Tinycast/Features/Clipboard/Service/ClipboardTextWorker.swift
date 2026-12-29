@@ -7,6 +7,8 @@ nonisolated enum ClipboardTextWorker {
     /// Mirrors `ClipboardTextExtractor.maximumTextBytes`: the helper is not in the app's module.
     private static let maximumOutputBytes = 32_000
     private static let readSize = 4096
+    /// What a helper has after a polite request before it is killed outright.
+    private static let terminationGrace: DispatchTimeInterval = .milliseconds(600)
     /// The read loop and the exit wait block, so they stay off the cooperative pool.
     private static let queue = DispatchQueue(
         label: "com.tinycast.clipboard-text", qos: .background, attributes: .concurrent)
@@ -81,6 +83,11 @@ nonisolated enum ClipboardTextWorker {
 
     /// `terminate()` traps on a process that never launched, so the state has to be asked first.
     private static func terminate(_ process: Process) {
-        if process.isRunning { process.terminate() }
+        guard process.isRunning else { return }
+        process.terminate()
+        // A helper wedged inside Vision can ignore SIGTERM, and `collect` waits for its exit.
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + terminationGrace) {
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        }
     }
 }

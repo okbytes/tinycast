@@ -1,23 +1,31 @@
 import AppKit
+import os
 // `@preconcurrency` downgrades AX diagnostics: `kAX…` are mutable C globals, but constant.
 @preconcurrency import ApplicationServices
 
 /// Every `AXUIElement` call in the feature.
 @MainActor
 enum AXWindowAccess {
+    typealias Engine = WindowPlacementEngine
+    private static let logger = Logger(subsystem: "com.tinycast.app", category: "window-management")
     /// A hung target must not stall main for the AX default. Per element, never inherited.
     static let messagingTimeout: Float = 1
     /// Slack when checking whether the app honoured the size we asked for.
-    static let clampTolerance: CGFloat = 2
+    static let clampTolerance = Engine.tolerance
 
     static let fullScreenAttribute = "AXFullScreen" as CFString
 
     // MARK: - Finding windows
 
-    static func application(for pid: pid_t) -> AXUIElement {
+    static func application(for pid: pid_t) throws(ReadFailure) -> AXUIElement {
         let application = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(application, messagingTimeout)
+        try setTimeout(on: application)
         return application
+    }
+
+    private static func setTimeout(on element: AXUIElement) throws(ReadFailure) {
+        let status = AXUIElementSetMessagingTimeout(element, messagingTimeout)
+        guard status == .success else { throw ReadFailure(attribute: "messaging timeout", status: status) }
     }
 
     struct ReadFailure: Error {
@@ -42,7 +50,9 @@ enum AXWindowAccess {
 
     static func targetWindow(in application: AXUIElement) throws(ReadFailure) -> AXUIElement? {
         for attribute in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
-            if let window = element(application, attribute), isEligible(window) { return window }
+            guard let window = element(application, attribute) else { continue }
+            try setTimeout(on: window)
+            if isEligible(window) { return window }
         }
         return try windows(in: application).first(where: isEligible)
     }
@@ -52,7 +62,7 @@ enum AXWindowAccess {
         guard let windows = value as? [AXUIElement] else {
             throw ReadFailure(attribute: kAXWindowsAttribute, status: .failure)
         }
-        for window in windows { AXUIElementSetMessagingTimeout(window, messagingTimeout) }
+        for window in windows { try setTimeout(on: window) }
         return windows
     }
 
@@ -67,18 +77,25 @@ enum AXWindowAccess {
         return unsafeBitCast(symbol, to: CopyWindowID.self)
     }()
 
+    static var hasWindowNumbers: Bool { copyWindowID != nil }
+
+    static func windowID(of window: AXUIElement) throws(ReadFailure) -> CGWindowID? {
+        guard let copyWindowID else { return nil }
+        var number: CGWindowID = 0
+        let result = copyWindowID(window, &number)
+        if result == .cannotComplete || result == .apiDisabled || result == .failure {
+            throw ReadFailure(attribute: "window number", status: result)
+        }
+        return result == .success && number != 0 ? number : nil
+    }
+
     static func episodeWindow(
-        pid: pid_t, id: Int, frame: CGRect
+        in application: AXUIElement, id: CGWindowID, frame: CGRect
     ) throws(ReadFailure) -> AXUIElement? {
-        let candidates = try windows(in: application(for: pid))
+        let candidates = try windows(in: application)
         func matches(_ window: AXUIElement, _ expectedID: Int?) throws(ReadFailure) -> Bool {
-            if let expectedID, let copyWindowID {
-                var number: CGWindowID = 0
-                let result = copyWindowID(window, &number)
-                if result == .cannotComplete || result == .apiDisabled || result == .failure {
-                    throw ReadFailure(attribute: "window number", status: result)
-                }
-                guard result == .success, Int(number) == expectedID else { return false }
+            if let expectedID {
+                guard try windowID(of: window) == CGWindowID(expectedID) else { return false }
             }
             guard try read(window, kAXRoleAttribute) as? String == kAXWindowRole,
                 try canRestore(window)
@@ -86,7 +103,7 @@ enum AXWindowAccess {
             return try readFrame(of: window).approximatelyEquals(frame, tolerance: clampTolerance)
         }
         return try uniqueMatch(
-            in: candidates, id: id, hasWindowNumbers: copyWindowID != nil, matches: matches)
+            in: candidates, id: Int(id), hasWindowNumbers: hasWindowNumbers, matches: matches)
     }
 
     static func canRestore(_ window: AXUIElement) throws(ReadFailure) -> Bool {
@@ -136,52 +153,71 @@ enum AXWindowAccess {
 
     // MARK: - Writing a frame
 
-    /// The one write sequence, so a stubborn app lands the same way from any caller.
-    /// See docs/features/window-management.md#applying-a-placement.
     static func write(
-        _ target: CGRect, anchor: WindowPlacementEngine.Anchor, to window: AXUIElement,
-        current: CGRect, canResize: Bool, canvas: CGRect?
+        _ target: CGRect, anchor: Engine.Anchor, to window: AXUIElement,
+        current: CGRect, canResize: Bool, canvas: CGRect?, dockLines: () -> [Engine.DockLine]
     ) -> CGRect? {
-        guard canResize else {
-            // It refuses to resize, so place the size it has inside the slot and stop.
-            var slot = anchor.place(current.size, in: target)
-            if let canvas { slot = WindowPlacementEngine.clamped(slot, into: canvas) }
-            guard setPosition(WindowPlacementEngine.rounded(slot).origin, on: window) else {
-                return nil
+        FrameWrite(target: target, anchor: anchor, canvas: canvas).apply(
+            from: current, canResize: canResize, dockLines: dockLines,
+            position: { setPosition($0, on: window) }, size: { setSize($0, on: window) },
+            read: { frame(of: window) })
+    }
+
+    struct FrameWrite {
+        let target: CGRect
+        let anchor: Engine.Anchor
+        let canvas: CGRect?
+
+        func apply(
+            from current: CGRect, canResize: Bool, dockLines: () -> [Engine.DockLine],
+            position: (CGPoint) -> Bool, size: (CGSize) -> Bool, read: () -> CGRect?
+        ) -> CGRect? {
+            guard canResize else {
+                let slot = Engine.correctedFrame(
+                    for: current, target: target, anchor: anchor, canvas: canvas, dockFit: false)
+                guard Engine.originDrifted(current, from: slot) else { return current }
+                return position(slot.origin) ? read() : nil
             }
-            return frame(of: window)
-        }
 
-        // size → position → size. See docs/features/window-management.md#applying-a-placement.
-        _ = setSize(target.size, on: window)
-        guard setPosition(target.origin, on: window) else {
-            _ = setSize(current.size, on: window)  // Roll the shrink back; nothing visibly moved.
-            return nil
-        }
-        _ = setSize(target.size, on: window)
+            func run(_ plan: [Engine.Setter], from source: CGRect) -> CGRect? {
+                var resized = false
+                for (index, setter) in plan.enumerated() {
+                    switch setter {
+                    case .size:
+                        resized = size(target.size)
+                        if !resized && !(index == 0 && plan == Engine.fallback) { return nil }
+                    case .position:
+                        guard position(target.origin) else {
+                            if resized { _ = size(source.size) }
+                            return nil
+                        }
+                    }
+                }
+                return read()
+            }
 
-        guard var actual = frame(of: window) else { return nil }
+            let plan = Engine.writePlan(from: current, to: target, canvas: canvas)
+            guard !plan.isEmpty else { return current }
+            guard var actual = run(plan, from: current) else { return nil }
 
-        // The second resize can shift the origin: some apps anchor on a different corner.
-        if abs(actual.minX - target.minX) > clampTolerance
-            || abs(actual.minY - target.minY) > clampTolerance
-        {
-            _ = setPosition(target.origin, on: window)
-            guard let moved = frame(of: window) else { return nil }
-            actual = moved
-        }
+            func fitsDock(_ frame: CGRect) -> Bool {
+                Engine.clampedHoldFrame(
+                    asked: target, applied: frame, anchor: anchor, canResize: true,
+                    lines: dockLines(), tolerance: Engine.tolerance) != nil
+            }
 
-        // The app overrode the width or raised the height: re-place once. Short means the Dock.
-        if abs(actual.width - target.width) > clampTolerance
-            || actual.height > target.height + clampTolerance
-        {
-            var slot = anchor.place(actual.size, in: target)
-            if let canvas { slot = WindowPlacementEngine.clamped(slot, into: canvas) }
-            _ = setPosition(WindowPlacementEngine.rounded(slot).origin, on: window)
-            guard let moved = frame(of: window) else { return nil }
-            actual = moved
+            // A Dock fit can move an intact window up. Never push it straight back down.
+            var dockFit = fitsDock(actual)
+            if !dockFit, plan != Engine.fallback, Engine.originDrifted(actual, from: target) {
+                guard let retry = run(Engine.fallback, from: actual) else { return nil }
+                actual = retry
+                dockFit = fitsDock(actual)
+            }
+            let corrected = Engine.correctedFrame(
+                for: actual, target: target, anchor: anchor, canvas: canvas, dockFit: dockFit)
+            guard Engine.originDrifted(actual, from: corrected) else { return actual }
+            return position(corrected.origin) ? read() : nil
         }
-        return actual
     }
 
     /// Cleared for the writes, never while VoiceOver runs. See docs/features/window-management.md.
@@ -209,11 +245,22 @@ enum AXWindowAccess {
         refcon: UnsafeMutableRawPointer
     ) -> AXObserver? {
         var created: AXObserver?
-        guard AXObserverCreate(pid, callback, &created) == .success, let observer = created
-        else { return nil }
-        for notification in observedNotifications {
-            AXObserverAddNotification(observer, window, notification as CFString, refcon)
+        let status = AXObserverCreate(pid, callback, &created)
+        guard status == .success, let observer = created else {
+            logger.notice("No AX observer for pid \(pid, privacy: .public), AX \(status.rawValue)")
+            return nil
         }
+        var subscribed = false
+        for notification in observedNotifications {
+            let result = AXObserverAddNotification(observer, window, notification as CFString, refcon)
+            if result == .success {
+                subscribed = true
+            } else {
+                let detail = "pid \(pid) \(notification) AX \(result.rawValue)"
+                logger.notice("AX subscription failed \(detail, privacy: .public)")
+            }
+        }
+        guard subscribed else { return nil }
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
         return observer
     }

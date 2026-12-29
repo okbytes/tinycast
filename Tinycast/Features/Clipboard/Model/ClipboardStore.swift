@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import SQLite3
 
 // Spelled as the C macro in sqlite3.h, which isn't imported into Swift.
@@ -186,6 +187,18 @@ final class ClipboardStore {
     }
     @ObservationIgnored var onItemsChanged: (() -> Void)?
     @ObservationIgnored var onSearchResultsChanged: ((String, [ClipboardItem], [ClipboardItem]) -> Void)?
+    /// A sentence to show the reader when SQLite refuses; whatever it refused did not happen.
+    @ObservationIgnored var onPersistenceFailure: ((String) -> Void)? {
+        didSet {
+            guard let onPersistenceFailure, let notice = undeliveredNotice else { return }
+            undeliveredNotice = nil
+            onPersistenceFailure(notice)
+        }
+    }
+    /// `init` can set a damaged file aside before anyone is listening, so the news waits here.
+    @ObservationIgnored private var undeliveredNotice: String?
+    /// Every copy retries a failing write, so the reader hears of it once until one succeeds.
+    @ObservationIgnored private var hasReportedCaptureFailure = false
     /// Rotated whenever the history is replaced, so a helper's late answer lands on nothing.
     @ObservationIgnored private(set) var extractionGeneration = UUID()
     @ObservationIgnored private(set) var captureGeneration = UUID()
@@ -208,10 +221,16 @@ final class ClipboardStore {
     /// Same memo for the empty query, so the pinned split runs once per mutation.
     @ObservationIgnored private var orderedCache: [ClipboardItem]?
 
+    /// UTF-16 units, the one length a string bridged from the pasteboard knows without a walk.
     nonisolated static let maxTextLength = 32_000
+    nonisolated static func fits(_ text: String) -> Bool { text.utf16.count <= maxTextLength }
+
     nonisolated private static let memoryWindow = 1000
     /// The most unpinned rows any one query answers with, ordinary and OCR-only alike.
     nonisolated private static let searchLimit = 200
+    /// Long enough to outlast another connection's commit, short enough for the main thread.
+    private static let busyTimeout: Int32 = 250
+    private static let logger = Logger(subsystem: "com.tinycast.app", category: "clipboard")
 
     nonisolated private static let insertSQL = """
         INSERT INTO items(id, kind, text, image_path, created_at, source_app, pinned_at)
@@ -280,9 +299,9 @@ final class ClipboardStore {
     @ObservationIgnored private var loadStmt: OpaquePointer?
     @ObservationIgnored private var windowFloorStmt: OpaquePointer?
     @ObservationIgnored private var searchStmt: OpaquePointer?
+    @ObservationIgnored private var fileSearchStmt: OpaquePointer?
     @ObservationIgnored private var deleteByIDStmt: OpaquePointer?
     @ObservationIgnored private var pinStmt: OpaquePointer?
-    @ObservationIgnored private var staleImagesStmt: OpaquePointer?
     @ObservationIgnored private var deleteStaleStmt: OpaquePointer?
 
     /// `directory` defaults to the per-channel store; the harness passes a throwaway one.
@@ -291,19 +310,58 @@ final class ClipboardStore {
         imagesDir = base.appendingPathComponent("images", isDirectory: true)
         dbURL = base.appendingPathComponent("clipboard.sqlite3")
         try? FileManager.default.createDirectory(at: imagesDir, withIntermediateDirectories: true)
+        chmod(imagesDir.path, 0o700)
         open()
     }
 
-    /// Idempotent, so the coordinator can re-open the file when the feature is switched back on.
+    /// Idempotent, and the retry: a file that was only busy or unreadable is still there to open.
     func open() {
         guard db == nil else { return }
-        if openDatabase() { return }
-        // Captured, not authored: discard a corrupt or outdated database and start over.
-        closeDatabase()
-        for suffix in ["", "-wal", "-shm"] {
-            try? FileManager.default.removeItem(atPath: dbURL.path + suffix)
+        var status = openDatabase()
+        if Self.isDamage(status) {
+            closeDatabase()
+            Self.logger.error("Setting aside an unusable clipboard database, SQLite \(status)")
+            if setDamagedFilesAside() {
+                status = openDatabase()
+                if status == SQLITE_OK { announceFreshStart() }
+            }
         }
-        if !openDatabase() { closeDatabase() }
+        guard status != SQLITE_OK else { return }
+        closeDatabase()
+        report("Couldn’t open clipboard history. New copies will last until you quit.", status)
+    }
+
+    /// `ERROR` is a schema this build cannot prepare, which no retry will ever change.
+    private static func isDamage(_ status: Int32) -> Bool {
+        [SQLITE_CORRUPT, SQLITE_NOTADB, SQLITE_ERROR].contains(status & 0xff)
+    }
+
+    /// Suffixes stay last, so SQLite can still open the set. False means a file would not move.
+    private func setDamagedFilesAside() -> Bool {
+        let damaged = dbURL.path + ".damaged"
+        for suffix in ["", "-wal", "-shm"] {
+            if rename(dbURL.path + suffix, damaged + suffix) == 0 { continue }
+            guard errno == ENOENT else { return false }
+            // An older quarantine's log must not be replayed into this database.
+            unlink(damaged + suffix)
+        }
+        return true
+    }
+
+    private func announceFreshStart() {
+        let notice = "Clipboard history was damaged, so Tinycast set it aside and started a new one."
+        if let onPersistenceFailure { onPersistenceFailure(notice) } else { undeliveredNotice = notice }
+    }
+
+    /// `isRoutine` marks the writes every copy repeats, as against one the reader asked for.
+    private func report(_ message: String, _ status: Int32? = nil, isRoutine: Bool = false) {
+        let status = status ?? sqlite3_extended_errcode(db)
+        Self.logger.error("\(message, privacy: .public) SQLite \(status)")
+        if isRoutine {
+            guard !hasReportedCaptureFailure else { return }
+            hasReportedCaptureFailure = true
+        }
+        onPersistenceFailure?(message)
     }
 
     /// Every accessor is statement-guarded, so a closed store answers as an empty history.
@@ -335,11 +393,14 @@ final class ClipboardStore {
         guard let stmt = loadStmt else { return }
         sqlite3_bind_int64(stmt, 1, windowFloor())
         var loaded: [ClipboardItem] = []
-        while sqlite3_step(stmt) == SQLITE_ROW {
+        var status = sqlite3_step(stmt)
+        while status == SQLITE_ROW {
             if let item = Self.row(stmt) { loaded.append(item) }
+            status = sqlite3_step(stmt)
         }
         sqlite3_reset(stmt)
         sqlite3_clear_bindings(stmt)
+        if status != SQLITE_DONE { report("Couldn’t read all of clipboard history.", status) }
         items = loaded
         ImageDerivative.removeOrphans(in: imagesDir)
         // Age passes while the app isn't running; insert-time pruning alone can't catch that.
@@ -364,20 +425,14 @@ final class ClipboardStore {
 
     func addText(_ text: String, sourceBundleID: String?) {
         if items.first?.kind == .text, items.first?.text == text { return }
-        insert(ClipboardItem(text: text, sourceBundleID: sourceBundleID))
+        insert([ClipboardItem(text: text, sourceBundleID: sourceBundleID)])
     }
 
-    /// One row per file. Batched, so a multi-file copy prunes once rather than once per file.
+    /// One row per file, in one transaction and one publication however many were copied.
     func addFiles(_ paths: [String], sourceBundleID: String?) {
         // Only a single file can be a ⌘C repeat, which is the case `addText` also guards.
         if paths.count == 1, items.first?.kind == .file, items.first?.text == paths[0] { return }
-        for path in paths {
-            let item = ClipboardItem(filePath: path, sourceBundleID: sourceBundleID)
-            if let stmt = insertStmt { Self.bindAndInsert(stmt, item) }
-            items.insert(item, at: 0)
-            trimWindow()
-        }
-        prune()
+        insert(paths.map { ClipboardItem(filePath: $0, sourceBundleID: sourceBundleID) })
     }
 
     @discardableResult
@@ -388,17 +443,15 @@ final class ClipboardStore {
         // The blob write is multi-MB I/O; only the row insert returns to the main actor.
         return Task.detached(priority: .utility) { [weak self] in
             guard (try? data.write(to: url, options: .atomic)) != nil else { return }
+            chmod(url.path, 0o600)
             guard let self else { return Self.removeBlob(atPath: url.path) }
             await self.insertCapture(item, from: capture)
         }
     }
 
     private func insertCapture(_ item: ClipboardItem, from capture: UUID) {
-        guard capture == captureGeneration else {
-            deleteBlob(item)
-            return
-        }
-        insert(item)
+        // Without a row nothing else can ever reach the blob, so it goes the same way.
+        guard capture == captureGeneration, insert([item]) else { return deleteBlob(item) }
     }
 
     /// Bulk-insert from an import: original timestamps, external image paths, deduped.
@@ -415,7 +468,8 @@ final class ClipboardStore {
     func promote(_ item: ClipboardItem) {
         // A pinned row holds its place, so re-recencying it would rewrite for no change.
         guard !item.isPinned, items.first?.id != item.id else { return }
-        reinsert(item.with(createdAt: Date(), pinnedAt: nil))
+        guard !reinsert(item.with(createdAt: Date(), pinnedAt: nil)) else { return }
+        report("Couldn’t update clipboard history.", isRoutine: true)
     }
 
     func togglePinned(_ item: ClipboardItem) {
@@ -426,7 +480,7 @@ final class ClipboardStore {
         guard item.kind == .text, !text.utf8.contains(0),
             !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return nil }
-        guard text.count <= Self.maxTextLength else { throw .tooLong }
+        guard Self.fits(text) else { throw .tooLong }
         guard let stmt = prepare("UPDATE items SET text = ?1 WHERE id = ?2 AND kind = 'text'") else {
             throw .writeFailed
         }
@@ -451,39 +505,34 @@ final class ClipboardStore {
     }
 
     func remove(_ item: ClipboardItem) {
-        textSearchMatches.removeAll { $0.id == item.id }
         if let stmt = deleteByIDStmt {
             sqlite3_bind_text(stmt, 1, item.id.uuidString, -1, SQLITE_TRANSIENT)
-            sqlite3_step(stmt)
-            sqlite3_reset(stmt)
-            sqlite3_clear_bindings(stmt)
+            guard Self.finish(stmt) else { return report("Couldn’t delete that entry.") }
         }
+        textSearchMatches.removeAll { $0.id == item.id }
         items.removeAll { $0.id == item.id }
         deleteBlob(item)
     }
 
     /// A pin is a deliberate keep, so it outlives the bulk clear; `remove` is the way to drop one.
     func clearAll() {
+        var blobs = items.filter { !$0.isPinned }.compactMap(\.imagePath).filter(owns)
+        if db != nil {
+            // RETURNING names the deleted blobs in the same pass, so no separate SELECT is needed.
+            let stmt = prepare("DELETE FROM items WHERE pinned_at IS NULL RETURNING image_path")
+            let deleted = stmt.flatMap(blobsDeleted(by:))
+            sqlite3_finalize(stmt)
+            guard let deleted else { return report("Couldn’t clear clipboard history.") }
+            blobs = deleted
+        }
         invalidateSearch()
         extractionGeneration = UUID()
         captureGeneration = UUID()
-        // RETURNING hands back the deleted blobs in the same pass, so no separate SELECT is needed.
-        if db != nil,
-            let stmt = prepare("DELETE FROM items WHERE pinned_at IS NULL RETURNING image_path")
-        {
-            var orphaned: [String] = []
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                if let path = Self.columnString(stmt, 0), owns(path) { orphaned.append(path) }
-            }
-            sqlite3_finalize(stmt)
-            if !orphaned.isEmpty {
-                Task.detached(priority: .utility) {
-                    for path in orphaned { Self.removeBlob(atPath: path) }
-                }
-            }
-        }
+        Self.removeBlobs(blobs)
         // Every pinned row is resident however old, so the window stays whole without a reload.
         items = items.filter(\.isPinned)
+        // This session's copies are gone, but the saved ones sit in a file that never opened.
+        if db == nil { report("Couldn’t clear the saved clipboard history.", SQLITE_CANTOPEN) }
     }
 
     @discardableResult
@@ -623,7 +672,7 @@ final class ClipboardStore {
     private func unfiltered(_ q: String, filter: ClipboardFilter) -> [ClipboardItem] {
         guard !q.isEmpty else { return orderedItems }
         // Pins are matched in memory: all resident, and the LIMIT would otherwise drop one.
-        let ordinary = pinnedItems.filter { $0.matches(q) } + runSearch(q).filter { !$0.isPinned }
+        let ordinary = pinnedItems.filter { $0.matches(q) } + runSearch(q, filter: filter).filter { !$0.isPinned }
         guard !textSearchMatches.isEmpty else { return ordinary }
         let ordinaryIDs = Set(ordinary.map(\.id))
         let additional = textSearchMatches.filter { !ordinaryIDs.contains($0.id) }
@@ -637,11 +686,14 @@ final class ClipboardStore {
         return pins + unpinned + extra
     }
 
-    private func runSearch(_ q: String) -> [ClipboardItem] {
+    private func runSearch(_ q: String, filter: ClipboardFilter) -> [ClipboardItem] {
         // Trigram FTS needs ≥3 characters; shorter queries filter the in-memory window.
-        guard let stmt = searchStmt, q.count >= 3 else { return fallbackSearch(q) }
+        guard let stmt = filter == .file ? fileSearchStmt : searchStmt, q.count >= 3 else {
+            return fallbackSearch(q)
+        }
         let match = "\"" + q.replacingOccurrences(of: "\"", with: "\"\"") + "\""
         sqlite3_bind_text(stmt, 1, match, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_int(stmt, 2, Int32(Self.searchLimit))
         var results: [ClipboardItem] = []
         var status = sqlite3_step(stmt)
         while status == SQLITE_ROW {
@@ -804,9 +856,7 @@ final class ClipboardStore {
         if let stmt = pinStmt {
             sqlite3_bind_double(stmt, 1, stamp.timeIntervalSince1970)
             sqlite3_bind_text(stmt, 2, item.id.uuidString, -1, SQLITE_TRANSIENT)
-            sqlite3_step(stmt)
-            sqlite3_reset(stmt)
-            sqlite3_clear_bindings(stmt)
+            guard Self.finish(stmt) else { return report("Couldn’t pin that entry.") }
         }
         if let index = items.firstIndex(where: { $0.id == item.id }) {
             items[index] = pinned
@@ -819,17 +869,21 @@ final class ClipboardStore {
 
     /// Unpinning rejoins as the newest entry. See docs/features/clipboard.md#pinned-entries.
     private func unpin(_ item: ClipboardItem) {
-        reinsert(item.with(createdAt: Date(), pinnedAt: nil))
+        guard !reinsert(item.with(createdAt: Date(), pinnedAt: nil)) else { return }
+        report("Couldn’t unpin that entry.")
     }
 
     /// Rewrites the row under the same id so it leads; a delete would take its derived text too.
-    private func reinsert(_ updated: ClipboardItem) {
-        if let stmt = prepare(
-            """
-            UPDATE items SET rowid = (SELECT COALESCE(MAX(rowid), 0) + 1 FROM items),
-              created_at = ?1, pinned_at = ?2 WHERE id = ?3
-            """)
-        {
+    private func reinsert(_ updated: ClipboardItem) -> Bool {
+        if db != nil {
+            guard
+                let stmt = prepare(
+                    """
+                    UPDATE items SET rowid = (SELECT COALESCE(MAX(rowid), 0) + 1 FROM items),
+                      created_at = ?1, pinned_at = ?2 WHERE id = ?3
+                    """)
+            else { return false }
+            defer { sqlite3_finalize(stmt) }
             sqlite3_bind_double(stmt, 1, updated.createdAt.timeIntervalSince1970)
             if let stamp = updated.pinnedAt {
                 sqlite3_bind_double(stmt, 2, stamp.timeIntervalSince1970)
@@ -837,30 +891,63 @@ final class ClipboardStore {
                 sqlite3_bind_null(stmt, 2)
             }
             sqlite3_bind_text(stmt, 3, updated.id.uuidString, -1, SQLITE_TRANSIENT)
-            sqlite3_step(stmt)
-            sqlite3_finalize(stmt)
+            guard sqlite3_step(stmt) == SQLITE_DONE else { return false }
         }
         // Array ops also cover items surfaced by FTS from beyond the in-memory window.
-        items.removeAll { $0.id == updated.id }
-        items.insert(updated, at: 0)
-        trimWindow()
+        publish([updated], over: items.filter { $0.id != updated.id })
+        return true
+    }
+
+    /// Puts `added` in front, the last of them leading, and writes `items` once for the lot.
+    private func publish(_ added: [ClipboardItem], over older: [ClipboardItem]) {
+        var window = added.reversed() + older
+        for _ in added { Self.trim(&window) }
+        items = window
     }
 
     /// Cap the in-memory window, but never drop a pinned row: those render however old they are.
-    private func trimWindow() {
-        guard items.count > Self.memoryWindow, let index = items.lastIndex(where: { !$0.isPinned })
+    private static func trim(_ window: inout [ClipboardItem]) {
+        guard window.count > memoryWindow, let index = window.lastIndex(where: { !$0.isPinned })
         else { return }
-        items.remove(at: index)
+        window.remove(at: index)
     }
 
-    private func insert(_ item: ClipboardItem) {
-        if let stmt = insertStmt { Self.bindAndInsert(stmt, item) }
-        items.insert(item, at: 0)
-        trimWindow()
+    /// Oldest first. False leaves both the table and `items` as they were.
+    @discardableResult
+    private func insert(_ added: [ClipboardItem]) -> Bool {
+        guard store(added) else { return false }
+        publish(added, over: items)
         prune()
+        return true
     }
 
-    nonisolated private static func bindAndInsert(_ stmt: OpaquePointer, _ item: ClipboardItem) {
+    /// All of the rows or none. Without a database the history is this session's, and it succeeds.
+    private func store(_ added: [ClipboardItem]) -> Bool {
+        guard let stmt = insertStmt else { return true }
+        let stored =
+            execute("BEGIN IMMEDIATE")
+            && added.allSatisfy { Self.bindAndInsert(stmt, $0) == SQLITE_DONE }
+            && execute("COMMIT")
+        if !stored {
+            report("Couldn’t save to clipboard history.", isRoutine: true)
+            _ = execute("ROLLBACK")
+        }
+        return stored
+    }
+
+    private func execute(_ sql: String) -> Bool {
+        sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK
+    }
+
+    /// Steps a cached write and leaves it ready for the next; false means nothing was written.
+    private static func finish(_ stmt: OpaquePointer) -> Bool {
+        let status = sqlite3_step(stmt)
+        sqlite3_reset(stmt)
+        sqlite3_clear_bindings(stmt)
+        return status == SQLITE_DONE
+    }
+
+    nonisolated private static func bindAndInsert(_ stmt: OpaquePointer, _ item: ClipboardItem) -> Int32 {
         sqlite3_bind_text(stmt, 1, item.id.uuidString, -1, SQLITE_TRANSIENT)
         sqlite3_bind_text(stmt, 2, item.kind.rawValue, -1, SQLITE_TRANSIENT)
         if let text = item.text {
@@ -884,9 +971,10 @@ final class ClipboardStore {
         } else {
             sqlite3_bind_null(stmt, 7)
         }
-        sqlite3_step(stmt)
+        let status = sqlite3_step(stmt)
         sqlite3_reset(stmt)
         sqlite3_clear_bindings(stmt)
+        return status
     }
 
     /// Whether a path is inside our images directory; only those are ours to delete.
@@ -898,36 +986,45 @@ final class ClipboardStore {
 
     private func prune() {
         let cutoff = Date().addingTimeInterval(-maxAge)
-        textSearchMatches.removeAll { $0.createdAt < cutoff && !$0.isPinned }
-        if let imagesStmt = staleImagesStmt, let deleteStmt = deleteStaleStmt {
-            sqlite3_bind_double(imagesStmt, 1, cutoff.timeIntervalSince1970)
-            var staleOwnedPaths: [String] = []
-            while sqlite3_step(imagesStmt) == SQLITE_ROW {
-                // Only delete files we own; an external reference just loses its row.
-                if let path = Self.columnString(imagesStmt, 0), owns(path) {
-                    staleOwnedPaths.append(path)
-                }
+        if let stmt = deleteStaleStmt {
+            sqlite3_bind_double(stmt, 1, cutoff.timeIntervalSince1970)
+            let blobs = blobsDeleted(by: stmt)
+            sqlite3_reset(stmt)
+            sqlite3_clear_bindings(stmt)
+            guard let blobs else {
+                return report("Couldn’t remove expired clipboard entries.", isRoutine: true)
             }
-            sqlite3_reset(imagesStmt)
-            sqlite3_clear_bindings(imagesStmt)
-            sqlite3_bind_double(deleteStmt, 1, cutoff.timeIntervalSince1970)
-            sqlite3_step(deleteStmt)
+            hasReportedCaptureFailure = false
             if sqlite3_changes(db) > 0 {
                 invalidateSearch(preservingMatches: true)
                 searchRevision += 1
             }
-            sqlite3_reset(deleteStmt)
-            sqlite3_clear_bindings(deleteStmt)
-            // A retention cut can strand hundreds of files, so delete them off the main actor.
-            if !staleOwnedPaths.isEmpty {
-                Task.detached(priority: .utility) {
-                    for path in staleOwnedPaths { Self.removeBlob(atPath: path) }
-                }
-            }
+            Self.removeBlobs(blobs)
         }
+        textSearchMatches.removeAll { $0.createdAt < cutoff && !$0.isPinned }
         // Against the oldest unpinned row: an exempt pin would make this permanently true.
         if items.last(where: { !$0.isPinned }).map({ $0.createdAt < cutoff }) == true {
             items.removeAll { $0.createdAt < cutoff && !$0.isPinned }
+        }
+    }
+
+    /// Runs a `DELETE … RETURNING image_path`; nil means SQLite kept the rows, so keep their files.
+    private func blobsDeleted(by stmt: OpaquePointer) -> [String]? {
+        var paths: [String] = []
+        var status = sqlite3_step(stmt)
+        while status == SQLITE_ROW {
+            // Only delete files we own; an external reference just loses its row.
+            if let path = Self.columnString(stmt, 0), owns(path) { paths.append(path) }
+            status = sqlite3_step(stmt)
+        }
+        return status == SQLITE_DONE ? paths : nil
+    }
+
+    /// A retention cut can strand hundreds of files, so delete them off the main actor.
+    private static func removeBlobs(_ paths: [String]) {
+        guard !paths.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            for path in paths { removeBlob(atPath: path) }
         }
     }
 
@@ -942,17 +1039,28 @@ final class ClipboardStore {
         ImageDerivative.removeCopies(of: url)
     }
 
-    private func openDatabase() -> Bool {
-        guard
-            sqlite3_open_v2(dbURL.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil)
-                == SQLITE_OK,
-            sqlite3_exec(db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;", nil, nil, nil)
-                == SQLITE_OK,
-            sqlite3_exec(db, Self.schema, nil, nil, nil) == SQLITE_OK
-        else { return false }
-        insertStmt = prepare(Self.insertSQL)
+    /// SQLite's own code for the first step that failed, which closing the handle would lose.
+    private func openDatabase() -> Int32 {
+        let isNew = !FileManager.default.fileExists(atPath: dbURL.path)
+        var status = sqlite3_open_v2(
+            dbURL.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil)
+        guard status == SQLITE_OK else { return status }
+        // Ahead of the first write, because the WAL copies the main file's permissions.
+        if isNew { chmod(dbURL.path, 0o600) }
+        sqlite3_busy_timeout(db, Self.busyTimeout)
+        for sql in ["PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;", Self.schema] {
+            status = sqlite3_exec(db, sql, nil, nil, nil)
+            guard status == SQLITE_OK else { return status }
+        }
+        func required(_ sql: String) -> OpaquePointer? {
+            guard status == SQLITE_OK else { return nil }
+            let stmt = prepare(sql)
+            if stmt == nil { status = sqlite3_errcode(db) }
+            return stmt
+        }
+        insertStmt = required(Self.insertSQL)
         // Two indexed branches, deliberately not one OR. See docs/features/clipboard.md#store.
-        loadStmt = prepare(
+        loadStmt = required(
             """
             SELECT id, kind, text, image_path, created_at, source_app, pinned_at FROM (
               SELECT rowid AS rid, * FROM items WHERE rowid >= ?1
@@ -960,28 +1068,26 @@ final class ClipboardStore {
               SELECT rowid AS rid, * FROM items WHERE pinned_at IS NOT NULL AND rowid < ?1
             ) ORDER BY rid DESC
             """)
-        windowFloorStmt = prepare(
+        windowFloorStmt = required(
             "SELECT rowid FROM items WHERE pinned_at IS NULL ORDER BY rowid DESC LIMIT 1 OFFSET ?")
-        searchStmt = prepare(
-            """
-            SELECT i.id, i.kind, i.text, i.image_path, i.created_at, i.source_app, i.pinned_at
-            FROM (
-              SELECT rowid FROM items_fts WHERE items_fts MATCH ?
-              ORDER BY rowid DESC LIMIT \(Self.searchLimit)
-            ) f JOIN items i ON i.rowid = f.rowid ORDER BY f.rowid DESC
-            """)
-        deleteByIDStmt = prepare("DELETE FROM items WHERE id = ?")
+        searchStmt = required(Self.searchSQL())
+        fileSearchStmt = required(Self.searchSQL(matching: "i.kind = 'file' AND"))
+        deleteByIDStmt = required("DELETE FROM items WHERE id = ?")
         // Only ever sets a stamp: unpinning rewrites the whole row so it leads the history again.
-        pinStmt = prepare("UPDATE items SET pinned_at = ? WHERE id = ?")
-        staleImagesStmt = prepare(
-            """
-            SELECT image_path FROM items
-            WHERE created_at < ? AND pinned_at IS NULL AND image_path IS NOT NULL
-            """)
-        deleteStaleStmt = prepare("DELETE FROM items WHERE created_at < ? AND pinned_at IS NULL")
-        return insertStmt != nil && loadStmt != nil && windowFloorStmt != nil && searchStmt != nil
-            && deleteByIDStmt != nil && pinStmt != nil && staleImagesStmt != nil
-            && deleteStaleStmt != nil
+        pinStmt = required("UPDATE items SET pinned_at = ? WHERE id = ?")
+        deleteStaleStmt = required(
+            "DELETE FROM items WHERE created_at < ? AND pinned_at IS NULL RETURNING image_path")
+        return status
+    }
+
+    /// Eligibility sits inside the limit, so rows the caller would drop cannot use it up first.
+    private static func searchSQL(matching condition: String = "") -> String {
+        """
+        SELECT i.id, i.kind, i.text, i.image_path, i.created_at, i.source_app, i.pinned_at
+        FROM items_fts JOIN items i ON i.rowid = items_fts.rowid
+        WHERE items_fts MATCH ?1 AND \(condition) i.pinned_at IS NULL
+        ORDER BY items_fts.rowid DESC LIMIT ?2
+        """
     }
 
     private func prepare(_ sql: String) -> OpaquePointer? {
@@ -992,23 +1098,22 @@ final class ClipboardStore {
 
     private func closeDatabase() {
         [
-            insertStmt, loadStmt, windowFloorStmt, searchStmt, deleteByIDStmt, pinStmt,
-            staleImagesStmt, deleteStaleStmt
+            insertStmt, loadStmt, windowFloorStmt, searchStmt, fileSearchStmt, deleteByIDStmt,
+            pinStmt, deleteStaleStmt
         ].forEach { sqlite3_finalize($0) }
         insertStmt = nil
         loadStmt = nil
         windowFloorStmt = nil
         searchStmt = nil
+        fileSearchStmt = nil
         deleteByIDStmt = nil
         pinStmt = nil
-        staleImagesStmt = nil
         deleteStaleStmt = nil
         sqlite3_close_v2(db)
         db = nil
     }
 
-    /// Streams an import into the file off-main; a staged blob moves into `imagesDirectory`,
-    /// which is what makes `owns` true and lets retention reclaim it later.
+    /// Streams an import into the file off-main and answers with the rows that were committed.
     nonisolated static func importStoredItems(
         inDatabaseAt url: URL, adoptingImagesInto imagesDirectory: URL? = nil,
         _ items: some Sequence<ClipboardItem>
@@ -1029,22 +1134,40 @@ final class ClipboardStore {
             return 0
         }
         defer { sqlite3_finalize(stmt) }
-        var inserted = 0
         // One transaction for the batch: ~1 WAL commit rather than one per row.
-        sqlite3_exec(db, "BEGIN", nil, nil, nil)
+        guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { return 0 }
+        var inserted = 0
+        var adopted: [String] = []
+        var status = SQLITE_DONE
         for staged in items {
             let item = adoptionTarget(staged, in: imagesDirectory)
             guard keys.insert(importKey(item)).inserted else { continue }
-            if item.imagePath != staged.imagePath,
-                !moveBlob(from: staged.imagePath, to: item.imagePath)
-            {
+            var blob: String?
+            if item.imagePath != staged.imagePath {
+                switch adoptBlob(from: staged.imagePath, to: item.imagePath) {
+                case .created: blob = item.imagePath
+                case .existing: break
+                case .failed: continue
+                }
+            }
+            status = bindAndInsert(stmt, item)
+            // An id already in the table refuses one row; it is no reason to lose the rest.
+            if status == SQLITE_CONSTRAINT {
+                if let blob { removeBlob(atPath: blob) }
                 continue
             }
-            bindAndInsert(stmt, item)
+            if let blob { adopted.append(blob) }
+            guard status == SQLITE_DONE else { break }
             inserted += 1
         }
-        sqlite3_exec(db, "COMMIT", nil, nil, nil)
-        return inserted
+        if status == SQLITE_DONE || status == SQLITE_CONSTRAINT,
+            sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK
+        {
+            return inserted
+        }
+        sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+        for path in adopted { removeBlob(atPath: path) }
+        return 0
     }
 
     /// Hashed, never held: a whole history's text must not sit in memory to dedupe an import.
@@ -1069,13 +1192,23 @@ final class ClipboardStore {
             sourceBundleID: item.sourceBundleID, pinnedAt: item.pinnedAt)
     }
 
-    /// false leaves the row out, so none ever points into a staging tree about to be discarded.
-    nonisolated private static func moveBlob(from source: String?, to destination: String?) -> Bool {
-        guard let source, let destination else { return false }
+    private enum BlobAdoption { case created, existing, failed }
+
+    /// Reuses an existing file on disk so a backup restore works after a damaged database reset.
+    nonisolated private static func adoptBlob(
+        from source: String?, to destination: String?
+    ) -> BlobAdoption {
+        guard let source, let destination else { return .failed }
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: destination, isDirectory: &isDirectory) {
+            return isDirectory.boolValue ? .failed : .existing
+        }
         let from = URL(fileURLWithPath: source)
         let to = URL(fileURLWithPath: destination)
-        return (try? FileManager.default.moveItem(at: from, to: to)) != nil
+        let moved =
+            (try? FileManager.default.moveItem(at: from, to: to)) != nil
             || (try? FileManager.default.copyItem(at: from, to: to)) != nil
+        return moved ? .created : .failed
     }
 
     /// Past the memory window, off-main. `READWRITE` because a WAL reader still writes `-shm`.

@@ -1,5 +1,6 @@
 // Standalone test for the clipboard store, compiling the real source rather than a copy.
 import Foundation
+import SQLite3
 
 @main
 @MainActor
@@ -27,6 +28,10 @@ struct ClipboardTests {
         importedImagesArriveOnce()
         multiFileCopyMakesOneRowEach()
         batchTrimming()
+        aFailedOpenKeepsTheHistory()
+        aDamagedDatabaseIsSetAside()
+        aRefusedWriteChangesNothing()
+        aFailedImportLeavesNothingBehind()
         try await imageLifetimes()
         try textEdits()
         referencedFilesOutliveTheirRows()
@@ -588,6 +593,16 @@ struct ClipboardTests {
             let images =
                 (try? FileManager.default.contentsOfDirectory(atPath: store.imagesDir.path)) ?? []
             expect(images == ["blob.png"], "and no second copy of the blob")
+
+            // Restoring after a database reset must reuse a blob that is already on disk.
+            let preExisting = store.imagesDir.appendingPathComponent("orphan.png")
+            let stagedOrphan = staging.appendingPathComponent("orphan.png")
+            try? Data("old-png".utf8).write(to: preExisting)
+            try? Data("new-png".utf8).write(to: stagedOrphan)
+            let orphanItem = ClipboardItem(imagePath: stagedOrphan.path, sourceBundleID: nil)
+            let restored = ClipboardStore.importStoredItems(
+                inDatabaseAt: store.dbURL, adoptingImagesInto: store.imagesDir, [orphanItem])
+            expect(restored == 1, "import restores an image whose blob already exists on disk")
         }
     }
 
@@ -601,6 +616,15 @@ struct ClipboardTests {
                 "and the reader inserts them newest-last")
             store.addFiles(["/tmp/c.pdf"], sourceBundleID: nil)
             expect(store.items.count == 3, "re-copying the leading file adds no row")
+
+            var publications = 0
+            store.onItemsChanged = { publications += 1 }
+            store.addFiles((0..<32).map { "/tmp/batch-\($0)" }, sourceBundleID: nil)
+            expect(publications == 1, "a batch is published once, not once per file")
+            let order = store.items.map(\.id)
+            expect(store.items.first?.filePath == "/tmp/batch-31", "the last path handed in leads")
+            store.load()
+            expect(store.items.map(\.id) == order, "and SQLite holds the batch in the same order")
         }
     }
 
@@ -752,6 +776,144 @@ struct ClipboardTests {
             expect(!store.search("item 11", filter: .all).isEmpty, "trim preserves searchable history")
         }
     }
+
+    /// A file that was only locked or unreadable for one launch must come back whole.
+    static func aFailedOpenKeepsTheHistory() {
+        for cause in ["locked", "unreadable"] {
+            withStore { seeded, dir in
+                seed(seeded)
+                seeded.close()
+                let path = seeded.dbURL.path
+                let blocker = cause == "locked" ? connect(to: path, "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE") : nil
+                if blocker == nil { chmod(path, 0) }
+
+                let store = ClipboardStore(directory: dir)
+                var messages: [String] = []
+                store.onPersistenceFailure = { messages.append($0) }
+                store.open()
+                expect(messages.count == 1, "a \(cause) database is reported")
+                store.addText("this session only", sourceBundleID: nil)
+                expect(texts(store) == ["this session only"], "\(cause): copies still work in memory")
+
+                sqlite3_close(blocker)
+                chmod(path, 0o600)
+                store.open()
+                store.load()
+                expect(store.items.count == 20, "\(cause): every clip is still on disk")
+                expect(store.items.filter(\.isPinned).count == 5, "\(cause): and so is every pin")
+                expect(!exists(path + ".damaged"), "\(cause): nothing was set aside")
+            }
+        }
+    }
+
+    static func aDamagedDatabaseIsSetAside() {
+        withStore { seeded, dir in
+            seed(seeded)
+            seeded.close()
+            let path = seeded.dbURL.path
+            guard var bytes = try? Data(contentsOf: seeded.dbURL) else { return fail("seeded file") }
+            bytes[0] ^= 0xFF
+            try? bytes.write(to: seeded.dbURL)
+            try? Data("older quarantine".utf8).write(to: URL(fileURLWithPath: path + ".damaged-wal"))
+
+            let store = ClipboardStore(directory: dir)
+            var messages: [String] = []
+            store.onPersistenceFailure = { messages.append($0) }
+            expect(messages.count == 1, "damage found in init is reported once someone listens")
+            expect(
+                (try? Data(contentsOf: URL(fileURLWithPath: path + ".damaged"))) == bytes,
+                "the damaged file is kept byte for byte")
+            let log = try? String(contentsOfFile: path + ".damaged-wal", encoding: .utf8)
+            expect(log != "older quarantine", "without an older quarantine's log beside it")
+            store.addText("fresh start", sourceBundleID: nil)
+            store.load()
+            expect(texts(store) == ["fresh start"], "and a new database takes over")
+        }
+    }
+
+    /// `items` and the blobs follow what SQLite committed, never what was asked of it.
+    static func aRefusedWriteChangesNothing() {
+        withStore { store, _ in
+            let blob = store.imagesDir.appendingPathComponent("kept.png")
+            try? Data("pixels".utf8).write(to: blob)
+            store.importEntries([
+                ClipboardItem(
+                    imagePath: blob.path, createdAt: Date().addingTimeInterval(-3_600), sourceBundleID: nil),
+                entry("text", at: Date())
+            ])
+            guard let image = store.items.last, let text = store.items.first else { return fail("seeded") }
+            var messages: [String] = []
+            store.onPersistenceFailure = { messages.append($0) }
+            let writer = connect(to: store.dbURL.path, "BEGIN IMMEDIATE")
+            let before = store.items
+
+            store.remove(image)
+            store.togglePinned(text)
+            store.clearAll()
+            expect(messages.count == 3, "each action the reader took says it failed")
+            store.addFiles(["/tmp/a", "/tmp/b"], sourceBundleID: nil)
+            store.promote(image)
+            store.maxAge = 60
+            store.enforceLimits()
+            expect(messages.count == 4, "while a run of failing captures speaks once")
+            expect(store.items == before, "the list still shows what the database holds")
+            expect(exists(blob.path), "and no image outlived its row, or the other way round")
+
+            sqlite3_exec(writer, "ROLLBACK", nil, nil, nil)
+            sqlite3_close(writer)
+            store.enforceLimits()
+            store.remove(text)
+            expect(store.items.isEmpty, "the same requests succeed once the lock is gone")
+        }
+    }
+
+    static func aFailedImportLeavesNothingBehind() {
+        withStore { store, dir in
+            store.addText("already here", sourceBundleID: nil)
+            let existing = store.items[0]
+            let duplicate = ClipboardItem(
+                id: existing.id, kind: .text, text: "same id", imagePath: nil, createdAt: Date(),
+                sourceBundleID: nil)
+            expect(
+                store.importEntries([duplicate, entry("new", at: Date())]) == 1,
+                "a refused id is not counted, and costs only its own row")
+
+            let staged = ["good.png", "bad.png"].map { name -> ClipboardItem in
+                let url = dir.appendingPathComponent(name)
+                try? Data(name.utf8).write(to: url)
+                return ClipboardItem(imagePath: url.path, sourceBundleID: nil)
+            }
+            // Overflows at run time, so the first row is in before the second one fails.
+            let saboteur = connect(
+                to: store.dbURL.path,
+                """
+                CREATE TRIGGER sabotage AFTER INSERT ON items WHEN new.image_path LIKE '%bad.png'
+                BEGIN SELECT abs(-9223372036854775807 - 1); END
+                """)
+            defer { sqlite3_close(saboteur) }
+            let inserted = ClipboardStore.importStoredItems(
+                inDatabaseAt: store.dbURL, adoptingImagesInto: store.imagesDir, staged)
+            expect(inserted == 0, "a batch that fails part-way reports no rows")
+            store.load()
+            expect(store.items.count == 2, "because none were committed")
+            let images = try? FileManager.default.contentsOfDirectory(atPath: store.imagesDir.path)
+            expect(images == [], "and the images it had already moved in are gone")
+        }
+    }
+
+    static func seed(_ store: ClipboardStore) {
+        for index in 0..<20 { store.addText("clip \(index)", sourceBundleID: nil) }
+        for index in 0..<5 { store.togglePinned(item(store, "clip \(index)")) }
+    }
+
+    static func connect(to path: String, _ sql: String) -> OpaquePointer? {
+        var db: OpaquePointer?
+        expect(sqlite3_open(path, &db) == SQLITE_OK, "second connection opens")
+        expect(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK, "second connection runs \(sql)")
+        return db
+    }
+
+    static func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: path) }
 
     static func imageLifetimes() async throws {
         let directory = scratchDirectory()

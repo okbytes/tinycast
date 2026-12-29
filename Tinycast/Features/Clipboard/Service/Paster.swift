@@ -7,6 +7,9 @@ enum Paster {
         case activate, inPlace
     }
 
+    /// Runs before every write to the general pasteboard, which holds one copy: ours erases theirs.
+    static var willWriteGeneral: () -> Void = {}
+
     @discardableResult
     static func copy(
         _ item: ClipboardItem, store: ClipboardStore, to pb: NSPasteboard = .general
@@ -18,8 +21,15 @@ enum Paster {
 
     @discardableResult
     static func copyPlainText(_ text: String, to pb: NSPasteboard = .general) -> Bool {
-        pb.clearContents()
+        clear(pb)
         return pb.setString(text, forType: .string)
+    }
+
+    /// Unmarked, so an image Tinycast made enters history like any other copy.
+    @discardableResult
+    static func copyPNG(_ data: Data, to pb: NSPasteboard = .general) -> Bool {
+        clear(pb)
+        return pb.setData(data, forType: .png)
     }
 
     @discardableResult
@@ -55,8 +65,13 @@ enum Paster {
 
     private static func publish(_ entry: NSPasteboardItem, to pb: NSPasteboard) -> Bool {
         guard entry.setData(Data(), forType: ClipboardManager.internalType) else { return false }
-        pb.clearContents()
+        clear(pb)
         return pb.writeObjects([entry])
+    }
+
+    private static func clear(_ pb: NSPasteboard) {
+        if pb.name == .general { willWriteGeneral() }
+        pb.clearContents()
     }
 
     static func pasteContents(
@@ -114,10 +129,21 @@ enum Paster {
         }
     }
 
+    /// The key that types V here, by the layout's Command table first: Dvorak's ANSI V sends ⌘K.
+    static func pasteKeyCode() -> CGKeyCode {
+        for modifiers in [UInt32(cmdKey >> 8), 0] {
+            let key = (0..<128).first {
+                ASCIIKeyboardLayout.character(for: $0, modifiers: modifiers)?.lowercased() == "v"
+            }
+            if let key { return CGKeyCode(key) }
+        }
+        return CGKeyCode(kVK_ANSI_V)
+    }
+
     private static func postCommandV(toPid pid: pid_t) -> Bool {
         guard !IsSecureEventInputEnabled() else { return false }
         let source = CGEventSource(stateID: .combinedSessionState)
-        let key = CGKeyCode(kVK_ANSI_V)
+        let key = pasteKeyCode()
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true),
             let up = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false)
         else { return false }

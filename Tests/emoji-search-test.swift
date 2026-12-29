@@ -65,6 +65,23 @@ struct EmojiSearchTests {
                 "\(query) finds \(glyph) in the first \(maxRank) results")
         }
 
+        let fire = index.search("fire", frequent: frequent)
+        expect(
+            fire.first?.glyph == "🔥" && index.search(":fire", frequent: frequent) == fire
+                && index.search(":fire:", frequent: frequent) == fire,
+            "a leading colon and a full shortcode preserve the entire fire ranking")
+        for (query, glyph) in [("thank you", "🙏"), ("feeling tired", "😫"), ("ship it", "🚢")] {
+            expect(index.search(query, frequent: frequent).first?.glyph == glyph, "\(query) finds \(glyph)")
+        }
+        expect(index.search("on vacation", frequent: frequent).isEmpty, "no scattered fallback matches")
+        for (query, expected) in [
+            ("and waving", []), ("face joy", ["😂", "🤣", "🥲", "🥹", "😹"]),
+            ("tears joy", ["😂", "😹", "🥹"]), ("red heart", ["❤️", "🫀"]),
+            ("hand wa", ["👋", "🫷", "🫸", "🔫"])
+        ] {
+            expect(index.search(query, frequent: frequent).map(\.glyph) == expected, "\(query) keeps its order")
+        }
+
         // Packs for the Mac's languages join English, which keeps its ranking for every user.
         let resources = Bundle(path: "Tinycast/Resources")!
         let multilingual = EmojiIndex()
@@ -117,6 +134,17 @@ struct EmojiSearchTests {
             "accent and width folding are preserved")
 
         let boundaries = EmojiIndex()
+        await boundaries.load("A|ship it|ob|0|\nB|ship|ob|0|\nC|warship|ob|0|\nD|shipping|ob|0|")
+        expect(
+            boundaries.search("ship it", frequent: frequent).map(\.glyph) == ["A"],
+            "strict matches suppress the fallback")
+        expect(
+            boundaries.search("my ship", frequent: frequent).map(\.glyph) == ["B", "A", "D"],
+            "fallback keeps whole words and prefixes but excludes inner substrings")
+        await boundaries.load("A|ship|ob|0|\nB|red|ob|0|\nC|red ship|ob|0|")
+        expect(
+            boundaries.search("my red ship", frequent: frequent).map(\.glyph) == ["C", "A", "B"],
+            "matching both content words beats an exact match on either one")
         await boundaries.load("A|zebra|ob|0|red,blue\nB|ladybug bug|ob|0|red")
         expect(
             !boundaries.search("db", frequent: frequent).contains { $0.glyph == "A" },

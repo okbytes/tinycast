@@ -2,6 +2,7 @@
 // Every case drives `NSPasteboard.withUniqueName()`: writing to `.general` would land in the
 // reader's own running Tinycast as a genuine copy.
 import AppKit
+import Carbon.HIToolbox
 
 @main
 @MainActor
@@ -20,6 +21,10 @@ struct PasteboardTests {
         rejectedFilesDoNotCountTowardTheCap()
         theBoundedReaderStopsAtItsLimit()
         aModernFileURLSuppressesTheLegacyFallback()
+        aRepeatedRejectionIsTestedOnce()
+        oversizedTextIsNeverDecoded()
+        aCopyReplacedMidReadIsNotAdmitted()
+        pasteFollowsTheKeyboardLayout()
         fileEntriesWriteBackAsFiles()
         aVanishedFileWritesNothing()
         await imagesWritePixelsAndPaths()
@@ -264,6 +269,100 @@ struct PasteboardTests {
         }
     }
 
+    static func aRepeatedRejectionIsTestedOnce() {
+        let missing = URL(fileURLWithPath: "/nowhere/missing.txt")
+        let kept = ["a", "b"].map { URL(fileURLWithPath: "/fixture/\($0).txt") }
+        let copied = Array(repeating: missing, count: 500) + [kept[0], missing, kept[1], kept[0]]
+        for legacy in [false, true] {
+            let pb = fileBoard(copied, legacy: legacy)
+            defer { pb.releaseGlobally() }
+            var visited: [URL] = []
+            let matched = PasteboardFiles.urls(on: pb, limit: cap) { url in
+                visited.append(url)
+                return url != missing
+            }
+            expect(matched == [kept[0], kept[1], kept[0]], "accepted repeats keep their place")
+            expect(visited == [missing] + matched, "one missing path costs one test (legacy: \(legacy))")
+        }
+    }
+
+    /// 20 MB took seconds of main thread to decode, trim and count before it was turned away.
+    static func oversizedTextIsNeverDecoded() {
+        withScratch { dir in
+            let store = ClipboardStore(directory: dir)
+            let manager = ClipboardManager(store: store, settings: AppSettings())
+            let pb = board()
+            defer { pb.releaseGlobally() }
+            pb.setString(String(repeating: "héllo wörld 日本 ", count: 1_000_000), forType: .string)
+            let elapsed = ContinuousClock().measure { manager.capture(pb, sourceBundleID: nil) }
+            expect(store.items.isEmpty, "a 20 MB copy is not recorded")
+            expect(elapsed < .milliseconds(200), "and is refused on its size alone (\(elapsed))")
+
+            let limit = ClipboardStore.maxTextLength
+            for (text, fits) in [
+                (String(repeating: "本", count: limit), true),
+                (String(repeating: "😀", count: limit / 2), true),
+                (String(repeating: "本", count: limit + 1), false),
+                (String(repeating: "a", count: limit + 1), false),
+                (String(repeating: " \n", count: 100), false)
+            ] {
+                let count = store.items.count
+                pb.clearContents()
+                pb.setString(text, forType: .string)
+                manager.capture(pb, sourceBundleID: nil)
+                expect(
+                    store.items.count == count + (fits ? 1 : 0),
+                    "\(text.utf16.count) units of \(text.prefix(1).debugDescription) fit: \(fits)")
+            }
+        }
+    }
+
+    /// The markers were read off one copy, so they say nothing about the one that replaced it.
+    static func aCopyReplacedMidReadIsNotAdmitted() {
+        final class Replacing: NSObject, NSPasteboardItemDataProvider {
+            func pasteboard(
+                _ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+                provideDataForType type: NSPasteboard.PasteboardType
+            ) {
+                pasteboard?.clearContents()
+                pasteboard?.setString("secret", forType: .string)
+                pasteboard?.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+            }
+        }
+        withScratch { dir in
+            let store = ClipboardStore(directory: dir)
+            let manager = ClipboardManager(store: store, settings: AppSettings())
+            let pb = board()
+            defer { pb.releaseGlobally() }
+            let provider = Replacing()
+            let item = NSPasteboardItem()
+            // Read ahead of the text, so the text that follows belongs to the newer copy.
+            item.setDataProvider(provider, forTypes: [.fileURL])
+            pb.clearContents()
+            pb.writeObjects([item])
+            let changeCount = pb.changeCount
+            manager.capture(pb, changeCount: changeCount, sourceBundleID: nil)
+            expect(pb.changeCount != changeCount, "the board really was replaced during the read")
+            expect(store.items.isEmpty, "so the secret is not recorded under the first copy's markers")
+        }
+    }
+
+    static func pasteFollowsTheKeyboardLayout() {
+        let base: UInt32 = 0
+        let command = UInt32(cmdKey >> 8)
+        defer { ASCIIKeyboardLayout.tables = [:] }
+        for (name, tables, key) in [
+            ("US", [command: [9: "v"], base: [9: "v"]], 9),
+            ("Dvorak", [command: [9: "k", 47: "v"], base: [9: "k", 47: "v"]], 47),
+            ("Dvorak – QWERTY ⌘", [command: [9: "v"], base: [9: "k", 47: "v"]], 9),
+            ("a layout without a Command table", [base: [47: "v"]], 47),
+            ("no layout at all", [:], 9)
+        ] as [(String, [UInt32: [Int: String]], CGKeyCode)] {
+            ASCIIKeyboardLayout.tables = tables
+            expect(Paster.pasteKeyCode() == key, "\(name) types ⌘V with key \(key)")
+        }
+    }
+
     static func fileBoard(_ urls: [URL], legacy: Bool) -> NSPasteboard {
         let pb = board()
         if legacy {
@@ -477,6 +576,15 @@ final class AppSettings {
 
 enum Permissions {
     static func canControl(_ app: NSRunningApplication, prompt: Bool) -> Bool { false }
+}
+
+@MainActor
+enum ASCIIKeyboardLayout {
+    /// Characters by key code, one table per modifier state, standing in for the reader's layout.
+    static var tables: [UInt32: [Int: String]] = [:]
+    static func character(for keyCode: Int, modifiers: UInt32 = 0) -> String? {
+        tables[modifiers]?[keyCode]
+    }
 }
 
 final class NotificationToken {

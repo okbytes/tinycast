@@ -123,6 +123,7 @@ enum LauncherOrder {
 
     /// Nil when the entry does not match at all.
     private struct Facts {
+        let isTypo: Bool
         let alias: AliasHit
         let titleExact: Bool
         /// The best of the title and alternate titles; an exact hit is `Int.max`.
@@ -137,30 +138,78 @@ enum LauncherOrder {
             let typedLength = query.typed.units.count
             alias = signals.alias.map { Self.aliasHit($0, query.typed) } ?? .none
             let titleMatch = LauncherMatch.match(query.latin, in: profile.title)
-            var alternateTitles = profile.alternateTitles
-            if alias == .none, let text = signals.alias { alternateTitles.append(text) }
-            let alternates = alternateTitles.map { LauncherMatch.match(query.typed, in: $0) }
-            let subtitleMatch = profile.subtitle.flatMap { LauncherMatch.match(query.latin, in: $0) }
+            let extraAlias = alias == .none ? signals.alias : nil
 
             func passes(_ outcome: LauncherMatch.Outcome?, _ length: Int) -> Bool {
                 outcome.map { sensitivity.accepts($0, queryLength: length) } ?? false
             }
+
+            var bestTitle = Self.value(titleMatch)
+            var hasTitleExact = titleMatch == .exact
+            var hasAcceptedAlternate = false
+            for alternate in profile.alternateTitles {
+                let outcome = LauncherMatch.match(query.typed, in: alternate)
+                if passes(outcome, typedLength) { hasAcceptedAlternate = true }
+                if outcome == .exact { hasTitleExact = true }
+                bestTitle = max(bestTitle, Self.value(outcome))
+            }
+            if let extraAlias {
+                let outcome = LauncherMatch.match(query.typed, in: extraAlias)
+                if passes(outcome, typedLength) { hasAcceptedAlternate = true }
+                if outcome == .exact { hasTitleExact = true }
+                bestTitle = max(bestTitle, Self.value(outcome))
+            }
+
+            let subtitleMatch = profile.subtitle.flatMap { LauncherMatch.match(query.latin, in: $0) }
             let isMatching =
-                alias != .none || passes(titleMatch, latinLength)
-                || alternates.contains { passes($0, typedLength) } || passes(subtitleMatch, latinLength)
+                alias != .none || passes(titleMatch, latinLength) || hasAcceptedAlternate
+                || passes(subtitleMatch, latinLength)
                 || profile.keywords.contains {
                     passes(LauncherMatch.match(query.latin, in: $0), latinLength)
                 }
-            guard isMatching else { return nil }
 
-            titleExact = titleMatch == .exact || alternates.contains { $0 == .exact }
-            title = alternates.reduce(Self.value(titleMatch)) { max($0, Self.value($1)) }
-            titlePrefix =
-                profile.title.units.starts(with: query.latin.units)
-                || alternateTitles.contains { $0.units.starts(with: query.typed.units) }
-            subtitleExact = subtitleMatch == .exact
-            subtitle = Self.value(subtitleMatch)
-            term = Self.termHit(signals.usage.searchTerms, query.latin.units)
+            if isMatching {
+                isTypo = false
+                titleExact = hasTitleExact
+                title = bestTitle
+                titlePrefix =
+                    profile.title.units.starts(with: query.latin.units)
+                    || profile.alternateTitles.contains { $0.units.starts(with: query.typed.units) }
+                    || (extraAlias?.units.starts(with: query.typed.units) ?? false)
+                subtitleExact = subtitleMatch == .exact
+                subtitle = Self.value(subtitleMatch)
+                term = Self.termHit(signals.usage.searchTerms, query.latin.units)
+                return
+            }
+
+            guard
+                query.latin.nonSeparatorCount >= LauncherMatch.typoSwapMinimumLength
+                    || query.typed.nonSeparatorCount >= LauncherMatch.typoSwapMinimumLength
+            else { return nil }
+
+            var typoTitle = LauncherMatch.typoSwap(query.latin, in: profile.title) ?? .min
+            for alternate in profile.alternateTitles {
+                if let score = LauncherMatch.typoSwap(query.typed, in: alternate) {
+                    typoTitle = max(typoTitle, score)
+                }
+            }
+            if let extraAlias, let score = LauncherMatch.typoSwap(query.typed, in: extraAlias) {
+                typoTitle = max(typoTitle, score)
+            }
+            let typoSubtitle =
+                profile.subtitle.flatMap { LauncherMatch.typoSwap(query.latin, in: $0) } ?? .min
+            let typoKeyword =
+                typoTitle == .min && typoSubtitle == .min
+                && profile.keywords.contains { LauncherMatch.typoSwap(query.latin, in: $0) != nil }
+            guard typoTitle != .min || typoSubtitle != .min || typoKeyword else { return nil }
+
+            isTypo = true
+            titleExact = false
+            title = typoTitle
+            titlePrefix = typoTitle >= 2
+            subtitleExact = false
+            subtitle = typoSubtitle
+            term = .none
         }
 
         /// A miss sorts below every alignment.
@@ -216,6 +265,14 @@ enum LauncherOrder {
     /// Negative puts `a` first; the first rule that separates the two decides.
     private static func compare(_ a: Candidate, _ b: Candidate, length: Int) -> Int {
         guard let x = a.facts, let y = b.facts else { return tiebreak(a, b) }
+        // Every normal match ranks strictly above any typo-swap fallback.
+        if x.isTypo || y.isTypo {
+            guard x.isTypo, y.isTypo else { return x.isTypo ? 1 : -1 }
+            let order = first(
+                descending(max(x.title, x.subtitle), max(y.title, y.subtitle)), frecency(a, b),
+                descending(x.title, y.title), descending(a.signals.priority, b.signals.priority))
+            return order ?? collate(a, b)
+        }
         if x.alias != y.alias, x.alias == .exact || y.alias == .exact {
             return x.alias == .exact ? -1 : 1
         }

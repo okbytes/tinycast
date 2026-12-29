@@ -27,14 +27,14 @@ struct EmojiScreen: PaletteScreen {
         isBrowsing && (vm.emojiCategoryFilter == .all || vm.emojiCategoryFilter == .pinned)
     }
 
-    private var sections: [EmojiGridSection] {
-        EmojiGrid.sections(
+    private var layout: EmojiGridLayout {
+        EmojiGrid.layout(
             query: vm.query, index: index, frequent: frequent, pinned: pinned,
             filter: vm.emojiCategoryFilter, columns: columns)
     }
 
     /// Flat grid order across sections — what the selection indexes.
-    var rows: [EmojiEntry] { sections.flatMap(\.entries) }
+    var rows: [EmojiEntry] { layout.entries }
 
     var primaryActionTitle: String { vm.pasteTarget?.pasteTitle ?? "Paste" }
 
@@ -109,13 +109,12 @@ struct EmojiScreen: PaletteScreen {
 
     /// One visual row vertically, spilling into the neighbour by column; one cell horizontally.
     func move(_ delta: Int, axis: PaletteAxis, from selection: Int) -> Int? {
-        let sections = sections
-        let count = sections.reduce(0) { $0 + $1.entries.count }
+        let layout = layout
+        let count = layout.entries.count
         guard count > 0 else { return nil }
         switch axis {
         case .vertical:
-            let geometry = EmojiGridGeometry(
-                counts: sections.map(\.entries.count), columns: columns.rawValue)
+            let geometry = layout.geometry
             return delta > 0 ? geometry.down(from: selection) : geometry.up(from: selection)
         case .horizontal:
             return min(max(selection + delta, 0), count - 1)
@@ -128,16 +127,15 @@ struct EmojiScreen: PaletteScreen {
 
     @ViewBuilder
     private func content(selection: Int) -> some View {
-        let sections = sections
+        let layout = layout
         if !index.isLoaded {
             EmptyResults(text: "Loading emoji…")
-        } else if sections.isEmpty {
+        } else if layout.entries.isEmpty {
             EmptyResults(text: "No emoji found")
         } else {
             EmojiGridView(
-                sections: sections,
+                layout: layout,
                 selection: selection,
-                columns: columns,
                 onSelect: { vm.selection = $0 },
                 onActivate: { activate(at: vm.selection) },
                 onActions: { flat in

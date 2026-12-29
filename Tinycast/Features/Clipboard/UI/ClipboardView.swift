@@ -3,6 +3,9 @@ import SwiftUI
 
 struct ClipboardList: View {
     @Environment(PaletteState.self) private var vm
+    /// Row frames for the list's one press catcher; a class, so a layout pass re-renders nothing.
+    @State private var frames = RowFrames()
+    private static let space = "clipboard-list"
 
     let results: [ClipboardItem]
     let selectedID: ClipboardItem.ID?
@@ -15,11 +18,12 @@ struct ClipboardList: View {
     @Environment(ClipboardStore.self) private var store
 
     private enum Row: Identifiable {
-        case header(String)
+        /// `run` counts the title's appearances: an import can revisit a date the list has left.
+        case header(String, run: Int)
         case item(ClipboardItem, slot: Character?)
         var id: String {
             switch self {
-            case .header(let title): return "header-" + title
+            case .header(let title, let run): return "header-\(title)-\(run)"
             case .item(let item, _): return item.id.uuidString
             }
         }
@@ -34,11 +38,15 @@ struct ClipboardList: View {
     private var rows: [Row] {
         var rows: [Row] = []
         var currentTitle: String?
+        var runs: [String: Int] = [:]
         var pinnedSlot = 0
+        let buckets = DateBuckets()
         for item in results {
-            let title = item.isPinned ? "Pinned" : DateBucket(for: item.createdAt).title
+            let title = item.isPinned ? "Pinned" : buckets.bucket(for: item.createdAt).title
             if title != currentTitle {
-                rows.append(.header(title))
+                let run = runs[title, default: 0]
+                rows.append(.header(title, run: run))
+                runs[title] = run + 1
                 currentTitle = title
             }
             let slot = item.isPinned ? PinSlots.digit(at: pinnedSlot) : nil
@@ -55,7 +63,7 @@ struct ClipboardList: View {
                 LazyVStack(spacing: 0) {
                     ForEach(rows) { row in
                         switch row {
-                        case .header(let title):
+                        case .header(let title, _):
                             SectionHeader(title: title, isFirst: row.id == rows.first?.id)
                         case .item(let item, let slot):
                             ClipboardRow(
@@ -63,22 +71,14 @@ struct ClipboardList: View {
                                 imageURL: store.imageURL(for: item),
                                 ownsImage: store.ownsImage(of: item), slot: slot
                             )
-                            .selectionFrame(item.id == selectedID)
                             .contentShape(Rectangle())
-                            // The light catcher: `.contextMenu` stalls.
-                            .onRightClick { onActions(item) }
-                            .onRowClick(
-                                select: { onSelect(item) },
-                                activate: {
-                                    onSelect(item)
-                                    onActivate()
-                                },
-                                drag: RowDrag(
-                                    item: { onDragPayload(item)?.dragItem }, dropped: onDropped)
-                            )
+                            .reportRowFrame(item.id.uuidString, to: frames, in: Self.space)
+                            .selectionFrame(item.id == selectedID)
                         }
                     }
                 }
+                .coordinateSpace(.named(Self.space))
+                .listPressCatcher(resolve: press(at:))
                 .padding(.horizontal, Theme.Spacing.md)
                 .padding(.top, Theme.Spacing.xs)
                 .padding(.bottom, Theme.Spacing.md)
@@ -91,6 +91,22 @@ struct ClipboardList: View {
             .scrollFollowsSelection(
                 intent: { vm.scrollIntent }, row: selectedID?.uuidString, atOrigin: firstRowSelected, proxy: proxy)
         }
+    }
+
+    /// The row under a point in the list's space, as the press the one catcher performs for it.
+    private func press(at point: CGPoint) -> RowPress? {
+        guard let id = frames.id(at: point, among: Set(results.map(\.id.uuidString))),
+            let item = results.first(where: { $0.id.uuidString == id })
+        else { return nil }
+        return RowPress(
+            activation: .doubleClick,
+            select: { onSelect(item) },
+            activate: {
+                onSelect(item)
+                onActivate()
+            },
+            actions: { onActions(item) },
+            drag: RowDrag(item: { onDragPayload(item)?.dragItem }, dropped: onDropped))
     }
 }
 
@@ -120,6 +136,31 @@ enum DateBucket: Int {
         } else {
             self = .earlier
         }
+    }
+}
+
+/// Date boundaries resolved once per list, so a row costs comparisons and not `Calendar` calls.
+struct DateBuckets {
+    private let today, yesterday, week, month: Range<Date>
+
+    init(now: Date = Date(), calendar: Calendar = .current) {
+        // Half-open, where `DateInterval.contains` would put midnight in both of its days.
+        func span(_ unit: Calendar.Component, around date: Date) -> Range<Date> {
+            calendar.dateInterval(of: unit, for: date).map { $0.start..<$0.end } ?? date..<date
+        }
+        today = span(.day, around: now)
+        // Calendar arithmetic, because the day before a clock change is not 24 hours long.
+        yesterday = span(.day, around: calendar.date(byAdding: .day, value: -1, to: now) ?? now)
+        week = span(.weekOfYear, around: now)
+        month = span(.month, around: now)
+    }
+
+    /// Yesterday is asked before the week it usually belongs to.
+    func bucket(for date: Date) -> DateBucket {
+        if today.contains(date) { return .today }
+        if yesterday.contains(date) { return .yesterday }
+        if week.contains(date) { return .thisWeek }
+        return month.contains(date) ? .thisMonth : .earlier
     }
 }
 

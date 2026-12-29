@@ -67,8 +67,13 @@ enum UninstallScanner {
 
             // Bundle pinned first; the rest by path, which is the order the list shows.
             let leftovers = candidates.filter { $0.evidence != .bundle }.sorted { $0.path < $1.path }
+            let scannedTarget = UninstallTarget(
+                bundleURL: target.bundleURL, bundleID: target.bundleID,
+                displayName: target.displayName, bundleName: target.bundleName,
+                fileIdentity: bundle?.fileIdentity ?? target.fileIdentity)
             return UninstallPlan(
-                target: target, candidates: candidates.filter { $0.evidence == .bundle } + leftovers,
+                target: scannedTarget,
+                candidates: candidates.filter { $0.evidence == .bundle } + leftovers,
                 isTargetRunning: isTargetRunning)
         }
     }
@@ -252,14 +257,15 @@ enum UninstallScanner {
             evidence: evidence,
             isDirectory: scanned.facts.isDirectory,
             size: walkable ? nil : MeasuredSize(bytes: scanned.byteSize),
-            protection: protection)
+            protection: protection,
+            fileIdentity: scanned.identity)
     }
 
     /// `lstat`, never `stat`: a symlink is judged as the link, not as whatever it points at.
     private static func inspect(
         _ path: String, parent: ParentFacts?
     )
-        -> (facts: PathFacts, byteSize: Int64)?
+        -> (facts: PathFacts, byteSize: Int64, identity: FileIdentity)?
     {
         var info = stat()
         guard lstat(path, &info) == 0 else { return nil }
@@ -279,8 +285,10 @@ enum UninstallScanner {
             isOwnedByCurrentUser: info.st_uid == geteuid(),
             parentIsWritable: parent.isWritable,
             parentIsSticky: parent.isSticky)
+        let identity = FileIdentity(
+            device: UInt64(bitPattern: Int64(info.st_dev)), inode: UInt64(info.st_ino))
         // `st_size`, not `st_blocks`: a 593-byte plist occupies a block and must not read as 4 kB.
-        return (facts, Int64(info.st_size))
+        return (facts, Int64(info.st_size), identity)
     }
 
     /// The permission that actually governs a trash, resolved once per root.

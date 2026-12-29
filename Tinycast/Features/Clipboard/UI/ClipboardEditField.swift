@@ -8,7 +8,7 @@ final class ClipboardEditState {
     init(_ text: String) { self.text = text }
 
     var canSave: Bool {
-        text.count <= ClipboardStore.maxTextLength
+        ClipboardStore.fits(text)
             && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !text.utf8.contains(0)
     }

@@ -9,10 +9,42 @@ struct EmojiGridSection: Identifiable {
     var id: String { title }
 }
 
+@MainActor
 enum EmojiGrid {
+    private struct Key: Equatable {
+        let index: ObjectIdentifier
+        let revision: Int
+        let frequent: ObjectIdentifier
+        let frequentRevision: Int
+        let pinned: ObjectIdentifier
+        let pinnedRevision: Int
+        let query: String
+        let filter: EmojiCategoryFilter
+        let columns: EmojiGridColumns
+    }
+
+    // The palette recreates EmojiScreen for selection changes. Cache only immutable grid data.
+    private static var memo = Memo<Key, EmojiGridLayout>()
+
+    static func layout(
+        query: String, index: EmojiIndex, frequent: FrequentEmojiStore,
+        pinned: PinnedEmojiStore, filter: EmojiCategoryFilter, columns: EmojiGridColumns
+    ) -> EmojiGridLayout {
+        let key = Key(
+            index: ObjectIdentifier(index), revision: index.revision,
+            frequent: ObjectIdentifier(frequent), frequentRevision: frequent.revision,
+            pinned: ObjectIdentifier(pinned), pinnedRevision: pinned.revision,
+            query: query, filter: filter, columns: columns)
+        return memo.value(for: key) {
+            let sections = sections(
+                query: query, index: index, frequent: frequent, pinned: pinned,
+                filter: filter, columns: columns)
+            return EmojiGridLayout(sections: sections, columns: columns)
+        }
+    }
+
     /// Ranked results while searching, otherwise pinned, frequent and catalog sections in order.
-    @MainActor
-    static func sections(
+    private static func sections(
         query: String, index: EmojiIndex, frequent: FrequentEmojiStore,
         pinned: PinnedEmojiStore, filter: EmojiCategoryFilter, columns: EmojiGridColumns
     ) -> [EmojiGridSection] {
@@ -63,7 +95,6 @@ enum EmojiGrid {
     }
 
     /// Two rows of the latest emoji, counted over the catalog so a glyph it lacks takes no cell.
-    @MainActor
     static func frequentlyUsed(
         _ frequent: FrequentEmojiStore, in index: EmojiIndex, columns: EmojiGridColumns
     ) -> [EmojiEntry] {
@@ -72,11 +103,23 @@ enum EmojiGrid {
 }
 
 /// One grid row of cells; `start` is its first cell's flat selection index.
-private struct EmojiGridRow: Identifiable {
+private final class EmojiGridRow: Identifiable, Sendable {
     let id: String
     let start: Int
     let entries: ArraySlice<EmojiEntry>
     let isLastInSection: Bool
+
+    init(id: String, start: Int, entries: ArraySlice<EmojiEntry>, isLastInSection: Bool) {
+        self.id = id
+        self.start = start
+        self.entries = entries
+        self.isLastInSection = isLastInSection
+    }
+
+    func selectedColumn(at selection: Int) -> Int? {
+        guard selection >= start, selection < start + entries.count else { return nil }
+        return selection - start
+    }
 
     subscript(column: Int) -> EmojiEntry {
         entries[entries.index(entries.startIndex, offsetBy: column)]
@@ -96,19 +139,18 @@ private enum EmojiGridItem: Identifiable {
     }
 }
 
-struct EmojiGridView: View {
-    @Environment(PaletteState.self) private var vm
+struct EmojiGridLayout {
+    let entries: [EmojiEntry]
+    let geometry: EmojiGridGeometry
+    fileprivate let columns: EmojiGridColumns
+    fileprivate let items: [EmojiGridItem]
+    private let sections: [EmojiGridSection]
 
-    let sections: [EmojiGridSection]
-    /// Flat selection index across all sections, as in the list modes.
-    let selection: Int
-    let columns: EmojiGridColumns
-    let onSelect: (Int) -> Void
-    let onActivate: () -> Void
-    let onActions: (Int) -> Void
-
-    /// Headers + rows in visible order; rows are the scroll targets. docs/features/emoji.md
-    private var items: [EmojiGridItem] {
+    init(sections: [EmojiGridSection], columns: EmojiGridColumns) {
+        self.sections = sections
+        self.columns = columns
+        entries = sections.count == 1 ? sections[0].entries : sections.flatMap(\.entries)
+        geometry = EmojiGridGeometry(counts: sections.map(\.entries.count), columns: columns.rawValue)
         var items: [EmojiGridItem] = []
         for section in sections {
             items.append(
@@ -130,11 +172,11 @@ struct EmojiGridView: View {
                 row += 1
             }
         }
-        return items
+        self.items = items
     }
 
     /// The row holding the selection; IDs are section-namespaced, as frequents repeat.
-    private var selectedRowID: String? {
+    fileprivate func rowID(at selection: Int) -> String? {
         guard let section = sections.last(where: { selection >= $0.start }),
             selection - section.start < section.entries.count
         else { return nil }
@@ -142,10 +184,22 @@ struct EmojiGridView: View {
     }
 
     /// First grid row; selecting into it restores the origin instead, so its header shows.
-    private var firstRowID: String? { sections.first.map { $0.id + "-row-0" } }
+    fileprivate var firstRowID: String? { sections.first.map { $0.id + "-row-0" } }
+}
+
+struct EmojiGridView: View {
+    @Environment(PaletteState.self) private var vm
+
+    let layout: EmojiGridLayout
+    /// Flat selection index across all sections, as in the list modes.
+    let selection: Int
+    let onSelect: (Int) -> Void
+    let onActivate: () -> Void
+    let onActions: (Int) -> Void
 
     var body: some View {
-        let items = items
+        let items = layout.items
+        let selectedRowID = layout.rowID(at: selection)
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -156,9 +210,10 @@ struct EmojiGridView: View {
                                 title: title, count: count, isFirst: item.id == items.first?.id)
                         case .row(let row):
                             EmojiGridRowView(
-                                row: row, selection: selection, columns: columns,
+                                row: row, selectedColumn: row.selectedColumn(at: selection), columns: layout.columns,
                                 onSelect: onSelect, onActivate: onActivate, onActions: onActions
                             )
+                            .equatable()
                             .padding(
                                 .bottom,
                                 row.isLastInSection ? 0 : Theme.Spacing.md
@@ -177,7 +232,7 @@ struct EmojiGridView: View {
             .thinScrollbar()
             // Snap to the origin on the first grid row so its header shows too.
             .scrollFollowsSelection(
-                intent: { vm.scrollIntent }, row: selectedRowID, atOrigin: selectedRowID == firstRowID, proxy: proxy
+                intent: { vm.scrollIntent }, row: selectedRowID, atOrigin: selectedRowID == layout.firstRowID, proxy: proxy
             )
         }
     }
@@ -205,13 +260,18 @@ private struct EmojiSectionHeader: View {
 }
 
 /// One grid row, owning all interaction for its cells. See docs/features/emoji.md#rendering.
-private struct EmojiGridRowView: View {
+private struct EmojiGridRowView: View, Equatable {
     let row: EmojiGridRow
-    let selection: Int
+    let selectedColumn: Int?
     let columns: EmojiGridColumns
     let onSelect: (Int) -> Void
     let onActivate: () -> Void
     let onActions: (Int) -> Void
+
+    // Rows belong to one layout. The actions read the live palette, never a captured selection.
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.row === rhs.row && lhs.selectedColumn == rhs.selectedColumn
+    }
 
     @Environment(PaletteState.self) private var palette
     @State private var hoveredColumn: Int?
@@ -231,7 +291,7 @@ private struct EmojiGridRowView: View {
                 if column < row.entries.count {
                     EmojiCell(
                         glyph: row[column].display(),
-                        selected: row.start + column == selection,
+                        selected: column == selectedColumn,
                         hovered: column == hoveredColumn,
                         size: cellSize
                     )

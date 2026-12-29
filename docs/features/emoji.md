@@ -36,11 +36,17 @@ declines navigation so it cannot consume an arrow press.
 - **Keywords keep their CLDR phrase boundaries.** The generator joins them with commas and keeps every
   annotation, and a single-word query fuzzy-matches the name and each keyword on its own, so a
   subsequence never spans two keywords.
-- **Every word of a multiword query must start a word** in the name or a keyword, in any order. A literal
-  phrase outranks words found in the name, which outrank words assembled from name and keywords.
+- **For multiword queries, each term must start a word** in the name or a keyword, in any order.
+  A literal phrase outranks words found in the name, which outrank words assembled from name and
+  keywords.
+- **If a phrase has no matches**, the picker drops common English filler words and scores the
+  remaining words separately. It adds their scores for each emoji, counting only exact matches,
+  prefixes and word starts. For example, `feeling tired` finds 😫. Phrases without filler words
+  keep the first pass's results.
 - **A full name ranks first, then a complete leading name word, then an exact keyword**, then a partial
   leading word: `birthday` keeps 🎂 first, and `pray` favours the annotation over "prayer beads".
-- **Colon-wrapped queries are unwrapped**, so `:+1:` reuses CLDR's `+1` annotation with no alias table.
+- **Shortcodes work as you type.** `:fire` and `:fire:` have the same order as `fire`, and `:+1:`
+  uses CLDR's `+1` annotation.
 - **Other languages add keywords; English always stays.** `AppCore` loads one pack per language in
   `Locale.preferredLanguages`, matched by `Bundle.preferredLocalizations` (`zh-CN` reads `zh-Hans`), so
   a Simplified Chinese Mac finds 🐱 by `猫` and by `cat`. Pack terms join after the English keywords,
@@ -49,15 +55,19 @@ declines navigation so it cannot consume an arrow press.
   until conversion. Packs ship for German, Spanish, French, Japanese, Korean, Portuguese, Russian and
   Simplified Chinese.
 - **Search text is folded once, at load.** `EmojiIndex` keeps a `FuzzyMatch.Candidate` for each name
-  and keyword, so a keystroke folds only the query. Folding non-ASCII keywords per keystroke made one
-  pack cost 5–7× the English-only search.
+  and keyword, so a keystroke folds only the query. For ASCII searches a per-entry byte mask and
+  a subsequence check over the decomposed text reject impossible hits before scoring. The check
+  starts over for each query word to allow reordered phrases. The index keeps the eight most
+  recent rankings for backspacing, keyed by query, limit, catalog revision and usage history.
 - **Usage breaks ties, never tiers.** The top 100 glyphs from `FrequentEmojiStore.top` add a 100…1
   bonus, and the store's identity and revision are in the search memo key.
 
 ## Rendering
 
-Two structural decisions in `EmojiGridView` are load-bearing, and both are about the ~2,000 cells the
-grid can realize.
+**Selection reuses the layout.** The grid builds sections, flat selection order, navigation offsets
+and row descriptors together. Changes to the catalog, pins, history, query, filter or column count
+invalidate that layout. Each row receives only its selected column, or nil, so an arrow press
+changes the inputs of at most two rows.
 
 **Interaction lives on the row, never the cell.** Tap, double-tap, right-click and hover are attached
 once per `EmojiGridRowView`. A fast scroll realizes every cell, and per-cell interaction
@@ -89,9 +99,10 @@ current selection; the Actions menu or ⌥⌘↑/↓ can then move it up or down
 is counted over the pins the catalog can show, so a stored glyph it lacks — from a newer backup — never
 shifts one.
 
-Grid density is six through ten columns. A fresh picker opens at `EmojiGridColumns.default`, ten,
-and copies each glyph in `EmojiSkinTone.default`, no modifier; both are hardcoded rather than
-preferences, so changing either is an edit to that constant. Zoom, from Actions or its chords, writes
-only `PaletteState.emojiGridColumnsOverride`, so it lasts for that picker session. Actual Size (`⌘0`) clears that override; `⌘+` and `⌘-`
-remove or add one column. Removing the selected item from the leading Pinned section keeps the
-selection on the neighbour that takes its place instead of following the item into the catalog.
+The default skin tone is `EmojiSkinTone.none`. For a single modifier base, the tone goes immediately
+after the base and replaces its variation selector if present. Joined components retain their own
+selectors. Sequences with multiple modifier bases keep their original glyph.
+
+Grid density is six through ten columns. Actual Size (`⌘0`) restores the ten-column default.
+Zoom In (`⌘+`) removes one column and Zoom Out (`⌘-`) adds one. Removing the selected item from
+the leading Pinned section keeps the selection on the neighbour that takes its place.

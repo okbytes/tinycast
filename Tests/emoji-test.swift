@@ -103,6 +103,21 @@ struct EmojiTests {
 
         // Skin tone application
         expect(EmojiCatalog.applyTone(.dark, to: "👋") == "👋🏿", "modifier appended")
+        for (glyph, toned) in [
+            ("👩‍💻", "👩🏽‍💻"), ("🏃‍♂️", "🏃🏽‍♂️"), ("🕵️‍♀️", "🕵🏽‍♀️"), ("👍", "👍🏽")
+        ] {
+            let entry = entries.first { $0.glyph == glyph }
+            expect(entry?.supportsSkinTone == true, "\(glyph) accepts a modifier")
+            expect(
+                entry?.display(tone: .medium).unicodeScalars.elementsEqual(toned.unicodeScalars) == true,
+                "\(glyph) preserves every scalar after the modified base")
+        }
+        for glyph in ["🧑‍🤝‍🧑", "👩‍👩‍👦", "👩‍❤️‍👨"] {
+            expect(
+                entries.first { $0.glyph == glyph }?.supportsSkinTone == false
+                    && EmojiCatalog.applyTone(.light, to: glyph) == glyph,
+                "\(glyph) cannot be modified as a single person")
+        }
         let victory = entries.first { $0.name == "victory hand" }!
         expect(victory.glyph.unicodeScalars.contains { $0.value == 0xFE0F }, "✌️ base carries VS16")
         let toned = victory.display(tone: .light)

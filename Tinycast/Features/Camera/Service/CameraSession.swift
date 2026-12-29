@@ -19,6 +19,8 @@ final class CameraSession {
         ).devices
     }
 
+    private let queue = DispatchQueue(label: "com.tinycast.camera-session", qos: .userInitiated)
+    private var generation: UInt64 = 0
     private var capture: AVCaptureSession?
     private var photoOutput: AVCapturePhotoOutput?
     private var device: AVCaptureDevice?
@@ -26,29 +28,41 @@ final class CameraSession {
 
     /// Blocking on `startRunning` is the point: the first frame is video, not black.
     func start() async -> Feed {
+        generation &+= 1
+        let startGeneration = generation
         var access = Permissions.cameraAccess()
         if access == .notDetermined {
             _ = await Permissions.requestCameraAccess()
             access = Permissions.cameraAccess()
         }
+        guard generation == startGeneration else { return .noCamera }
         guard access == .granted else { return .denied }
         guard let capture = capture ?? configure() else { return .noCamera }
         self.capture = capture
         guard !capture.isRunning else { return .live(capture) }
         let box = CaptureBox(session: capture)
-        await Task.detached { box.session.startRunning() }.value
+        await runOnQueue { box.session.startRunning() }
+        guard generation == startGeneration else {
+            // Only stop if `stop()` released this session, never if a newer `start()` adopted it.
+            if self.capture !== capture {
+                queue.async { if box.session.isRunning { box.session.stopRunning() } }
+            }
+            return .noCamera
+        }
         return .live(capture)
     }
 
     func stop() {
+        generation &+= 1
         guard let capture else { return }
         // Every open rebuilds through `configure`, which skips a camera unplugged since.
         self.capture = nil
         photoOutput = nil
-        guard capture.isRunning else { return }
-        // The camera light must go out with the panel, so this is never left to deallocation.
+        // Always enqueue stop: an in-flight `startRunning` may not have flipped `isRunning` yet.
         let box = CaptureBox(session: capture)
-        Task.detached { box.session.stopRunning() }
+        queue.async {
+            if box.session.isRunning { box.session.stopRunning() }
+        }
     }
 
     var hasMultipleDevices: Bool { Self.devices.count > 1 }
@@ -57,20 +71,37 @@ final class CameraSession {
     func switchToNextDevice() async {
         let devices = Self.devices
         guard devices.count > 1, let capture, let device else { return }
+        let swapGeneration = generation
         // A device the discovery session does not list wraps to the first one rather than sticking.
         let index = devices.firstIndex(of: device) ?? devices.count - 1
         let next = devices[(index + 1) % devices.count]
         guard let input = try? AVCaptureDeviceInput(device: next) else { return }
         let box = CaptureBox(session: capture, input: input)
-        await Task.detached {
+        let swapped = await runOnQueue { () -> Bool in
             box.session.beginConfiguration()
-            for existing in box.session.inputs { box.session.removeInput(existing) }
+            defer { box.session.commitConfiguration() }
+            let previousInputs = box.session.inputs
+            for existing in previousInputs { box.session.removeInput(existing) }
             if let input = box.input, box.session.canAddInput(input) {
                 box.session.addInput(input)
+                return true
             }
-            box.session.commitConfiguration()
-        }.value
+            for previous in previousInputs where box.session.canAddInput(previous) {
+                box.session.addInput(previous)
+            }
+            return false
+        }
+        guard swapped, generation == swapGeneration, self.capture === capture else { return }
         self.device = next
+    }
+
+    /// Serializes every `AVCaptureSession` mutation off-main on one FIFO queue.
+    private func runOnQueue<Value: Sendable>(
+        _ work: @escaping @Sendable () -> Value
+    ) async -> Value {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: work()) }
+        }
     }
 
     /// PNG rather than the camera's own encoding, so the clipboard history records it as an image.

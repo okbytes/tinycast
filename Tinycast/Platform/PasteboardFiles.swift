@@ -10,17 +10,23 @@ enum PasteboardFiles {
         urls(on: pasteboard, limit: .max) { _ in true }
     }
 
-    /// Filters while decoding, so a ten-thousand-file select-all stops decoding at the limit.
+    /// Filters while decoding and stops at the limit. `predicate` hears of a rejected file once.
     static func urls(
         on pasteboard: NSPasteboard, limit: Int, matching predicate: (URL) -> Bool
     ) -> [URL] {
         guard limit > 0 else { return [] }
         var matches: [URL] = []
         var hasFileURL = false
+        var rejectedURLs: Set<Data> = []
         for item in pasteboard.pasteboardItems ?? [] {
-            guard let url = url(from: item) else { continue }
+            let data = item.data(forType: .fileURL)
+            if let data, rejectedURLs.contains(data) { continue }
+            guard let url = url(from: item, data: data) else { continue }
             hasFileURL = true
-            guard predicate(url) else { continue }
+            guard predicate(url) else {
+                if let data { rejectedURLs.insert(data) }
+                continue
+            }
             matches.append(url)
             if matches.count == limit { return matches }
         }
@@ -28,9 +34,13 @@ enum PasteboardFiles {
         guard !hasFileURL,
             let paths = pasteboard.propertyList(forType: legacyFilenames) as? [String]
         else { return matches }
-        for path in paths {
+        var rejectedPaths: Set<String> = []
+        for path in paths where !rejectedPaths.contains(path) {
             let url = URL(fileURLWithPath: path)
-            guard predicate(url) else { continue }
+            guard predicate(url) else {
+                rejectedPaths.insert(path)
+                continue
+            }
             matches.append(url)
             if matches.count == limit { return matches }
         }
@@ -38,9 +48,8 @@ enum PasteboardFiles {
     }
 
     /// `public.file-url` arrives as UTF-8 data on most boards and as a string on some.
-    private static func url(from item: NSPasteboardItem) -> URL? {
-        if let data = item.data(forType: .fileURL),
-            let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL
+    private static func url(from item: NSPasteboardItem, data: Data?) -> URL? {
+        if let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL
         {
             return url
         }

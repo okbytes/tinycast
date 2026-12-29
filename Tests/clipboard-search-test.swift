@@ -33,6 +33,7 @@ struct ClipboardSearchTests {
         precondition(ClipboardStore.importStoredItems(inDatabaseAt: store.dbURL, entries) == entries.count)
         store.load()
         try await compare(store, phase: "disabled by default")
+        eligibleRowsAreNotCrowdedOut(in: directory.appendingPathComponent("crowded"))
         precondition(store.setTextSearchEnabled(true))
         for entry in entries {
             if let text = metadata[entry.id] {
@@ -93,6 +94,29 @@ struct ClipboardSearchTests {
         print("\(checks) search comparisons passed")
     }
 
+    /// Newer pins and prose used to fill the limit and leave the matching files out.
+    static func eligibleRowsAreNotCrowdedOut(in directory: URL) {
+        let store = ClipboardStore(directory: directory)
+        let now = Date()
+        let entries = (0..<500).map { index in
+            ClipboardItem(
+                id: UUID(), kind: index < 10 ? .file : .text, text: "/needle/\(index)",
+                imagePath: nil, createdAt: now.addingTimeInterval(Double(index - 500)),
+                sourceBundleID: nil,
+                pinnedAt: index >= 260 ? now.addingTimeInterval(Double(index)) : nil)
+        }
+        precondition(store.importEntries(entries) == entries.count)
+        precondition(
+            store.search("needle", filter: .file).map(\.id) == entries.prefix(10).reversed().map(\.id),
+            "every matching file is found behind 240 pins and 250 text entries")
+        let all = store.search("needle", filter: .all)
+        precondition(all.prefix(240).map(\.id) == entries.suffix(240).map(\.id), "pins lead in pin order")
+        precondition(
+            all.dropFirst(240).map(\.id) == entries[60..<260].reversed().map(\.id),
+            "and the newest 200 unpinned matches follow")
+        checks += 3
+    }
+
     static func sameResults(_ actual: [ClipboardItem], _ expected: [ClipboardItem]) -> Bool {
         actual.map(\.id) == expected.map(\.id) && actual.map(\.isPinned) == expected.map(\.isPinned)
     }
@@ -105,13 +129,12 @@ struct ClipboardSearchTests {
         for query in queries {
             let trimmed = query.trimmingCharacters(in: .whitespaces)
             let candidates = trimmed.count < 3 ? store.items : all
-            let normal =
-                trimmed.isEmpty
-                ? store.items.filter { !$0.isPinned }
-                : Array(candidates.filter { $0.matches(trimmed) }.prefix(trimmed.count < 3 ? Int.max : 200))
-                    .filter { !$0.isPinned }
+            let unpinned = candidates.filter { !$0.isPinned }
+            let matching = trimmed.isEmpty ? unpinned : unpinned.filter { $0.matches(trimmed) }
             let normalPins = trimmed.isEmpty ? pins : pins.filter { $0.matches(trimmed) }
             for filter in ClipboardFilter.allCases {
+                let eligible = filter == .file ? matching.filter { $0.kind == .file } : matching
+                let normal = Array(eligible.prefix(trimmed.count < 3 ? Int.max : 200))
                 _ = store.search("", filter: .all)
                 var completed = false
                 store.onSearchResultsChanged = { _, _, _ in completed = true }

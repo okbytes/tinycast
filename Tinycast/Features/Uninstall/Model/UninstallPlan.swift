@@ -27,6 +27,22 @@ struct UninstallCandidate: Identifiable, Hashable, Sendable {
     /// Nil until a directory's walk lands; a file's size comes straight from its `lstat`.
     var size: MeasuredSize?
     var protection: UninstallProtection
+    let fileIdentity: FileIdentity?
+
+    init(
+        path: String, name: String, locationLabel: String, evidence: UninstallEvidence,
+        isDirectory: Bool, size: MeasuredSize?, protection: UninstallProtection,
+        fileIdentity: FileIdentity? = nil
+    ) {
+        self.path = path
+        self.name = name
+        self.locationLabel = locationLabel
+        self.evidence = evidence
+        self.isDirectory = isDirectory
+        self.size = size
+        self.protection = protection
+        self.fileIdentity = fileIdentity
+    }
 
     var id: String { path }
     var url: URL { URL(fileURLWithPath: path) }

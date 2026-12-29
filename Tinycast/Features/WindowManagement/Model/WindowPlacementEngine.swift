@@ -210,12 +210,70 @@ enum WindowPlacementEngine {
         return rounded(clamped(moved, into: canvas))
     }
 
+    // MARK: - Frame writes
+
+    static let tolerance: CGFloat = 2
+    enum Setter: Sendable { case size, position }
+    static let fallback: [Setter] = [.size, .position, .size]
+
+    static func writePlan(from source: CGRect?, to target: CGRect, canvas: CGRect?) -> [Setter] {
+        guard let source else { return fallback }
+        if source.approximatelyEquals(target, tolerance: tolerance) { return [] }
+        guard let canvas, canvas.contains(CGPoint(x: source.midX, y: source.midY)),
+            canvas.contains(target)
+        else { return fallback }
+
+        let width = target.width - source.width
+        let height = target.height - source.height
+        let move = originDrifted(source, from: target)
+        if abs(width) <= tolerance && abs(height) <= tolerance { return [.position] }
+        if width >= 0, height >= 0,
+            canvas.contains(CGRect(origin: target.origin, size: source.size))
+        {
+            return move ? [.position, .size] : [.size]
+        }
+        if width <= 0, height <= 0,
+            canvas.contains(CGRect(origin: source.origin, size: target.size))
+        {
+            return move ? [.size, .position] : [.size]
+        }
+        return fallback
+    }
+
+    static func originDrifted(_ actual: CGRect, from target: CGRect) -> Bool {
+        abs(actual.minX - target.minX) > tolerance || abs(actual.minY - target.minY) > tolerance
+    }
+
+    static func correctedFrame(
+        for actual: CGRect, target: CGRect, anchor: Anchor, canvas: CGRect?, dockFit: Bool
+    ) -> CGRect {
+        var slot = anchor.place(actual.size, in: target)
+        if let canvas { slot = clamped(slot, into: canvas) }
+        slot = rounded(slot)
+        if dockFit { slot.origin.y = actual.minY }
+        return slot
+    }
+
     // MARK: - Held frames
+
+    struct DockLine: Equatable, Sendable {
+        let bottom: CGFloat
+        let y: CGFloat
+
+        init(screen: Screen, inset: CGFloat) {
+            bottom = screen.frame.maxY
+            y = bottom - inset
+        }
+
+        func matches(before: CGRect, after: CGRect, tolerance: CGFloat) -> Bool {
+            before.maxY <= bottom + tolerance && before.maxY - y > tolerance
+                && abs(after.maxY - y) <= tolerance
+        }
+    }
 
     /// What happened to a frame we placed since we placed it.
     enum HeldFrameChange: Equatable, Sendable {
         case unchanged
-        /// Only the bottom edge rose, by at most a Dock: macOS or the app fitting it above one.
         case dockShrink
         case other
     }
@@ -226,7 +284,7 @@ enum WindowPlacementEngine {
     static let dragEdgeMargin: CGFloat = 16
 
     static func heldFrameChange(
-        from held: CGRect, to current: CGRect, tolerance: CGFloat
+        from held: CGRect, to current: CGRect, lines: [DockLine], tolerance: CGFloat
     ) -> HeldFrameChange {
         let keepsHorizontal =
             abs(current.minX - held.minX) <= tolerance
@@ -235,7 +293,9 @@ enum WindowPlacementEngine {
         let lift = held.maxY - current.maxY
         let topShift = held.minY - current.minY
         if abs(lift) <= tolerance && abs(topShift) <= tolerance { return .unchanged }
-        guard lift > tolerance, lift <= dockReserveLimit else { return .other }
+        guard lift > tolerance, lift <= dockReserveLimit,
+            lines.contains(where: { $0.matches(before: held, after: current, tolerance: tolerance) })
+        else { return .other }
         // Full-height windows shrink from the bottom; shorter bottom-edge windows shift up.
         return topShift >= -tolerance && topShift <= lift + tolerance ? .dockShrink : .other
     }
@@ -247,18 +307,19 @@ enum WindowPlacementEngine {
 
     /// Un-clamped frame to hold when a placement landed short of the bottom under a reservation.
     static func clampedHoldFrame(
-        asked: CGRect, applied: CGRect, anchor: Anchor, canResize: Bool, tolerance: CGFloat
+        asked: CGRect, applied: CGRect, anchor: Anchor, canResize: Bool, lines: [DockLine],
+        tolerance: CGFloat
     ) -> CGRect? {
         let vertical = canResize ? asked : anchor.place(applied.size, in: asked)
         let expected = CGRect(
             x: applied.minX, y: vertical.minY, width: applied.width, height: vertical.height)
-        return heldFrameChange(from: expected, to: applied, tolerance: tolerance) == .dockShrink
+        return heldFrameChange(from: expected, to: applied, lines: lines, tolerance: tolerance) == .dockShrink
             ? expected : nil
     }
 
     /// True when `frame`'s bottom edge reaches into the display's bottom Dock band.
     static func touchesBottomDockZone(_ frame: CGRect, on screen: Screen) -> Bool {
-        screen.frame.maxY - frame.maxY < dockReserveLimit
+        (-tolerance...dockReserveLimit).contains(screen.frame.maxY - frame.maxY)
     }
 
     // MARK: - Primitives
@@ -321,6 +382,222 @@ extension WindowCommand.QuarterCorner {
         case .bottomRight:
             WindowPlacementEngine.Fractions(
                 x0: 0.5, x1: 1, y0: 0.5, y1: 1, anchor: Anchor(horizontal: .max, vertical: .max))
+        }
+    }
+}
+
+extension WindowPlacementEngine {
+    struct DockPreferences: Equatable, Sendable {
+        var autohide: Bool?
+        var orientation: String?
+        var tileSize: Int?
+        var magnification: Bool?
+
+        var allowsBottomEpisode: Bool {
+            autohide != false && orientation != "left" && orientation != "right"
+        }
+
+        func reservesBottom(_ inset: CGFloat) -> Bool {
+            allowsBottomEpisode && inset > tolerance
+        }
+    }
+
+    enum DockSurface: String { case backdrop, strip, other }
+
+    static func dockSurface(_ bounds: CGRect, layer: Int, on screen: CGRect) -> DockSurface {
+        let overlap = bounds.intersection(screen)
+        guard !overlap.isEmpty else { return .other }
+        if layer == 20, bounds.width > 200, bounds.height > 200 { return .backdrop }
+        guard bounds.height <= 200, overlap.width > max(50, bounds.height),
+            abs(overlap.maxY - screen.maxY) <= tolerance
+        else { return .other }
+        return .strip
+    }
+
+    struct DockRecovery {
+        struct Window: Equatable, Sendable {
+            var pid: pid_t
+            let displayID: Int
+            var frame: CGRect
+        }
+
+        struct Record {
+            let before: Window
+            let held: Bool
+            var shortened = false
+            var attempts: [ContinuousClock.Instant] = []
+        }
+
+        private struct Episode {
+            var lines: [DockLine] = []
+            var clearedAt: ContinuousClock.Instant?
+        }
+
+        private(set) var screens: [Screen] = []
+        private var normal: [CGWindowID: Window] = [:]
+        private var sampledAt: ContinuousClock.Instant?
+        private var episodes: [Int: Episode] = [:]
+        private(set) var activeReservations: [Int: CGFloat] = [:]
+        private(set) var records: [CGWindowID: Record] = [:]
+        private static let freshness = Duration.seconds(3)
+        private static let passiveExpiry = Duration.seconds(600)
+        private static let capacity = 128
+
+        static func uniqueID(in windows: [CGWindowID: Window], pid: pid_t, frame: CGRect) -> CGWindowID? {
+            var match: CGWindowID?
+            for (id, window) in windows where window.pid == pid {
+                guard window.frame.approximatelyEquals(frame, tolerance: tolerance) else { continue }
+                guard match == nil else { return nil }
+                match = id
+            }
+            return match
+        }
+
+        mutating func didPlace(id: CGWindowID?, hold: Window?, clamped: Bool = false) {
+            guard let id else { return }
+            release(id)
+            if let hold { records[id] = Record(before: hold, held: true, shortened: clamped) }
+        }
+
+        mutating func release(_ id: CGWindowID) {
+            normal[id] = nil
+            records[id] = nil
+        }
+
+        mutating func release(pid: pid_t) {
+            records = records.filter { $0.value.before.pid != pid }
+            normal = normal.filter { $0.value.pid != pid }
+        }
+
+        mutating func forgetBaseline() {
+            normal.removeAll()
+            sampledAt = nil
+        }
+
+        func lines(on display: Int) -> [DockLine] {
+            episodes[display]?.lines ?? []
+        }
+
+        @discardableResult
+        mutating func poll(
+            screens current: [Screen], reservations: [Int: CGFloat], windows: [CGWindowID: Window]?,
+            mouseDownAt pointer: CGPoint? = nil, now: ContinuousClock.Instant
+        ) -> Set<Int> {
+            invalidateChangedDisplays(current)
+            let ended = Set(activeReservations.keys).subtracting(reservations.keys)
+            let began = Set(reservations.keys).subtracting(activeReservations.keys)
+            expire(at: now, restarting: began)
+            for screen in screens {
+                guard let inset = reservations[screen.id] else { continue }
+                let line = DockLine(screen: screen, inset: inset)
+                var episode = episodes[screen.id] ?? Episode()
+                if !episode.lines.contains(line) {
+                    if episode.lines.count == 16 { episode.lines.removeFirst() }
+                    episode.lines.append(line)
+                }
+                episodes[screen.id] = episode
+            }
+
+            // Freeze the good frame before the first constrained sample can replace it.
+            if let sampledAt, now - sampledAt <= Self.freshness {
+                seed(normal, on: began)
+            }
+            if let windows {
+                seed(windows, on: began)
+                for (id, record) in records {
+                    guard let live = windows[id] else { continue }
+                    let cleared = episodes[live.displayID]?.clearedAt
+                    let stale = cleared.map { now - $0 > Self.freshness } ?? false
+                    switch change(record, live: live, ignoreLine: stale && !record.shortened) {
+                    case .other:
+                        release(id)
+                    case .unchanged:
+                        records[id]?.shortened = false
+                    case .dockShrink:
+                        if let pointer, isPointerOnWindow(pointer, frame: live.frame) {
+                            release(id)
+                        } else {
+                            records[id]?.shortened = true
+                        }
+                    }
+                }
+                normal.removeAll(keepingCapacity: true)
+                for (id, window) in windows where reservations[window.displayID] == nil && records[id] == nil {
+                    if normal.count == Self.capacity { break }
+                    normal[id] = window
+                }
+                sampledAt = now
+            }
+
+            // The last refit can arrive in the very sample that clears the reservation.
+            for display in ended { episodes[display]?.clearedAt = now }
+            activeReservations = reservations
+            return ended
+        }
+
+        private mutating func invalidateChangedDisplays(_ current: [Screen]) {
+            guard current != screens else { return }
+            let changed = Set(screens.compactMap { old in
+                current.contains { $0.id == old.id && $0.frame == old.frame } ? nil : old.id
+            })
+            screens = current
+            for display in changed {
+                episodes[display] = nil
+                activeReservations[display] = nil
+            }
+            records = records.filter { !changed.contains($0.value.before.displayID) }
+            normal = normal.filter { !changed.contains($0.value.displayID) }
+        }
+
+        private mutating func expire(at now: ContinuousClock.Instant, restarting: Set<Int>) {
+            for (display, episode) in episodes {
+                guard let cleared = episode.clearedAt else { continue }
+                let discard = restarting.contains(display) || now - cleared > Self.passiveExpiry
+                if discard { episodes[display] = nil }
+                for (id, record) in records where record.before.displayID == display {
+                    let pending = record.shortened || record.held
+                    let stale = !pending && now - cleared > Self.freshness
+                    if stale || (discard && (!record.held || record.shortened)) { release(id) }
+                }
+            }
+        }
+
+        private mutating func seed(_ windows: [CGWindowID: Window], on displays: Set<Int>) {
+            guard !displays.isEmpty else { return }
+            for (id, window) in windows where displays.contains(window.displayID) {
+                guard records.count < Self.capacity, records[id] == nil,
+                    let host = screens.first(where: { $0.id == window.displayID }),
+                    touchesBottomDockZone(window.frame, on: host),
+                    let line = episodes[host.id]?.lines.last, window.frame.maxY > line.y + tolerance
+                else { continue }
+                records[id] = Record(before: window, held: false)
+            }
+        }
+
+        private func change(_ record: Record, live: Window, ignoreLine: Bool = false) -> HeldFrameChange {
+            let before = record.before
+            guard before.pid == live.pid, before.displayID == live.displayID else { return .other }
+            return heldFrameChange(
+                from: before.frame, to: live.frame, lines: ignoreLine ? [] : lines(on: live.displayID),
+                tolerance: tolerance)
+        }
+
+        func canRestore(_ id: CGWindowID, live: Window?) -> Bool {
+            guard let live, let record = records[id], record.shortened,
+                activeReservations[live.displayID] == nil
+            else { return false }
+            return change(record, live: live) == .dockShrink
+        }
+
+        mutating func beginAttempt(_ id: CGWindowID, mouseDown: Bool, now: ContinuousClock.Instant) -> Bool {
+            guard !mouseDown, var record = records[id], record.shortened,
+                activeReservations[record.before.displayID] == nil
+            else { return false }
+            record.attempts.removeAll { now - $0 > .seconds(10) }
+            guard record.attempts.count < 2 else { return false }
+            record.attempts.append(now)
+            records[id] = record
+            return true
         }
     }
 }

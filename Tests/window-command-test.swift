@@ -70,7 +70,7 @@ struct WindowCommandTests {
         frame(.half, step: WindowCommand.HalfSide.cycle.firstIndex(of: side)!)!
     }
 
-    /// Presses `command` like `WindowMover`; `land` stands in for an app that bends the frame asked for.
+    /// Simulate an app that constrains a requested frame.
     static func presses(
         _ command: WindowCommand.ID, _ count: Int, from window: CGRect,
         preferences: WindowPlacementEngine.Preferences = .standard,
@@ -126,6 +126,7 @@ struct WindowCommandTests {
         testCycling()
         testMemory()
         testDockGuardGeometry()
+        testWritePlan()
         testFuzz()
 
         print("\(passes) passed, \(failures) failed")
@@ -476,7 +477,7 @@ struct WindowCommandTests {
                 == [mainScreen.usableFrame, mainScreen.usableFrame],
             "a command that doesn't cycle stays put on a repeat")
 
-        // An app that never takes the slot exactly still moves on: the landing decides, not the slot.
+        // A grid-constrained app should still advance from the observed landing.
         let snapsNarrower: (CGRect) -> CGRect = {
             CGRect(x: $0.minX, y: $0.minY, width: $0.width - 5, height: $0.height)
         }
@@ -623,25 +624,46 @@ struct WindowCommandTests {
         let full = CGRect(x: 0, y: 30, width: 960, height: 1050)
         let tolerance: CGFloat = 2
 
+        let lines = [WindowPlacementEngine.DockLine(screen: screen, inset: 60)]
+        let shorter = CGRect(x: 0, y: 30, width: 960, height: 1042)
+        expect(
+            WindowPlacementEngine.heldFrameChange(
+                from: full, to: shorter, lines: lines, tolerance: tolerance) == .other,
+            "an eight-point terminal resize misses the measured line")
+        expect(
+            WindowPlacementEngine.heldFrameChange(
+                from: full, to: shorter, lines: [], tolerance: tolerance) == .other,
+            "a reservation is required for automatic repair")
+        for (bottom, landing, expected) in [
+            (1060, 1020, true), (1080, 1019, true), (1080, 1017, false),
+            (1084, 1020, false), (980, 960, false), (1021, 1018, false)
+        ] {
+            let before = CGRect(x: 0, y: 0, width: 500, height: bottom)
+            let after = CGRect(x: 0, y: 0, width: 500, height: landing)
+            let change = WindowPlacementEngine.heldFrameChange(
+                from: before, to: after, lines: lines, tolerance: tolerance)
+            expect((change == .dockShrink) == expected, "bottom \(bottom) to \(landing) at line 1020")
+        }
+
         // Full-height window shrunk from the bottom edge.
         expect(
             WindowPlacementEngine.heldFrameChange(
-                from: full, to: CGRect(x: 0, y: 30, width: 960, height: 990), tolerance: tolerance)
+                from: full, to: CGRect(x: 0, y: 30, width: 960, height: 990), lines: lines, tolerance: tolerance)
                 == .dockShrink,
             "a 60 pt bottom shrink reads as a Dock shrink")
         expect(
             WindowPlacementEngine.heldFrameChange(
-                from: full, to: CGRect(x: 1, y: 30, width: 959, height: 1049), tolerance: tolerance)
+                from: full, to: CGRect(x: 1, y: 30, width: 959, height: 1049), lines: lines, tolerance: tolerance)
                 == .unchanged,
             "a sub-tolerance jitter reads as unchanged")
         expect(
             WindowPlacementEngine.heldFrameChange(
-                from: full, to: CGRect(x: 0, y: 30, width: 960, height: 800), tolerance: tolerance)
+                from: full, to: CGRect(x: 0, y: 30, width: 960, height: 800), lines: lines, tolerance: tolerance)
                 == .other,
             "a lift past dockReserveLimit is not the Dock")
         expect(
             WindowPlacementEngine.heldFrameChange(
-                from: full, to: CGRect(x: 40, y: 30, width: 960, height: 990), tolerance: tolerance)
+                from: full, to: CGRect(x: 40, y: 30, width: 960, height: 990), lines: lines, tolerance: tolerance)
                 == .other,
             "a horizontal shift is not the Dock")
 
@@ -650,23 +672,23 @@ struct WindowCommandTests {
         let shiftedUp = CGRect(x: 0, y: 495, width: 960, height: 525)
         expect(
             WindowPlacementEngine.heldFrameChange(
-                from: bottomQuarter, to: shiftedUp, tolerance: tolerance) == .dockShrink,
+                from: bottomQuarter, to: shiftedUp, lines: lines, tolerance: tolerance) == .dockShrink,
             "a bottom quarter pushed up by the Dock reads as a Dock shrink")
         let nearTop = CGRect(x: 0, y: 50, width: 960, height: 1030)
         let pushedAndShrunk = CGRect(x: 0, y: 30, width: 960, height: 990)
         expect(
             WindowPlacementEngine.heldFrameChange(
-                from: nearTop, to: pushedAndShrunk, tolerance: tolerance) == .dockShrink,
+                from: nearTop, to: pushedAndShrunk, lines: lines, tolerance: tolerance) == .dockShrink,
             "a window pushed to the menu bar and shortened reads as a Dock shrink")
         expect(
             WindowPlacementEngine.heldFrameChange(
                 from: bottomQuarter, to: CGRect(x: 0, y: 580, width: 960, height: 440),
-                tolerance: tolerance) == .other,
+                lines: lines, tolerance: tolerance) == .other,
             "a top edge pulled down is not a Dock shrink")
         expect(
             WindowPlacementEngine.heldFrameChange(
                 from: bottomQuarter, to: CGRect(x: 0, y: 450, width: 960, height: 570),
-                tolerance: tolerance) == .other,
+                lines: lines, tolerance: tolerance) == .other,
             "a window that grew taller while rising is not a Dock shrink")
 
         // Pointer check drops drags on any edge while sparing Dock or other-window clicks.
@@ -706,26 +728,26 @@ struct WindowCommandTests {
         expectRect(
             WindowPlacementEngine.clampedHoldFrame(
                 asked: askedHalf, applied: quantizedClamped, anchor: .topLeading, canResize: true,
-                tolerance: tolerance)!,
+                lines: lines, tolerance: tolerance)!,
             CGRect(x: 0, y: 30, width: 954, height: 1050),
             "clamped hold keeps a quantized app's width and restores the asked height")
         expectRect(
             WindowPlacementEngine.clampedHoldFrame(
                 asked: bottomQuarter, applied: shiftedUp, anchor: .topLeading, canResize: true,
-                tolerance: tolerance)!,
+                lines: lines, tolerance: tolerance)!,
             bottomQuarter,
             "clamped hold recovers a pushed-up bottom quarter")
         let bottomAnchor = WindowPlacementEngine.Anchor(horizontal: .min, vertical: .max)
         expectRect(
             WindowPlacementEngine.clampedHoldFrame(
                 asked: bottomQuarter, applied: CGRect(x: 0, y: 620, width: 960, height: 400),
-                anchor: bottomAnchor, canResize: false, tolerance: tolerance)!,
+                anchor: bottomAnchor, canResize: false, lines: lines, tolerance: tolerance)!,
             CGRect(x: 0, y: 680, width: 960, height: 400),
             "clamped hold uses the slot anchor for a shorter non-resizable window")
         expect(
             WindowPlacementEngine.clampedHoldFrame(
                 asked: askedHalf, applied: askedHalf, anchor: .topLeading, canResize: true,
-                tolerance: tolerance) == nil,
+                lines: lines, tolerance: tolerance) == nil,
             "an unclamped landing returns nil")
 
         // Bottom Dock zone filter ignores top-half windows.
@@ -739,6 +761,26 @@ struct WindowCommandTests {
             !WindowPlacementEngine.touchesBottomDockZone(
                 CGRect(x: 0, y: 30, width: 960, height: 525), on: screen),
             "a top quarter does not touch the bottom Dock zone")
+    }
+
+    static func testWritePlan() {
+        typealias Engine = WindowPlacementEngine
+        let canvas = mainScreen.usableFrame
+        let source = CGRect(x: 10, y: 50, width: 600, height: 400)
+        let larger = CGRect(x: 0, y: 0, width: 900, height: 600)
+        func check(_ current: CGRect?, _ target: CGRect, _ expected: [Engine.Setter], _ message: String) {
+            expect(Engine.writePlan(from: current, to: target, canvas: canvas) == expected, message)
+        }
+        check(source, larger, [.position, .size], "move before growing")
+        check(larger, source, [.size, .position], "shrink before moving")
+        check(source, source.offsetBy(dx: 1, dy: 2), [], "skip redundant writes")
+        check(source, source.offsetBy(dx: 3, dy: 0), [.position], "skip redundant resize")
+        check(larger, canvas, [.size], "a same-origin restore needs one resize")
+        let fallback: [Engine.Setter] = [.size, .position, .size]
+        check(nil, larger, fallback, "unknown source")
+        check(source.offsetBy(dx: 1440, dy: 0), larger, fallback, "cross-display move")
+        check(source, CGRect(x: 0, y: 0, width: 900, height: 300), fallback, "mixed dimensions")
+        check(CGRect(x: -30, y: 50, width: 800, height: 450), source, fallback, "unsafe intermediate")
     }
 
     // MARK: - Fuzz
@@ -805,7 +847,7 @@ struct WindowCommandTests {
                             if rect.intersection(host.usableFrame).isNull {
                                 problems.append("off-screen frame: \(label)")
                             }
-                            // Determinism, and no drift when a command is applied twice at one step.
+                            // Applying the same step twice must not drift.
                             if WindowPlacementEngine.placement(for: input)?.frame != rect {
                                 problems.append("non-deterministic: \(label)")
                             }
