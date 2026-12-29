@@ -10,6 +10,8 @@ final class LauncherCoordinator {
     private let windowCommandCoordinator: WindowCommandCoordinator
     /// The sibling coordinators a command hands off to.
     private unowned let core: AppCore
+    /// Sampled as the Actions menu opens, so Restart and Quit can't come or go while it is up.
+    var menuTargetIsRunning = false
 
     init(
         ranking: LauncherRankingStore,

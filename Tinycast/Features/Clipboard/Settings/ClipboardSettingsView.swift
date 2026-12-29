@@ -58,7 +58,7 @@ struct ClipboardSettingsView: View {
                     Button("Clear…", role: .destructive) { confirmingClear = true }
                 } label: {
                     SettingsRowTitle(.clipboardDisabledApplications, "Clear history")
-                    Text("Removes every clip and image.")
+                    Text("Deletes all unpinned entries.")
                 }
             }
         }
@@ -74,7 +74,7 @@ struct ClipboardSettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This can't be undone.")
+            Text("Pinned entries will be kept. This can’t be undone.")
         }
     }
 }

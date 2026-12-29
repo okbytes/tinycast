@@ -43,12 +43,13 @@ struct LauncherList: View {
     private enum Row: Identifiable {
         case header(String)
         case card(LeadCard)
-        case app(AppEntry)
+        /// `showsKind` only where the section mixes kinds; a header that names one says it already.
+        case app(AppEntry, showsKind: Bool)
         var id: String {
             switch self {
             case .header(let title): return "header-" + title
             case .card(let card): return card.rowID
-            case .app(let app): return app.id
+            case .app(let app, _): return app.id
             }
         }
     }
@@ -68,11 +69,11 @@ struct LauncherList: View {
         for app in rest { grouped[app.kind, default: []].append(app) }
         if !suggestions.isEmpty {
             rows.append(.header("Suggestions"))
-            rows.append(contentsOf: suggestions.map(Row.app))
+            rows.append(contentsOf: suggestions.map { .app($0, showsKind: true) })
         }
         if !matches.isEmpty {
             rows.append(.header("Results"))
-            rows.append(contentsOf: matches.map(Row.app))
+            rows.append(contentsOf: matches.map { .app($0, showsKind: true) })
         }
         // Publication order, so rows match the flat index.
         let kinds: [AppEntry.Kind] = [
@@ -83,7 +84,7 @@ struct LauncherList: View {
         for kind in kinds {
             guard let group = grouped[kind], !group.isEmpty else { continue }
             rows.append(.header(kind.descriptor.sectionTitle))
-            rows.append(contentsOf: group.map(Row.app))
+            rows.append(contentsOf: group.map { .app($0, showsKind: false) })
         }
         // A missing kind would make every later row activate its neighbour: assert instead.
         assert(
@@ -97,7 +98,7 @@ struct LauncherList: View {
         let rows = rows
         return Group {
             if results.isEmpty && card == nil {
-                EmptyResults(text: "No apps found")
+                EmptyResults(text: "No Results")
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -111,9 +112,9 @@ struct LauncherList: View {
                                         .onRightClick(perform: onCardActions)
                                         .padding(.bottom, Theme.Spacing.xs)
                                         .selectionFrame(cardSelected)
-                                case .app(let app):
+                                case .app(let app, let showsKind):
                                     AppRow(
-                                        app: app,
+                                        app: app, showsKind: showsKind,
                                         selected: app.id == selectedRowID,
                                         running: runningApps.isRunning(app)
                                     )
@@ -131,7 +132,7 @@ struct LauncherList: View {
                         .hideNativeScrollers()
                         .scrollOriginAnchor()
                     }
-                    .edgeDissolve()
+                    .paletteScrollEdges()
                     .thinScrollbar()
                     // Snap to the origin on the first row so its header shows too.
                     .scrollFollowsSelection(
@@ -181,6 +182,7 @@ private struct LeadCardView: View {
 private struct AppRow: View {
 
     let app: AppEntry
+    let showsKind: Bool
     let selected: Bool
     let running: Bool
     /// Observed so a hotkey set/cleared in Settings re-renders the row's keycaps immediately.
@@ -188,13 +190,6 @@ private struct AppRow: View {
     /// Observed for the same reason: an alias edit re-renders the row's badge at once.
     @Environment(AliasStore.self) private var aliases
     @State private var hovered = false
-
-    /// Selection wins over hover when a row is both; otherwise hover shows its fainter layer.
-    private var fill: Color {
-        if selected { return Theme.Colors.selection }
-        if hovered { return Theme.Colors.rowHover }
-        return .clear
-    }
 
     /// Keycaps for this entry's hotkey, or `nil` if none is bound.
     private var shortcutCaps: [String]? {
@@ -234,24 +229,17 @@ private struct AppRow: View {
                         RoundedRectangle(cornerRadius: Theme.Radius.menu, style: .continuous)
                             .fill(Theme.Colors.controlSurface))
             }
-            if let caps = shortcutCaps {
-                HStack(spacing: Theme.Spacing.xxs) {
-                    ForEach(Array(caps.enumerated()), id: \.offset) { _, cap in
-                        KeyCapChip(text: cap, style: .outline)
-                    }
-                }
+            Spacer(minLength: Theme.Spacing.lg)
+            if let caps = shortcutCaps { ShortcutHint(caps) }
+            if showsKind {
+                Text(app.kindLabel)
+                    .font(Theme.Typography.rowTrailing)
+                    .foregroundStyle(Theme.Colors.textSecondary)
             }
-            Spacer()
-            Text(app.kindLabel)
-                .font(Theme.Typography.rowTrailing)
-                .foregroundStyle(.secondary)
         }
         .padding(.horizontal, Theme.Spacing.md)
         .padding(.vertical, Theme.Spacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
-                .fill(fill)
-        )
+        .rowHighlight(selected: selected, hovered: hovered)
         .armedHover($hovered)
     }
 }

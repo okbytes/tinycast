@@ -53,7 +53,7 @@ struct GeneralSettingsView: View {
         return Form {
             Section {
                 SettingsRow(title: "App Launcher", anchor: .generalGlobalShortcuts) {
-                    ShortcutRecorder(action: .togglePalette)
+                    ShortcutRecorder(action: .togglePalette, isQuiet: false)
                 }
             } header: {
                 SettingsSectionHeader(.generalGlobalShortcuts)

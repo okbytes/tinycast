@@ -107,8 +107,10 @@ final class DialogController: NSObject, NSWindowDelegate {
     private func show(_ panel: NSPanel) {
         let destination = panel.frame
         panel.alphaValue = Theme.DialogMotion.initialOpacity
-        panel.setFrameOrigin(
-            NSPoint(x: destination.minX, y: destination.minY - Theme.DialogMotion.offset))
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            panel.setFrameOrigin(
+                NSPoint(x: destination.minX, y: destination.minY - Theme.DialogMotion.offset))
+        }
         // Non-activating like the palette: key focus without pulling the user out.
         panel.makeKeyAndOrderFront(nil)
         panel.orderFrontRegardless()

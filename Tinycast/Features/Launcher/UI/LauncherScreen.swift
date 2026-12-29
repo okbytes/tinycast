@@ -2,15 +2,7 @@ import SwiftUI
 
 /// The root search: suggestions, then one section per kind, led by any card.
 struct LauncherScreen: PaletteScreen {
-    let appIndex: AppIndex
-    let visibility: VisibilityStore
-    let core: AppCore
-    let vm: PaletteState
-    /// Sampled by `openActions`, so Restart and Quit can't move while the menu is up.
-    let running: Bool
-    let openActions: () -> Void
-    /// Called when an action reorders the list, so the highlight scrolls back into view.
-    let scrollToFollow: () -> Void
+    let host: PaletteHost
 
     /// The one ordered result list; an empty query leads with suggestions.
     private let results: [AppEntry]
@@ -23,33 +15,22 @@ struct LauncherScreen: PaletteScreen {
     /// Resolved in `init`: the palette indexes this several times per event, so it can't recompute.
     let rows: [Row]
 
-    init(
-        appIndex: AppIndex, visibility: VisibilityStore,
-        currencyRates: CurrencyRateStore, core: AppCore, vm: PaletteState, running: Bool,
-        openActions: @escaping () -> Void,
-        scrollToFollow: @escaping () -> Void
-    ) {
-        self.appIndex = appIndex
-        self.visibility = visibility
-        self.core = core
-        self.vm = vm
-        self.running = running
-        self.openActions = openActions
-        self.scrollToFollow = scrollToFollow
-
-        let ordered = appIndex.orderedResults(
-            query: vm.query, visibility: visibility, hotKeys: core.hotKeys)
+    init(host: PaletteHost) {
+        self.host = host
+        let (core, vm) = (host.core, host.vm)
+        let ordered = core.appIndex.orderedResults(
+            query: vm.query, visibility: core.visibility, hotKeys: core.hotKeys)
         var results = ordered.entries
         var matchCount = ordered.matchCount
         // A typed web address leads: nothing the index holds answers it better.
         if let browser = CommandCatalog.openInBrowser(for: vm.query),
-            visibility.isVisible(browser)
+            core.visibility.isVisible(browser)
         {
             results.insert(browser, at: 0)
             matchCount += 1
         }
         let calc = CalcMemo.evaluate(
-            vm.query, rates: currencyRates.rates, format: core.calcNumberFormat,
+            vm.query, rates: core.currencyRates.rates, format: core.calcNumberFormat,
             lastAnswer: core.calculatorCoordinator.lastAnswer)
         // After the calculator: `#FF5733` is never arithmetic, so the two can't both answer.
         let color = calc == nil ? ColorValue.parse(vm.query) : nil
@@ -136,7 +117,8 @@ struct LauncherScreen: PaletteScreen {
             return ColorActionsMenu.content(color: color, core: core)
         case .entry(let app):
             return AppActionsMenu.content(
-                app: app, searchQuery: vm.query, core: core, running: running,
+                app: app, searchQuery: vm.query, core: core,
+                running: core.launcherCoordinator.menuTargetIsRunning,
                 onResetRanking: {
                     core.launcherCoordinator.resetRanking(for: app)
                     // Reset can move the item; keep the highlight on the item whose action ran.
@@ -214,7 +196,7 @@ struct LauncherScreen: PaletteScreen {
             let index = results.firstIndex(of: app)
         else { return false }
         if app.canHideFromSearch {
-            visibility.setItemVisible(false, for: app)
+            core.visibility.setItemVisible(false, for: app)
         } else {
             return false
         }
@@ -224,18 +206,17 @@ struct LauncherScreen: PaletteScreen {
 
     /// Re-read the order the change just invalidated; this warms the key the next render reads.
     private func reorderedResults() -> AppIndex.Results {
-        appIndex.orderedResults(query: vm.query, visibility: visibility, hotKeys: core.hotKeys)
+        core.appIndex.orderedResults(
+            query: vm.query, visibility: core.visibility, hotKeys: core.hotKeys)
     }
 
     private func select(row index: Int) {
         vm.selection = index + (leadCard == nil ? 0 : 1)
-        scrollToFollow()
+        host.rowsMoved()
     }
 
-    /// The sample `openActions` takes; only an app row can ever carry the running-only actions.
-    func isRunning(at selection: Int) -> Bool {
-        guard let app = entry(at: selection) else { return false }
-        return core.runningApps.isRunning(app)
+    func actionsWillOpen(at selection: Int) {
+        core.launcherCoordinator.menuTargetIsRunning = runningApplication(at: selection) != nil
     }
 
     func body(selection: Int) -> AnyView {
@@ -258,12 +239,12 @@ struct LauncherScreen: PaletteScreen {
             onCardActions: {
                 guard hasPrimaryAction(at: 0) else { return }
                 vm.selection = 0
-                openActions()
+                host.openActions()
             },
             onActivate: { core.launcherCoordinator.launch($0, searchQuery: vm.query) },
             onActions: { app in
                 if let index = rows.firstIndex(of: .entry(app)) { vm.selection = index }
-                openActions()
+                host.openActions()
             },
             onDropped: { core.paletteCoordinator.dragLanded() }
         )

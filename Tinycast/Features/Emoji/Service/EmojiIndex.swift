@@ -18,6 +18,8 @@ final class EmojiIndex {
         let name: FuzzyMatch.Candidate
         let keywords: Keywords
         let asciiKeywords: Keywords
+        /// Which ASCII characters the entry holds at all, so most are ruled out without a match.
+        let letters: UInt64
 
         init(_ entry: EmojiEntry) {
             name = FuzzyMatch.Candidate(entry.name)
@@ -25,6 +27,14 @@ final class EmojiIndex {
                 joined: FuzzyMatch.Candidate(entry.keywords),
                 list: entry.keywords.split(separator: ",").map { FuzzyMatch.Candidate(String($0)) })
             asciiKeywords = keywords.forASCIIQueries()
+            letters = [name, keywords.joined].reduce(0) {
+                $0 | Self.letters(in: $1.text.decomposedStringWithCanonicalMapping)
+            }
+        }
+
+        /// Two characters may share a bit: that only lets an extra entry through to be scored.
+        static func letters(in text: String) -> UInt64 {
+            text.utf8.reduce(0) { $1 < 128 ? $0 | 1 &<< UInt64($1 & 63) : $0 }
         }
     }
 
@@ -47,50 +57,6 @@ final class EmojiIndex {
         }
     }
 
-    private struct Projection: Sendable {
-        struct Span: Sendable {
-            let mask: UInt64
-            let range: Range<Int>
-        }
-
-        var bytes: ContiguousArray<UInt8> = []
-        var spans: [Span] = []
-
-        init(_ entries: [FoldedEntry] = []) {
-            spans.reserveCapacity(entries.count)
-            for entry in entries {
-                let start = bytes.count
-                var mask: UInt64 = 0
-                for candidate in [entry.name, entry.keywords.joined] {
-                    let text = candidate.isASCII ? candidate.text : candidate.text.decomposedStringWithCanonicalMapping
-                    for byte in text.utf8 where byte < 128 {
-                        mask |= Self.bit(byte)
-                        bytes.append(byte)
-                    }
-                }
-                spans.append(Span(mask: mask, range: start..<bytes.count))
-            }
-        }
-
-        // Collisions only admit extra candidates. The full scorer still decides every match.
-        static func bit(_ byte: UInt8) -> UInt64 { 1 &<< UInt64(byte & 63) }
-
-        func admits(_ order: Int, mask: UInt64, words: [[UInt8]]) -> Bool {
-            let span = spans[order]
-            guard span.mask & mask == mask else { return false }
-            // Words can appear in either order and can even reuse the same occurrence.
-            for word in words {
-                var matched = 0
-                for offset in span.range where bytes[offset] == word[matched] {
-                    matched += 1
-                    if matched == word.count { break }
-                }
-                if matched != word.count { return false }
-            }
-            return true
-        }
-    }
-
     private struct SearchKey: Equatable {
         let query: String
         let revision: Int
@@ -102,7 +68,6 @@ final class EmojiIndex {
     private var byGlyph: [String: EmojiEntry] = [:]
     /// Parallel to `entries`.
     private var foldedEntries: [FoldedEntry] = []
-    private var projection = Projection()
     @ObservationIgnored private var searchMemo: [(key: SearchKey, results: [EmojiEntry])] = []
     /// Bumped on each load, so the key above names the catalog it scored.
     private(set) var revision = 0
@@ -111,14 +76,12 @@ final class EmojiIndex {
 
     /// `languages` pick which of the bundle's keyword packs join the catalog's English keywords.
     func load(_ raw: String = EmojiData.raw, languages: [String] = [], bundle: Bundle = .main) async {
-        let (parsed, folded, projection) = await Task.detached(priority: .utility) {
+        let (parsed, folded) = await Task.detached(priority: .utility) {
             let parsed = EmojiCatalog.parse(raw, localized: Self.keywordPacks(for: languages, in: bundle))
-            let folded = parsed.map(FoldedEntry.init)
-            return (parsed, folded, Projection(folded))
+            return (parsed, parsed.map(FoldedEntry.init))
         }.value
         entries = parsed
         foldedEntries = folded
-        self.projection = projection
         searchMemo.removeAll()
         var grouped: [EmojiCategory: [EmojiEntry]] = [:]
         for entry in parsed { grouped[entry.category, default: []].append(entry) }
@@ -189,15 +152,13 @@ final class EmojiIndex {
     private func scores(
         _ query: FuzzyMatch.Query, terms: [FuzzyMatch.Query], wordStartsOnly: Bool = false
     ) -> [ScoredEntry] {
-        let words = query.isASCII ? (terms.isEmpty ? [query] : terms).map { Array($0.text.utf8) } : []
-        let mask = words.reduce(UInt64(0)) { mask, word in
-            word.reduce(mask) { $0 | Projection.bit($1) }
-        }
-        let projection = projection
+        let needed = query.isASCII ? (terms.isEmpty ? [query] : terms).reduce(0) {
+            $0 | FoldedEntry.letters(in: $1.text)
+        } : 0
         let folded = foldedEntries
         var scored: [ScoredEntry] = []
         for order in folded.indices {
-            guard words.isEmpty || projection.admits(order, mask: mask, words: words),
+            guard folded[order].letters & needed == needed,
                 let score = Self.textScore(query, terms: terms, folded: folded[order], wordStartsOnly: wordStartsOnly)
             else { continue }
             scored.append(ScoredEntry(score: score, order: order))

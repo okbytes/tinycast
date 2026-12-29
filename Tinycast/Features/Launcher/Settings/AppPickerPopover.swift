@@ -56,6 +56,10 @@ struct AppPickerPopover: View {
 /// Bundle ID → something showable: the index, then LaunchServices, then a placeholder.
 @MainActor
 enum AppPresentation {
+    static func isInstalled(_ bundleID: String) -> Bool {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil
+    }
+
     static func resolve(bundleID: String, in appIndex: AppIndex) -> (name: String, icon: NSImage) {
         IconCache.observeStyle()
         if let app = appIndex.apps.first(where: { $0.bundleID == bundleID }) {

@@ -118,7 +118,7 @@ skips invalid lines and accepts a final line without a newline.
 Per category:
 
 - **Settings** merge field by field.
-- **Clipboard** streams through `ClipboardStore.importStoredItems`, off the main actor and on its own
+- **Clipboard** streams through `ClipboardArchive.importItems`, off the main actor and on its own
   connection: a restored history runs past the memory window and must never sit in memory or freeze the
   UI. A row is deduped on its text, or on the path its image takes; the blob keeps the name the bundle
   gave it, so importing one file twice lands on the same path and adds nothing. Only a file inside

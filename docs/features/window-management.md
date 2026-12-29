@@ -209,7 +209,8 @@ the restriction stands. It never changes Dock settings, reveals the Dock or swit
 
 ### Sampling and evidence
 
-`DockReservationMonitor.start()` starts one read-only `AXScreens.Sampler`. Startup, the two-second
+`AppCore` owns the one read-only `AXScreens.Sampler`, hands it to `WindowMover` and to
+`DockReservationMonitor.start(observing:)`, then starts it. Startup, the two-second
 tick, screen notifications, activation, unhide, Space changes and wake deliver a shared main-actor
 snapshot. One on-screen WindowServer query supplies both the Dock surfaces and the layer-0 windows.
 The monitor logs observations regardless of the feature switch. Only an enabled `DockShrinkGuard`

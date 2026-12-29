@@ -44,6 +44,7 @@ enum CalcMemo {
 struct CalculatorCard: View {
     @Environment(AppCore.self) private var core
     @Environment(CurrencyRateStore.self) private var currencyRates
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let result: CalcResult
     let selected: Bool
     let onActivate: () -> Void
@@ -53,18 +54,22 @@ struct CalculatorCard: View {
         return Group {
             switch result.payload {
             case .value(let display, _):
-                HStack(spacing: 0) {
-                    LeadCardColumn(
-                        text: CalcSyntax.highlighted(result.expression),
-                        badge: result.sourceBadge)
-                    Image(systemName: "arrow.right")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                    LeadCardColumn(
-                        text: CalcSyntax.highlighted(display), badge: result.targetBadge,
-                        weight: .semibold)
+                LeadCardAnswer(
+                    caption: CalcSyntax.highlighted(result.expression),
+                    value: AttributedString(display)
+                ) {
+                    Image(nsImage: IconCache.symbolIcon(named: "equal")).resizable()
+                } trailing: {
+                    VStack(alignment: .trailing, spacing: Theme.Spacing.xxs) {
+                        if let conversion = result.conversion { Text(conversion) }
+                        if result.isCurrency { RatesFreshness() }
+                    }
+                    .font(Theme.Typography.rowTrailing)
+                    .foregroundStyle(Theme.Colors.textSecondary)
+                    .lineLimit(1)
                 }
-                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.numericText())
+                .animation(reduceMotion ? nil : .snappy(duration: Theme.Duration.enter), value: display)
             case .error(let message):
                 HStack(spacing: Theme.Spacing.md) {
                     if result.isCurrency, currencyRates.rates == nil,
@@ -77,19 +82,16 @@ struct CalculatorCard: View {
                         Text(message)
                             .lineLimit(1)
                     }
+                    if result.isCurrency { RatesFreshness() }
                 }
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
+                .padding(.vertical, Theme.Spacing.xxl)
             }
         }
-        .padding(.horizontal, Theme.Spacing.xl)
-        .padding(.vertical, Theme.Spacing.xxxl)
         .contentShape(Rectangle())
         .onTapGesture(perform: onActivate)
-        .overlay(alignment: .bottomTrailing) {
-            if result.isCurrency { RatesFreshness() }
-        }
         .leadCard(selected: selected)
     }
 }
@@ -127,17 +129,26 @@ private struct RatesFreshness: View {
             .symbolEffect(.rotate, options: .repeat(.continuous), isActive: currencyRates.isRefreshing)
             .help("Refresh Exchange Rates")
         }
-        .font(Theme.Typography.compactKeyCap)
-        .foregroundStyle(.secondary)
+        .font(Theme.Typography.keyCap)
+        .foregroundStyle(Theme.Colors.textTertiary)
         .lineLimit(1)
-        .padding(.trailing, Theme.Spacing.xl)
-        .padding(.bottom, Theme.Spacing.sm)
         .task(id: palette.isVisible) {
             while palette.isVisible && !Task.isCancelled {
                 await currencyRates.refreshIfNeeded()
                 try? await Task.sleep(for: .seconds(currencyRates.refreshDelay()))
             }
         }
+    }
+}
+
+extension CalcResult {
+    /// The units an answer crossed, spelled out; a plain sum has nothing worth naming.
+    fileprivate var conversion: String? {
+        guard let targetBadge, targetBadge != "Result" else { return nil }
+        guard let sourceBadge, sourceBadge != "Expression", sourceBadge != targetBadge else {
+            return targetBadge
+        }
+        return "\(sourceBadge) to \(targetBadge)"
     }
 }
 

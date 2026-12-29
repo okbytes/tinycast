@@ -4,8 +4,8 @@ import SwiftUI
 /// Deliberately not a focusable control. See docs/features/hotkeys.md#recorder.
 struct ShortcutRecorder: View {
     let action: HotKeyAction
-    /// Drops the empty well's fill: a column of identical pills reads louder than its rows.
-    var isQuiet = false
+    /// An empty well fades back in a list, where a column of them reads louder than its rows.
+    var isQuiet = true
 
     @Environment(HotKeyManager.self) private var hotKeys
     @State private var hovered = false
@@ -19,20 +19,12 @@ struct ShortcutRecorder: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.menu, style: .continuous)
-        // The width is kept either way, so a column of recorders stays aligned as they fill in.
-        let showsFill = !isQuiet || isRecording || hovered || hotKeys.binding(for: action) != nil
         content
-            .padding(.horizontal, Theme.Spacing.sm + 1)
-            .frame(width: Theme.Size.shortcutRecorder, height: 24)
-            .background(shape.fill(Theme.Colors.cardFill).opacity(showsFill ? 1 : 0))
+            .settingsWell(
+                isLit: !isQuiet || isRecording || hovered || hotKeys.binding(for: action) != nil)
             .background {
                 if isRecording { ShortcutRecorderHitRegion(capture: hotKeys.capture) }
             }
-            .overlay(shape.strokeBorder(Theme.Colors.cardStroke, lineWidth: 1))
-            // An over-long binding truncates rather than resizing the field.
-            .clipShape(shape)
-            .contentShape(shape)
             .onTapGesture { hotKeys.recordingAction = isRecording ? nil : action }
             .onHover { hovered = $0 }
             // Hand the callout this field's bounds while it's the open one.
@@ -45,7 +37,6 @@ struct ShortcutRecorder: View {
             .onChange(of: action) { old, _ in
                 if hotKeys.recordingAction == old { hotKeys.recordingAction = nil }
             }
-            .animation(.easeOut(duration: 0.12), value: hovered)
     }
 
     @ViewBuilder

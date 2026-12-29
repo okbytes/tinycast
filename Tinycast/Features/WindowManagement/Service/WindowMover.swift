@@ -115,11 +115,12 @@ final class WindowMover {
 
     private static let logger = Logger(subsystem: "com.tinycast.app", category: "window-management")
     private var memory = WindowActionMemory<WindowKey>()
-    private let dockShrinkGuard = DockShrinkGuard()
+    private let dockShrinkGuard: DockShrinkGuard
     private var terminationToken: NotificationToken?
     private var windowCloseToken: NotificationToken?
 
-    init() {
+    init(sampler: AXScreens.Sampler) {
+        dockShrinkGuard = DockShrinkGuard(sampler: sampler)
         // Drop a quit app's windows rather than waiting for LRU eviction to reclaim them.
         let token = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main

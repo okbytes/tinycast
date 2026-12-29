@@ -25,6 +25,8 @@ enum PaletteShortcut: Equatable {
     case pin
     /// ⌘1…⌘0, matched by key code in the panel and handed over as a slot.
     case pinSlot(Int)
+    /// ⌘+, ⌘- and ⌘0.
+    case zoomIn, zoomOut, actualSize
 
     /// `matches` compares the pressed key through the active layout, so the letters stay positional.
     static func resolve(
@@ -49,7 +51,8 @@ enum PaletteShortcut: Equatable {
         switch self {
         case .copyText, .editEntry, .quickLook, .hideFromSearch, .quit, .forceQuit, .restart:
             true
-        case .commandDelete, .delete, .deleteAll, .pin, .pinSlot, .copyCalculation:
+        case .commandDelete, .delete, .deleteAll, .pin, .pinSlot, .copyCalculation, .zoomIn, .zoomOut,
+            .actualSize:
             false
         }
     }
@@ -58,7 +61,7 @@ enum PaletteShortcut: Equatable {
         switch self {
         case .delete, .deleteAll, .copyText, .editEntry, .quickLook, .copyCalculation, .hideFromSearch:
             true
-        case .commandDelete, .quit, .forceQuit, .restart, .pin, .pinSlot:
+        case .commandDelete, .quit, .forceQuit, .restart, .pin, .pinSlot, .zoomIn, .zoomOut, .actualSize:
             false
         }
     }

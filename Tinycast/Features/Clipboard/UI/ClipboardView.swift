@@ -85,7 +85,7 @@ struct ClipboardList: View {
                 .hideNativeScrollers()
                 .scrollOriginAnchor()
             }
-            .edgeDissolve()
+            .paletteScrollEdges()
             .thinScrollbar()
             // Snap to the origin on the first row so its section header shows too.
             .scrollFollowsSelection(
@@ -161,13 +161,6 @@ private struct ClipboardRow: View {
     @Environment(PaletteState.self) private var palette
     @State private var hovered = false
 
-    /// Selection wins over hover when a row is both; otherwise hover shows its fainter layer.
-    private var fill: Color {
-        if selected { return Theme.Colors.selection }
-        if hovered { return Theme.Colors.rowHover }
-        return .clear
-    }
-
     var body: some View {
         IconCache.observeStyle()
         return HStack(spacing: Theme.Spacing.lg) {
@@ -179,18 +172,12 @@ private struct ClipboardRow: View {
                 .truncationMode(.tail)
             Spacer(minLength: 0)
             if let slot, palette.commandHeld {
-                HStack(spacing: Theme.Spacing.xxs) {
-                    KeyCapChip(text: "⌘", style: .outline)
-                    KeyCapChip(text: String(slot), style: .outline)
-                }
+                ShortcutHint(["⌘", String(slot)])
             }
         }
         .padding(.horizontal, Theme.Spacing.md)
         .padding(.vertical, Theme.Spacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
-                .fill(fill)
-        )
+        .rowHighlight(selected: selected, hovered: hovered)
         .armedHover($hovered)
     }
 
@@ -217,7 +204,7 @@ private struct ClipboardRow: View {
                 ColorSwatch(color: color)
                     .frame(width: artworkSize, height: artworkSize)
             } else {
-                Image(nsImage: IconCache.symbolIcon(named: "doc.text")).resizable()
+                Image(nsImage: IconCache.symbolIcon(named: textSymbol)).resizable()
             }
         case .image:
             AsyncThumbnail(url: imageURL, maxPixel: 64, source: .image(derived: ownsImage)) { image in
@@ -241,6 +228,14 @@ private struct ClipboardRow: View {
             } placeholder: {
                 Image(nsImage: IconCache.symbolIcon(named: fileKind.systemImage)).resizable()
             }
+        }
+    }
+
+    private var textSymbol: String {
+        switch item.textForm {
+        case .link: return "link"
+        case .email: return "at"
+        case .plain, .color, nil: return "text.alignleft"
         }
     }
 
@@ -326,7 +321,12 @@ struct ClipboardPreview: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 ClipboardInfoSection(item: item, imageURL: store.imageURL(for: item))
             }
-            .padding(.horizontal, 12)
+            .padding(Theme.Spacing.xl)
+            .background(
+                Theme.Colors.cardFill, in: .rect(cornerRadius: Theme.Radius.card, style: .continuous))
+            // The first row's top, so the entry and its preview start on one line.
+            .padding(.top, Theme.Spacing.xs)
+            .padding(.trailing, Theme.Spacing.md)
         } else {
             Color.clear
         }
@@ -341,7 +341,8 @@ struct ClipboardPreview: View {
             } else {
                 ScrollView {
                     Text(item.text ?? "")
-                        .font(.system(.subheadline, design: .monospaced))
+                        .font(.system(.callout, design: .monospaced))
+                        .lineSpacing(Theme.Spacing.xxs)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
@@ -354,13 +355,7 @@ struct ClipboardPreview: View {
                 image
                     .resizable()
                     .scaledToFit()
-                    .clipShape(
-                        RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-                            .strokeBorder(Theme.Colors.cardStroke, lineWidth: 1)
-                    )
+                    .clipShape(.rect(cornerRadius: Theme.Radius.thumbnail, style: .continuous))
             } placeholder: {
                 Image(systemName: "photo").font(.system(.largeTitle))
                     .symbolRenderingMode(.hierarchical).foregroundStyle(.tertiary)
@@ -403,28 +398,30 @@ private struct ClipboardInfoSection: View {
     }()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-            Text("Information")
-                .font(Theme.Typography.sectionHeader)
-                .foregroundStyle(.secondary)
-            VStack(spacing: 0) {
-                let rows = self.rows
+        VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
+            Divider()
+            Grid(
+                alignment: .leading, horizontalSpacing: Theme.Spacing.xl,
+                verticalSpacing: Theme.Spacing.sm
+            ) {
                 ForEach(rows) { row in
-                    if row.id != rows.first?.id { Divider() }
-                    HStack(spacing: Theme.Spacing.sm) {
-                        Text(row.label).foregroundStyle(.secondary)
-                        Spacer(minLength: Theme.Spacing.lg)
-                        if let icon = row.icon {
-                            Image(nsImage: icon)
-                                .resizable()
-                                .frame(width: 20, height: 20)
+                    GridRow {
+                        Text(row.label)
+                            .foregroundStyle(Theme.Colors.textSecondary)
+                            .fixedSize()
+                        HStack(spacing: Theme.Spacing.xs) {
+                            if let icon = row.icon {
+                                Image(nsImage: icon)
+                                    .resizable()
+                                    .frame(width: Theme.Size.infoIcon, height: Theme.Size.infoIcon)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(row.value).lineLimit(1).truncationMode(.middle)
                         }
-                        Text(row.value).lineLimit(1).truncationMode(.middle)
                     }
-                    .font(.callout)
-                    .padding(.vertical, Theme.Spacing.sm)
                 }
             }
+            .font(Theme.Typography.rowTrailing)
         }
         .padding(.top, Theme.Spacing.xl)
         .task(id: item.id) { await loadDetails() }
@@ -438,8 +435,8 @@ private struct ClipboardInfoSection: View {
         switch item.kind {
         case .text:
             // What the entry *is*, which is what the type filter files it under.
-            let isColor = item.colorValue != nil
-            rows.append(InfoRow(label: "Type", value: isColor ? "Color" : "Text"))
+            let isColor = item.textForm == .color
+            rows.append(InfoRow(label: "Type", value: textType))
             // A colour's own notations are the pane above; its length is not what you came for.
             if !isColor {
                 if let characters = details.characters {
@@ -476,6 +473,15 @@ private struct ClipboardInfoSection: View {
         rows.append(
             InfoRow(label: "Copied", value: Self.copiedFormatter.string(from: item.createdAt)))
         return rows
+    }
+
+    private var textType: String {
+        switch item.textForm {
+        case .color: return "Color"
+        case .link: return "Link"
+        case .email: return "Email Address"
+        case .plain, nil: return "Text"
+        }
     }
 
     /// Name and icon from the recorded bundle ID, via Launch Services and `IconCache`.

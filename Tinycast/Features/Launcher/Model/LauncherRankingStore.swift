@@ -38,8 +38,6 @@ final class LauncherRankingStore {
 
     private let file: JSONFile<[String: LauncherVisit]>
     private let now: () -> Date
-    /// Keeps an unreadable file untouched for this session instead of saving an empty map over it.
-    @ObservationIgnored private var writeProtected = false
     @ObservationIgnored private var dirty = false
     @ObservationIgnored var onPersistenceFailure: (() -> Void)?
 
@@ -53,18 +51,10 @@ final class LauncherRankingStore {
     @ObservationIgnored private var pendingWrite: DispatchWorkItem?
 
     init(fileURL: URL? = nil, now: @escaping () -> Date = Date.init) {
-        let resolved = fileURL ?? Self.defaultFileURL()
-        self.file = JSONFile(url: resolved)
+        let (file, saved) = JSONFile<[String: LauncherVisit]>.open(fileURL ?? Self.defaultFileURL())
+        self.file = file
         self.now = now
-        switch self.file.load() {
-        case .loaded(let decoded):
-            visits = Self.live(decoded, at: now())
-        case .missing, .damaged:
-            visits = [:]
-        case .unreadable:
-            writeProtected = true
-            visits = [:]
-        }
+        visits = Self.live(saved ?? [:], at: now())
     }
 
     var isEmpty: Bool { visits.isEmpty }
@@ -82,7 +72,7 @@ final class LauncherRankingStore {
 
     /// Synchronous save on app termination so the latest launches are never dropped on quit.
     func flushForTermination() {
-        guard dirty, !writeProtected else { return }
+        guard dirty else { return }
         let snapshot = visits
         let file = file
         pendingWrite?.cancel()
@@ -183,7 +173,7 @@ final class LauncherRankingStore {
 
     private func didMutate() {
         revision &+= 1
-        guard !writeProtected else {
+        guard !file.isProtected else {
             onPersistenceFailure?()
             return
         }

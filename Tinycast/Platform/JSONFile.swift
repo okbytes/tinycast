@@ -3,41 +3,38 @@ import Foundation
 
 /// Atomic `0600` JSON persistence that quarantines damaged files and protects unreadable ones.
 struct JSONFile<Value: Codable & Sendable>: Sendable {
-    enum LoadResult: Sendable {
-        case loaded(Value)
-        case missing
-        case damaged
-        case unreadable
+    let url: URL
+    /// Something here could not be read or set aside, so no save may land on top of it.
+    let isProtected: Bool
+
+    /// Reads once and settles whether this file may be written; `value` is nil without a usable one.
+    static func open(_ url: URL) -> (file: Self, value: Value?) {
+        let (value, isSafe) = read(url)
+        return (Self(url: url, isProtected: !isSafe), value)
     }
 
-    let url: URL
-
-    func load() -> LoadResult {
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard fd >= 0 else { return errno == ENOENT ? .missing : .unreadable }
+    private static func read(_ url: URL) -> (value: Value?, isSafe: Bool) {
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return (nil, errno == ENOENT) }
         defer { _ = close(fd) }
         var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return .unreadable }
-        let data: Data
-        do {
-            data = try FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data()
-        } catch {
-            return .unreadable
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+            let data = try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data()
+        else { return (nil, false) }
+        guard let value = try? JSONDecoder().decode(Value.self, from: data) else {
+            return (nil, quarantine(url, fd, original: info))
         }
-        do {
-            return .loaded(try JSONDecoder().decode(Value.self, from: data))
-        } catch {
-            return quarantineDamagedFile(fd, original: info) ? .damaged : .unreadable
-        }
+        return (value, true)
     }
 
     func save(_ value: Value) throws {
+        guard !isProtected else { throw CocoaError(.fileWriteNoPermission) }
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let data = try JSONEncoder().encode(value)
         let tempPath = directory.appending(path: ".\(UUID().uuidString).tmp").path
-        let fd = open(tempPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+        let fd = Darwin.open(tempPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
         guard fd >= 0 else { throw Self.lastPOSIXError() }
         var closed = false
         var renamed = false
@@ -55,7 +52,7 @@ struct JSONFile<Value: Codable & Sendable>: Sendable {
     }
 
     /// RENAME_EXCL protects older recoveries even if another writer claims the name first.
-    private func quarantineDamagedFile(_ fd: Int32, original: stat) -> Bool {
+    private static func quarantine(_ url: URL, _ fd: Int32, original: stat) -> Bool {
         let base = url.path + ".damaged"
         var index = 0
         while true {

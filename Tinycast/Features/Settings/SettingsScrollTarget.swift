@@ -90,6 +90,7 @@ struct SettingsRowTitle: View {
 
 private struct SettingsScrollTarget: ViewModifier {
     let tab: SettingsTab
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(SettingsNavigationState.self) private var navigation
 
     func body(content: Content) -> some View {
@@ -104,7 +105,7 @@ private struct SettingsScrollTarget: ViewModifier {
         guard let request = navigation.scrollRequest, request.target.tab == tab else { return }
         // This pane may have just mounted, so let its `Form` lay the anchor out before scrolling.
         await Task.yield()
-        withAnimation(.easeOut(duration: Theme.Duration.settingsReveal)) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: Theme.Duration.settingsReveal)) {
             proxy.scrollTo(request.target, anchor: .center)
         }
         navigation.beginFlash(request.target)

@@ -206,13 +206,15 @@ everything that feature owns.
 Tinycast/
   App/              @main, AppDelegate, AppCore — the composition root
   DesignSystem/     Theme (the token source), KeyCapChip, Tooltip, SymbolImage,
-                    GlassEffectView, PopoverMenu, SettingsComponents, Scrolling/, Interaction/
+                    GlassSurface, RowHighlight, PopoverMenu, SettingsComponents, Scrolling/,
+                    Interaction/
   Platform/         system shims: Permissions, LaunchAtLogin, InputSourceSwitcher, ScreenTarget,
                     AppDisplayName,
                     NotificationToken, AppPaths, Signposts, HealthTicker, Memo, ActivationPolicy,
                     Images/
-  Palette/          the palette shell: PalettePanel, PaletteWindowController, RootPaletteView,
-                    the PaletteScreen protocol, PaletteCoordinator, PaletteState, PaletteMode
+  Palette/          the palette shell: PalettePanel, PaletteWindowController, RootPaletteView
+                    with its header, footer and growth, the PaletteScreen protocol,
+                    PaletteCoordinator, PaletteState, PaletteMode
   Windows/          the non-palette AppKit surfaces: AppWindowController, Dialog/, HUD/
   Assets.xcassets/  the app icon and the bundled image sets some catalog symbols resolve to
   Features/

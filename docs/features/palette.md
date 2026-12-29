@@ -78,7 +78,9 @@ checks from an earlier summon are ignored.
 `PaletteState` (mode / query / selection / `focusToken`) is the bridge between the panel and the app.
 Preparing a screen resets state and bumps `focusToken` (a UUID). `PaletteWindowController.show()`
 also bumps it before presenting the panel, so a preserved screen re-focuses its search field too.
-Closing a palette menu explicitly restores search focus after its panel returns key status.
+Closing a palette menu restores search focus after its panel returns key status.
+If refocusing selects the entire unchanged query, restore the field editor’s prior selection
+on the next turn. Leave marked text and explicit answer rewrites alone.
 `prepare` is one of four motions over the screen — see [Navigation](#navigation).
 
 Hiding schedules Pop to Root Search, and `PaletteWindowController.popToRoot` is its only path: the
@@ -87,13 +89,25 @@ window consumes the pending reset first.
 
 Each `PaletteMode` maps to one type conforming to `PaletteScreen`, and the protocol is what keeps the
 selection invariant honest: a screen exposes `rows` as its single source of visible order, and the
-palette indexes into it. Adding a mode means adding a conformer, not a branch in `RootPaletteView`.
+palette indexes into it. Adding a mode means adding a conformer, not a branch in `RootPaletteView`,
+and changing one means touching its own feature folder and nothing in `Palette/`:
+
+- **A screen is a value built from one `PaletteHost`** — the core, the palette state, and the two things
+  it may ask of the shell (`openActions`, `rowsMoved`). It holds nothing else of the shell's.
+- **A screen reacts to its own feature inside its own `body`.** Emoji follows its pins, history and
+  density there, the dictionary looks words up there, uninstall cancels its scan there on the way out.
+  The shell observes no feature store.
+- **Everything optional has a default** in `PaletteScreen`'s extension: `pageRows`, `caption(at:)` (what the
+  footer names on the left), `actionsWillOpen(at:)`, `reorder(_:at:)` and the secondary actions.
+- **A header filter is a `PaletteHeaderMenu` value** the screen builds from its own cases. The shell picks
+  it by mode in one `switch`, never through `screen`, whose rows would pull the query into the header.
+
 A chord aimed at the selected row — ⌃X, ⇧⌘H and the rest — follows the same rule:
 `PaletteShortcut` recognises the key and carries its compact-bar and open-menu guards, and the screen
 answers through `perform(_:at:)`, so a new chord never adds a cast to the shell.
 
 Where a reset leaves the highlight is the screen's to say too. Every reset — an open, a new query, a
-new filter — goes through `RootPaletteView.land()`, which reads `landingSelection`, so handlers that
+new filter (`PaletteState.filterRevision`) — goes through `RootPaletteView.land()`, which reads `landingSelection`, so handlers that
 fire in one update agree whatever order they run in. `onAppear` lands as well: the first show builds
 the view after `prepare` has run, so no change handler ever sees that reset. The landing is row 0 on
 every screen but one: the clipboard lands past its pins
@@ -271,7 +285,7 @@ hangs `.bottomTrailing`, and everything drawn as a header control —
 the clipboard type filter and the emoji category filter — hangs `.belowHeaderTrailing`, under its
 own button. `menuContent` resolves the open case to one `PaletteMenuContent` — a row count, a row
 action and a view built on demand — so ↑/↓, plain ↵, Esc and the click-away catcher serve every menu
-without knowing which is up. A screen supplies its rows as a `PopoverMenuContent` through
+without knowing which is up. The header button and ⌘P call the same `toggleHeaderMenu()`. A screen supplies its rows as a `PopoverMenuContent` through
 `actions(at:)`, and `PaletteScreen.menuContent` wraps them. The view is a closure because `moveMenu`
 resolves the open menu on every arrow key and needs the row count alone. Every open path goes through `open(_:highlighting:)`
 and states where the highlight starts: the first row, except a pop-up-shaped menu — the type
@@ -294,6 +308,10 @@ title, and both hairlines are one device pixel.
 Built-in action menus mark boundaries between opening or copying, managing the item, settings, and
 deletion. Menus offering one kind of action, such as calculator copies, color formats, or emoji
 transfers, keep their rows in one group.
+
+⌘K from a filter menu with no results keeps that menu open. Clearing a filter menu’s
+search restores the highlight to its checked option. If the parent or all actions disappear,
+close the menu so the palette regains its keyboard and caret.
 
 Every launcher Action Menu has a native, row-height search field. Footer menus place it below their
 rows; header menus place it above them. `ActionMenuSearchQuery` folds the shared fuzzy query once per
@@ -382,11 +400,12 @@ handled in `PalettePanel.sendEvent` before `super` hands the event to the respon
 - **Chords AppKit has already bound to a selector.** `⌘.` is the one that bites: AppKit binds it to
   `cancelOperation:` alongside Escape, so `interpretKeyEvents` hands it to the field editor and
   `onKeyPress(keys: ["."])` never fires. Pin (⌘.) therefore arrives through `onCommandShortcut`,
-  which bumps `PaletteState.pinChordToken`; `RootPaletteView` observes that and resolves the row
-  through the current screen, so **which** row gets pinned still comes from `screen.rows` alone.
+  which calls `PaletteState.deliver(.pin)`; `RootPaletteView` observes `delivery` and hands the
+  `PaletteShortcut` to the current screen, so **which** row gets pinned still comes from `screen.rows`
+  alone. Every chord the window catches for the view travels this one way.
 - **Emoji zoom chords.** `⌘0`, `⌘+` and `⌘-` take the same `onCommandShortcut` path on the emoji
-  screen, Shift allowed since `+` is a shifted `=`. They bump `PaletteState.emojiGridZoomToken`, and
-  `EmojiScreen.zoom` applies the same bounded change as its Actions rows.
+  screen, Shift allowed since `+` is a shifted `=`. They are delivered as `.actualSize`, `.zoomIn` and
+  `.zoomOut`, and `EmojiScreen` applies the same bounded change as its Actions rows.
 - **⌘⎋** returns to root search. `CommandEscapeTap` runs a filtering event tap on a dedicated
   worker while the palette holds key status. Ordinary keys pass through immediately. Only the
   matching action goes to the main actor. Losing key status stops the session, and an old worker
@@ -404,7 +423,7 @@ by the pure `PaletteShortcut.Navigation` type (tested in `palette-shortcut-test`
 | --- | --- |
 | `↑` / `↓`, `⌃P` / `⌃N`, `⌃K` / `⌃J` | Step selection up / down one row (or one visual grid row) |
 | `⌘↑` / `⌘↓`, `Home` / `End` | Jump to the first row (`0`, scrolling to origin) or last row (`count - 1`) |
-| `⌥↑` / `⌥↓`, `Page Up` / `Page Down` | Jump by a viewport page (8 rows in lists and menus, 4 visual rows on the emoji grid via repeated `screen.move`) |
+| `⌥↑` / `⌥↓`, `Page Up` / `Page Down` | Jump by a viewport page (`pageRows`: 8 in lists and menus, 4 visual rows on the emoji grid via repeated `screen.move`) |
 | `⌥⌘↑` / `⌥⌘↓` | Reorder pinned items on the emoji grid (never shadowed by `⌘↑/↓` or `⌥↑/↓`) |
 
 `⌃F`/`⌃B` continue to step horizontally on the emoji grid and fall through to the caret elsewhere.

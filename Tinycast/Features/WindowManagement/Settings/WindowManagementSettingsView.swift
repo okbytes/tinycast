@@ -142,7 +142,9 @@ private struct WindowCommandSettingsRow: View {
         let entry = AppEntry(command)
         let isVisible = visibility.isItemVisible(entry)
         SettingsRow(title: command.name) {
+            // One slot for every glyph, whatever its width, so the names share an edge.
             Image(systemName: command.sfSymbol)
+                .frame(width: SettingsListMetrics.iconSize)
         } trailing: {
             // The ranker never sees a hidden entry, so typing here would match nothing.
             AliasField(entry: entry)

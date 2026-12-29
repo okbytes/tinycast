@@ -2,12 +2,17 @@ import SwiftUI
 
 /// The clipboard browser: a filtered list beside a preview of whichever entry is selected.
 struct ClipboardScreen: PaletteScreen {
-    let store: ClipboardStore
-    let core: AppCore
-    let vm: PaletteState
+    let host: PaletteHost
 
-    let openActions: () -> Void
-    let scrollToFollow: () -> Void
+    private var store: ClipboardStore { core.clipboardStore }
+
+    static func headerMenu(_ vm: PaletteState) -> PaletteHeaderMenu {
+        PaletteHeaderMenu(
+            ClipboardFilter.allCases, current: vm.clipboardFilter, title: \.title,
+            systemImage: \.systemImage, help: "Filter by type  ⌘P",
+            width: Theme.Size.clipboardFilterMenuWidth
+        ) { vm.clipboardFilter = $0 }
+    }
 
     var rows: [ClipboardItem] { store.search(vm.query, filter: vm.clipboardFilter) }
 
@@ -104,7 +109,6 @@ struct ClipboardScreen: PaletteScreen {
         store.remove(item)
     }
 
-    /// ⌃⇧X — mirrors the Actions row, confirmation included; pinned entries go with the rest.
     private func deleteAll() {
         Task { await core.clipboardCoordinator.deleteAllClips() }
     }
@@ -119,7 +123,7 @@ struct ClipboardScreen: PaletteScreen {
         {
             vm.selection = index
         }
-        scrollToFollow()
+        host.rowsMoved()
     }
 
     func body(selection: Int) -> AnyView {
@@ -137,8 +141,10 @@ struct ClipboardScreen: PaletteScreen {
         let rows = rows
         // Empty history: centre one message across the panel, not in the list column.
         if rows.isEmpty {
-            // Names the filter, so one hiding every entry doesn't read as an empty history.
-            EmptyResults(text: vm.clipboardFilter.emptyMessage)
+            // Names what is hiding every entry, so a full history never claims to be empty.
+            EmptyResults(
+                text: vm.query.trimmingCharacters(in: .whitespaces).isEmpty
+                    ? vm.clipboardFilter.emptyMessage : "No matching entries")
         } else {
             let selected = item(at: selection)
             HStack(spacing: 0) {
@@ -149,15 +155,12 @@ struct ClipboardScreen: PaletteScreen {
                     onActivate: { activate(at: vm.selection) },
                     onActions: { item in
                         if let index = rows.firstIndex(of: item) { vm.selection = index }
-                        openActions()
+                        host.openActions()
                     },
                     onDragPayload: { core.clipboardCoordinator.dragPayload(for: $0) },
                     onDropped: { core.paletteCoordinator.dragLanded() }
                 )
                 .frame(width: Theme.Size.clipboardListWidth)
-                Rectangle()
-                    .fill(Theme.Colors.separator)
-                    .frame(width: 1)
                 ClipboardPreview(item: selected)
                     .onChange(of: selected?.id) { core.clipboardCoordinator.closeQuickLook() }
                     .onDisappear { core.clipboardCoordinator.closeQuickLook() }
@@ -261,7 +264,7 @@ enum ClipboardActionsMenu {
             })
         items.append(
             PopoverMenuItem(
-                title: "Delete All Entries", systemImage: "trash", shortcut: "⌃⇧X",
+                title: "Delete All Unpinned Entries", systemImage: "trash", shortcut: "⌃⇧X",
                 isDestructive: true
             ) {
                 Task { await core.clipboardCoordinator.deleteAllClips() }

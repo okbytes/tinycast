@@ -2,7 +2,8 @@ import Foundation
 
 enum CalcTokenizer {
     /// nil on any character that can't be calculator input — "not a calculation", not an error.
-    static func tokenize(_ input: String) -> [CalcToken]? {
+    /// `allowsAnswer` admits a `_` standing alone, the shorthand for the previous answer.
+    static func tokenize(_ input: String, allowsAnswer: Bool = false) -> [CalcToken]? {
         let chars = Array(input.unicodeScalars)
         var tokens: [CalcToken] = []
         tokens.reserveCapacity(chars.count / 2 + 1)
@@ -213,6 +214,10 @@ enum CalcTokenizer {
                 }
             case "→":
                 tokens.append(.arrow)
+            case "_":
+                guard allowsAnswer, !joinsWord(chars, at: i - 1), !joinsWord(chars, at: i + 1)
+                else { return nil }
+                tokens.append(.ident("_"))
             case "=":
                 // Tolerate a trailing "=" ("2+2="); anywhere else it's not calculator input.
                 guard i == chars.count - 1 else { return nil }
@@ -222,6 +227,11 @@ enum CalcTokenizer {
             i += 1
         }
         return tokens
+    }
+
+    private static func joinsWord(_ chars: [Unicode.Scalar], at index: Int) -> Bool {
+        guard chars.indices.contains(index) else { return false }
+        return chars[index] == "_" || CharacterSet.alphanumerics.contains(chars[index])
     }
 
     private static func literalBase(_ prefix: Unicode.Scalar) -> CalcNumberBase? {

@@ -32,6 +32,7 @@ final class DockShrinkGuard {
     }
 
     private let logger = Logger(subsystem: "com.tinycast.app", category: "window-management")
+    private let sampler: AXScreens.Sampler
     private var subscription: NotificationCenter.ObservationToken?
     private var state = Recovery()
     private var watches: [Watch] = []
@@ -40,6 +41,10 @@ final class DockShrinkGuard {
     private var waitingForMouseUp: Set<CGWindowID> = []
     private var restoreTask: Task<Void, Never>?
     private var observationTask: Task<Void, Never>?
+
+    init(sampler: AXScreens.Sampler) {
+        self.sampler = sampler
+    }
 
     isolated deinit {
         setEnabled(false)
@@ -53,7 +58,9 @@ final class DockShrinkGuard {
             reset()
             return
         }
-        subscription = NotificationCenter.default.addObserver(for: AXScreens.Sample.self) { [weak self] sample in
+        subscription = NotificationCenter.default.addObserver(
+            of: sampler, for: AXScreens.Sample.self
+        ) { [weak self] sample in
             self?.observe(sample)
         }
         // At launch the shared sampler already has a first observation queued.

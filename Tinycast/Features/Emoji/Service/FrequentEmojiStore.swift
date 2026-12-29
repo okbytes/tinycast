@@ -14,7 +14,6 @@ final class FrequentEmojiStore {
     private static let cap = 300
 
     private let file: JSONFile<[FrequentEmoji]>
-    @ObservationIgnored private var writeProtected = false
     @ObservationIgnored var onPersistenceFailure: (() -> Void)?
 
     private(set) var records: [FrequentEmoji]
@@ -24,16 +23,9 @@ final class FrequentEmojiStore {
     private(set) var revision = 0
 
     init(fileURL: URL = AppPaths.applicationSupport().appendingPathComponent("emoji-frequency.json")) {
-        file = JSONFile(url: fileURL)
-        switch file.load() {
-        case .loaded(let decoded):
-            records = Self.history(decoded)
-        case .missing, .damaged:
-            records = []
-        case .unreadable:
-            writeProtected = true
-            records = []
-        }
+        let (file, saved) = JSONFile<[FrequentEmoji]>.open(fileURL)
+        self.file = file
+        records = Self.history(saved ?? [])
     }
 
     func record(_ glyph: String) {
@@ -81,10 +73,6 @@ final class FrequentEmojiStore {
     }
 
     private func persist() {
-        guard !writeProtected else {
-            onPersistenceFailure?()
-            return
-        }
         do {
             try file.save(records)
         } catch {

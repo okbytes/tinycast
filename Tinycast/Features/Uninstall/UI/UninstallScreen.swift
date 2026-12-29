@@ -2,10 +2,9 @@ import SwiftUI
 
 /// The leftover files found for one app, each selectable for the Trash.
 struct UninstallScreen: PaletteScreen {
-    let session: UninstallSession
-    let core: AppCore
-    let vm: PaletteState
-    let openActions: () -> Void
+    let host: PaletteHost
+
+    private var session: UninstallSession { core.uninstall }
 
     /// The search field filters files by name or location on this screen.
     var rows: [UninstallCandidate] {
@@ -18,6 +17,8 @@ struct UninstallScreen: PaletteScreen {
     }
 
     var primaryActionTitle: String { "Uninstall Application" }
+
+    func caption(at selection: Int) -> String? { session.app?.name }
 
     /// Stands in for the section headers the other lists use.
     private var summary: String {
@@ -48,7 +49,8 @@ struct UninstallScreen: PaletteScreen {
     }
 
     func body(selection: Int) -> AnyView {
-        AnyView(content(selection: selection))
+        // Every way out: the back chevron, bare backspace, a fresh summon.
+        AnyView(content(selection: selection).onDisappear { session.cancel() })
     }
 
     @ViewBuilder
@@ -76,7 +78,7 @@ struct UninstallScreen: PaletteScreen {
                     onToggle: { session.toggle($0.id) },
                     onActions: { candidate in
                         if let index = rows.firstIndex(of: candidate) { vm.selection = index }
-                        openActions()
+                        host.openActions()
                     }
                 )
             }

@@ -1,13 +1,12 @@
 import SwiftUI
 
 struct EmptyResults: View {
+    @Environment(PaletteState.self) private var palette
     let text: String
+
     var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.largeTitle)
-                .symbolRenderingMode(.hierarchical).foregroundStyle(.tertiary)
-            Text(text).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        ContentUnavailableView(text, systemImage: palette.mode.systemImage)
+            .controlSize(.small)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

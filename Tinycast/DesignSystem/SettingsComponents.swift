@@ -3,27 +3,35 @@ import SwiftUI
 
 // The few pieces more than one Settings pane needs; everything else stays feature-owned.
 
-/// The Settings sidebar tile, shared with the matching feature switches.
+/// A pane's tile, as System Settings draws one: a white glyph on the pane's own colour.
 struct SettingsTabIcon: View {
-    let systemImage: String
-    let tint: Color
-    var size = Theme.Size.settingsSidebarGlyph + Theme.Spacing.xs * 2
+    let tab: SettingsTab
+    var size = Theme.Size.settingsSidebarTile
 
     var body: some View {
-        let scale = size / (Theme.Size.settingsSidebarGlyph + Theme.Spacing.xs * 2)
-        Image(systemName: systemImage)
-            .resizable()
-            .scaledToFit()
-            .frame(
-                width: Theme.Size.settingsSidebarGlyph * scale,
-                height: Theme.Size.settingsSidebarGlyph * scale
-            )
-            .foregroundStyle(tint)
-            .padding(Theme.Spacing.xs * scale)
+        Image(systemName: tab.systemImage)
+            .font(.system(size: size * 0.55, weight: .medium))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
             .background(
-                tint.opacity(0.1),
-                in: RoundedRectangle(
-                    cornerRadius: Theme.Radius.thumbnail * scale, style: .continuous))
+                tab.tint.gradient,
+                in: RoundedRectangle(cornerRadius: size * 0.26, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
+
+extension SettingsTab {
+    fileprivate var tint: Color {
+        switch self {
+        case .general: .gray
+        case .permissions: .blue
+        case .applications: .indigo
+        case .systemActions: .orange
+        case .commands: Theme.Colors.graphite
+        case .clipboard: .teal
+        case .windowManagement: .purple
+        case .backup: .green
+        }
     }
 }
 
@@ -34,9 +42,7 @@ struct SettingsFeatureToggleLabel: View {
 
     var body: some View {
         HStack(spacing: Theme.Spacing.lg) {
-            SettingsTabIcon(
-                systemImage: anchor.tab.systemImage, tint: .accentColor,
-                size: Theme.Size.settingsRowIcon * 1.5)
+            SettingsTabIcon(tab: anchor.tab, size: Theme.Size.settingsFeatureTile)
             VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
                 SettingsRowTitle(anchor, title)
                     .fontWeight(.semibold)
@@ -71,7 +77,7 @@ struct SettingsRow<Icon: View, Trailing: View>: View {
                         Text(title)
                     }
                 }
-                .lineLimit(1)
+                .lineLimit(subtitle == nil ? 2 : 1)
                 if let subtitle {
                     Text(subtitle)
                         .font(.caption)
@@ -83,7 +89,7 @@ struct SettingsRow<Icon: View, Trailing: View>: View {
                 }
             }
             .opacity(labelOpacity)
-            Spacer(minLength: Theme.Spacing.lg)
+            Spacer(minLength: 0)
             trailing
         }
     }
@@ -160,7 +166,26 @@ struct SettingsScopeRow: View {
 extension View {
     /// Dims as well as disables; `.disabled` alone leaves the title at full strength.
     func settingsEnabled(_ isEnabled: Bool) -> some View {
-        disabled(!isEnabled).opacity(isEnabled ? 1 : 0.45)
+        disabled(!isEnabled).opacity(isEnabled ? 1 : 0.65)
+    }
+
+    /// The box a row's alias and shortcut share: drawn once it holds something or is pointed at.
+    func settingsWell(
+        width: CGFloat = Theme.Size.shortcutRecorder, isLit: Bool, isFocused: Bool = false
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.menu, style: .continuous)
+        return padding(.horizontal, Theme.Spacing.sm + 1)
+            .frame(width: width, height: 24)
+            .background(shape.fill(Theme.Colors.cardFill).opacity(isLit ? 1 : 0))
+            .overlay {
+                shape.strokeBorder(isFocused ? Color.accentColor : Theme.Colors.cardStroke)
+                    .opacity(isLit ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            // An over-long value truncates rather than resizing the column.
+            .clipShape(shape)
+            .contentShape(shape)
+            .animation(.easeOut(duration: Theme.Duration.hover), value: isLit)
     }
 
     /// The one place that says hiding a row from the launcher never unbinds its shortcut.
@@ -304,6 +329,7 @@ struct AliasField: View {
     @Environment(AliasStore.self) private var aliases
     @State private var draft = ""
     @State private var focused = false
+    @State private var hovered = false
 
     init(entry: AppEntry) {
         key = entry.preferenceKey
@@ -311,13 +337,13 @@ struct AliasField: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.menu, style: .continuous)
         HStack(spacing: Theme.Spacing.xs) {
             ZStack(alignment: .leading) {
                 if draft.isEmpty {
                     Text("Add Alias")
                         .font(Theme.Typography.keyCap)
-                        .foregroundStyle(Theme.Colors.textSecondary)
+                        .foregroundStyle(
+                            hovered || focused ? Theme.Colors.textSecondary : Theme.Colors.textTertiary)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -351,11 +377,9 @@ struct AliasField: View {
             }
             draft = aliases.alias(for: new) ?? ""
         }
-        .padding(.horizontal, Theme.Spacing.sm + 1)
-        .frame(width: Theme.Size.shortcutRecorder, height: 24)
-        .background(shape.fill(Theme.Colors.cardFill))
-        .overlay(shape.strokeBorder(Theme.Colors.cardStroke, lineWidth: 1))
-        .clipShape(shape)
+        .settingsWell(
+            width: Theme.Size.aliasField, isLit: hovered || focused || !draft.isEmpty, isFocused: focused)
+        .onHover { hovered = $0 }
         .accessibilityLabel("Alias for \(name)")
     }
 

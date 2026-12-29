@@ -10,6 +10,17 @@ enum PaletteMode: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    var title: String {
+        switch self {
+        case .launcher: return "Search"
+        case .clipboard: return "Clipboard History"
+        case .calculatorHistory: return "Calculator History"
+        case .emoji: return "Emoji & Symbols"
+        case .uninstall: return "Uninstall"
+        case .dictionary: return "Dictionary"
+        }
+    }
+
     var systemImage: String {
         switch self {
         case .launcher: return "magnifyingglass"

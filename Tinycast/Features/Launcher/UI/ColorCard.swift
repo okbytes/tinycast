@@ -6,27 +6,23 @@ struct ColorCard: View {
     let selected: Bool
 
     /// Wide enough to read as a sample, narrow enough not to read as the card's background.
-    private static let swatchWidth: CGFloat = 108
+    private static let swatchWidth: CGFloat = 112
 
     /// Stated and copied as one notation, so ↵ never yields a colour the card didn't show.
     private var primary: ColorFormat { ColorFormat.primary(for: color) }
 
     var body: some View {
-        HStack(spacing: 0) {
-            LeadCardColumn(
-                text: AttributedString(primary.string(for: color)), badge: primary.title)
-            Image(systemName: "arrow.right")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.tertiary)
-            // Stretched to the value column rather than sized: no notation is a fixed height.
-            ColorSwatch(color: color, cornerRadius: Theme.Radius.card)
+        LeadCardAnswer(
+            caption: AttributedString(primary.title),
+            value: AttributedString(primary.string(for: color))
+        ) {
+            Image(nsImage: IconCache.symbolIcon(named: "paintpalette")).resizable()
+        } trailing: {
+            // Stretched to the two lines rather than sized: no notation is a fixed height.
+            ColorSwatch(color: color, cornerRadius: Theme.Radius.row)
                 .frame(width: Self.swatchWidth)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, Theme.Spacing.md)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(.horizontal, Theme.Spacing.xl)
-        .padding(.vertical, Theme.Spacing.xxxl)
         .leadCard(selected: selected)
     }
 }

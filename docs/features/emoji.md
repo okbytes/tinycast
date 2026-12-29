@@ -55,9 +55,8 @@ declines navigation so it cannot consume an arrow press.
   until conversion. Packs ship for German, Spanish, French, Japanese, Korean, Portuguese, Russian and
   Simplified Chinese.
 - **Search text is folded once, at load.** `EmojiIndex` keeps a `FuzzyMatch.Candidate` for each name
-  and keyword, so a keystroke folds only the query. For ASCII searches a per-entry byte mask and
-  a subsequence check over the decomposed text reject impossible hits before scoring. The check
-  starts over for each query word to allow reordered phrases. The index keeps the eight most
+  and keyword, so a keystroke folds only the query. For ASCII searches a per-entry mask of the
+  letters and digits it holds rejects impossible hits before scoring. The index keeps the eight most
   recent rankings for backspacing, keyed by query, limit, catalog revision and usage history.
 - **Usage breaks ties, never tiers.** The top 100 glyphs from `FrequentEmojiStore.top` add a 100…1
   bonus, and the store's identity and revision are in the search memo key.
@@ -86,7 +85,8 @@ into the first row scrolls to the origin rather than the row, so the section hea
 The grid list uses the palette scrollbar (`.thinScrollbar()` + `.hideNativeScrollers()`). Its local
 section header adds the item count without changing list headers elsewhere — see [ui.md](../ui.md).
 Rows keep the same gap in both axes, while a selected cell expands its own blurred glyph behind the
-foreground glyph so the colour wash and slim outer ring remain specific to that emoji.
+foreground glyph so the colour wash and slim outer ring remain specific to that emoji. The footer
+names it (`EmojiScreen.caption(at:)`).
 
 ## Categories, pins and density
 

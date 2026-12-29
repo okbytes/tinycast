@@ -58,7 +58,7 @@ struct ModalActionButtonStyle: ButtonStyle {
             case .standard: .primary
             case .primary: Theme.Colors.primaryAction
             case .cancel: Theme.Colors.textSecondary
-            case .destructive: Theme.Colors.destructive
+            case .destructive: Theme.Colors.destructiveActionLabel
             }
         }
     }

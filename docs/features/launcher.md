@@ -606,7 +606,7 @@ copy with the same bundle identifier can keep running independently.
 Every quit but Force Quit is a graceful `NSRunningApplication.terminate()`, so an app with unsaved
 work still puts up its own save sheet.
 
-The ⌘K menu samples `isRunning` **once, when it opens** (`RootPaletteView.openActions()`), so an app
+The ⌘K menu samples `isRunning` **once, when it opens** (`LauncherScreen.actionsWillOpen(at:)`), so an app
 launching or quitting elsewhere can't add or drop those rows while the menu is up — the same freeze
 the rest of the menu already has ([palette.md](palette.md)). Only `LauncherList` observes
 `RunningAppsMonitor` live, for the running dot.

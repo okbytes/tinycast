@@ -13,7 +13,9 @@ final class AppCore {
     let clipboardManager: ClipboardManager
     let hotKeys = HotKeyManager()
     let keyRemap = KeyRemapManager()
-    let windowMover = WindowMover()
+    /// Feeds Dock recovery and its log alike, so neither depends on the other running.
+    @ObservationIgnored private let dockSampler: AXScreens.Sampler
+    let windowMover: WindowMover
     let dockReservationMonitor = DockReservationMonitor()
     let inputSourceSwitcher = InputSourceSwitcher()
     let settings: AppSettings
@@ -89,8 +91,11 @@ final class AppCore {
     private init() {
         let launcherRanking = LauncherRankingStore()
         let settings = AppSettings()
+        let dockSampler = AXScreens.Sampler()
         self.launcherRanking = launcherRanking
         self.settings = settings
+        self.dockSampler = dockSampler
+        windowMover = WindowMover(sampler: dockSampler)
         appIndex = AppIndex(ranking: launcherRanking, aliases: aliases)
         let clipboardManager = ClipboardManager(store: clipboardStore, settings: settings)
         self.clipboardManager = clipboardManager
@@ -192,7 +197,8 @@ final class AppCore {
             }
             hotKeys.start()
             keyRemap.start(settings: settings, systemTap: hotKeys.systemTap)
-            dockReservationMonitor.start()
+            dockReservationMonitor.start(observing: dockSampler)
+            dockSampler.start()
 
             observeFeatureSwitches()
 

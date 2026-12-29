@@ -12,6 +12,7 @@ final class PalettePanel: NSPanel {
     var onFieldEditorFocused: ((NSTextInputContext) -> Void)?
     var onDismissMenu: (() -> Void)?
     private var dismissingMouseButton: Int?
+    private var selectionBeforeMenu: (text: String, range: NSRange)?
     /// Arms hover from `sendEvent`, the one place both event streams pass through.
     weak var paletteState: PaletteState? {
         didSet {
@@ -105,6 +106,22 @@ final class PalettePanel: NSPanel {
 
     /// Caret hiding on SwiftUI's own field editor. docs/features/palette.md#menu-open-input-freeze
     private func setSearchCaretHidden(_ hidden: Bool) {
+        if hidden {
+            if selectionBeforeMenu == nil, let editor = fieldEditor, !editor.hasMarkedText() {
+                selectionBeforeMenu = (editor.string, editor.selectedRange())
+            }
+        } else if let saved = selectionBeforeMenu {
+            selectionBeforeMenu = nil
+            // Returning focus can select the entire query after the panel becomes key.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, isKeyWindow, paletteState?.menuOpen == false,
+                    let editor = fieldEditor, !editor.hasMarkedText(),
+                    editor.string.utf16.elementsEqual(saved.text.utf16),
+                    editor.selectedRange().length == saved.text.utf16.count
+                else { return }
+                editor.setSelectedRange(saved.range)
+            }
+        }
         guard let editor = fieldEditor else { return }
         editor.insertionPointColor = hidden ? .clear : Self.caretColor
         // Force a redraw so the caret flips at once rather than waiting out the blink timer.

@@ -13,8 +13,11 @@ enum Theme {
         /// Outer inset of Tinycast's dialog content.
         static let dialogInset: CGFloat = 18
         static let xxl: CGFloat = 20
-        /// Calculator answer card's roomier vertical breathing room.
+        /// Text needs more room than a round glyph to look centred in a capsule.
+        static let hudTrailing: CGFloat = 18
         static let xxxl: CGFloat = 28
+        /// Above and below a lead card's two lines.
+        static let cardInset: CGFloat = 14
         /// Gap under a category header, shared by every palette list's `SectionHeader`.
         static let sectionHeaderBottom: CGFloat = 4
         /// Space above every header but the first, reading as the previous section's close.
@@ -26,16 +29,15 @@ enum Theme {
     }
 
     enum Radius {
-        static let panel: CGFloat = 26
-        static let row: CGFloat = 10
+        /// Half the compact bar, so it is a true capsule and keeps its corners as it grows.
+        static let panel: CGFloat = Size.compactHeight / 2
+        static let row: CGFloat = 12
         /// Emoji tiles are roomier than list rows, so their corners take one larger step.
-        static let emojiCell: CGFloat = 12
+        static let emojiCell: CGFloat = 16
         static let menu: CGFloat = 6
         /// Hover highlight behind a popover menu row.
         static let menuRow: CGFloat = 10
-        /// A header pop-up button; the footer's action pills stay capsules.
-        static let barControl: CGFloat = 8
-        static let menuPanel: CGFloat = 16
+        static let menuPanel: CGFloat = 18
         /// A footer menu's attached corner, concentric with the panel corner an inset away.
         static let menuAttached: CGFloat = panel - Spacing.md
         /// Subject tile inside the more rounded dialog panel.
@@ -43,7 +45,7 @@ enum Theme {
         /// The dialog and HUD surface, so a dialog reads as a sibling of the palette.
         static let dialog: CGFloat = 20
         static let thumbnail: CGFloat = 6
-        static let card: CGFloat = 10
+        static let card: CGFloat = 16
         static let keyCap: CGFloat = 6
         /// Settings shortcut-recorder keycap — smaller than the palette's `keyCap` chip.
         static let recorderKeyCap: CGFloat = 4
@@ -56,20 +58,24 @@ enum Theme {
         /// Fraction of visible height above the palette's top edge; it grows downward.
         static let paletteTopMarginFraction: CGFloat = 0.18
         static let headerHeight: CGFloat = 44
-        /// Fixed slot for the header glyph, so the field starts at one x in every mode.
-        static let headerIconSlot: CGFloat = 22
+        /// A round button in the compact bar, clear of its edge by the same gap on every side.
+        static let modeButton: CGFloat = 36
         /// Room above the search row, constant so typing never shifts the bar.
-        static let headerPadding: CGFloat = 10
+        static let headerPadding: CGFloat = 8
         /// Collapsed compact bar: the search row centered in symmetric `headerPadding` slack.
         static let compactHeight: CGFloat = headerHeight + headerPadding * 2
-        static let bottomBarHeight: CGFloat = 52
+        static let bottomBarHeight: CGFloat = 48
+        static let edgeFade: CGFloat = 20
         /// A `BarButton`'s hover capsule, shared by the footer group and the header's filter.
         static let barButtonHeight: CGFloat = 28
         static let rowIcon: CGFloat = 24
         static let resultRowIcon: CGFloat = 26
+        /// The source app beside its name in the clipboard's details.
+        static let infoIcon: CGFloat = 16
         static let keyCap: CGFloat = 18
         /// Settings shortcut-recorder keycap — smaller than the palette's `keyCap` chip.
         static let recorderKeyCap: CGFloat = 16
+        static let aliasField: CGFloat = 76
         /// Fixed so the recorder can't resize as its binding changes.
         static let shortcutRecorder: CGFloat = 120
         /// One text line in the recorder callout.
@@ -88,6 +94,8 @@ enum Theme {
         static let heroKeyCap: CGFloat = 22
         /// A one-pixel rule or stroke.
         static let hairline: CGFloat = 1
+        /// The glass's own lit edge, which nothing may be laid over.
+        static let glassRim: CGFloat = 1.5
         /// The uninstall list's leading checkbox / lock glyph.
         static let checkbox: CGFloat = 16
         static let clipboardListWidth: CGFloat = 290
@@ -102,12 +110,10 @@ enum Theme {
         static let menuRowSpacing: CGFloat = 1
         /// Stated, not measured: `viewportHeight` counts headers, so a capped menu lands on a row.
         static let menuSectionHeader: CGFloat = 16
-        /// Five rows and half of the sixth, so a capped menu reads as scrollable, not clipped.
+        /// A half row past the last whole one, so a capped menu reads as scrollable, not clipped.
         static let menuVisibleRows: CGFloat = 5.5
-        /// Rounded: a half-row of an odd pitch lands the glass edge on a half pixel.
-        static var menuRowsMaxHeight: CGFloat {
-            (menuVisibleRows * (menuRowHeight + menuRowSpacing)).rounded()
-        }
+        /// A header menu hangs from the top of the panel, so it has the room to show more.
+        static let headerMenuVisibleRows: CGFloat = 8.5
         /// A menu row's glyph slot, sized so symbol and app-icon rows read the same.
         static let menuIcon: CGFloat = 20
         /// The clipboard preview's player; `VideoPlayer` expands unbounded without a height.
@@ -123,13 +129,13 @@ enum Theme {
         static let settingsRowIcon: CGFloat = 20
         /// A Settings number field, wide enough for three digits.
         static let settingsNumberField: CGFloat = 44
-        /// A sidebar glyph inside its tinted tile; the tile's inset brings it to the row icon's size.
-        static let settingsSidebarGlyph: CGFloat = 14
+        /// A pane's coloured tile: in the sidebar, and beside the switch that turns the pane on.
+        static let settingsSidebarTile: CGFloat = 21
+        static let settingsFeatureTile: CGFloat = 32
         /// The confirmation HUD's width ceiling, and its distance above the screen bottom.
         static let hudMaxWidth: CGFloat = 420
+        static let hudHeight: CGFloat = 40
         static let hudEdgeOffset: CGFloat = 48
-        /// Room for `featheredBlur`'s blur to fade out: twice its radius.
-        static let blurFeather: CGFloat = Spacing.md * 2
         static let dialogWidth: CGFloat = 290
         static let dialogButtonHeight: CGFloat = 34
         /// Subject glyph and its fixed tile at the top of a dialog.
@@ -163,6 +169,14 @@ enum Theme {
         static let settingsFlashOut: TimeInterval = 0.6
     }
 
+    enum Motion {
+        /// The compact bar opening into the panel: quick off the mark, with no visible bounce.
+        static let growth = Animation.spring(duration: growthDuration, bounce: 0.08)
+        static let growthDuration: TimeInterval = 0.26
+        /// Between neighbours arriving in a row, so they read as one gesture and not a block.
+        static let stagger: TimeInterval = 0.02
+    }
+
     enum DialogMotion {
         static let offset: CGFloat = 3
         static let initialOpacity: CGFloat = 0.08
@@ -170,12 +184,12 @@ enum Theme {
 
     @MainActor
     enum MenuMotion {
-        static let entryScale: CGFloat = 0.94
+        static let entryScale: CGFloat = 0.97
         static let maximumScale: CGFloat = 1.003
-        static let exitScaleDelta: CGFloat = 0.04
+        static let exitScaleDelta: CGFloat = 0.02
         static let expansionDuration: TimeInterval = 0.10
         static let settleDuration: TimeInterval = 0.05
-        static let exitDuration: TimeInterval = 0.18
+        static let exitDuration: TimeInterval = 0.10
         static let expansionTiming = CAMediaTimingFunction(controlPoints: 0.2, 0.7, 0.2, 1)
         static let settleTiming = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
         static let exitTiming = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
@@ -186,17 +200,21 @@ enum Theme {
 
     /// System text styles (not hardcoded sizes) so the UI honors Dynamic Type.
     enum Typography {
-        static let searchFieldSize: CGFloat = 20
+        static let searchFieldSize: CGFloat = 22
         static let searchField = Font.system(size: searchFieldSize, weight: .regular)
-        static let headerIcon = Font.system(size: 18, weight: .medium)
+        static let headerIcon = Font.system(size: 19, weight: .medium)
+        static let modeIcon = Font.system(size: 15, weight: .medium)
         static let rowTitle = Font.body
         static let rowTrailing = Font.callout
         static let sectionHeader = Font.subheadline.weight(.medium)
         /// A borderless panel's own title, which names the surface rather than a section inside it.
         static let panelTitle = Font.headline
-        /// The big value line on the calculator answer card (both source and target sides).
-        static let calcResult = Font.title
+        /// The one line a lead card is there to say.
+        static let answer = Font.system(size: 28, weight: .semibold)
+        /// Serif, as the Dictionary app sets a headword.
+        static let headword = Font.system(.largeTitle, design: .serif).weight(.semibold)
         static let keyCap = Font.caption
+        static let shortcut = Font.callout
         /// Pair with the matching `Size` for `KeyCapChip.Scale`.
         static let compactKeyCap = Font.caption2
         static let heroKeyCap = Font.body
@@ -220,25 +238,24 @@ enum Theme {
             adaptive(dark: .srgbInk(1, alpha: dark), light: .srgbInk(0, alpha: light))
         }
 
-        /// The ramp's inverse: the scrim darkens the dark surface and lightens the light one.
-        static let panelScrim = adaptive(dark: .srgbInk(0, alpha: 0.40), light: .srgbInk(1, alpha: 0.55))
+        /// The ramp's inverse, laid over the glass so text holds up over any desktop.
+        static let glassShade = adaptive(dark: .srgbInk(0, alpha: 0.34), light: .srgbInk(1, alpha: 0.45))
         /// Modal separation inside Tinycast: the launcher recedes while its dialog is in front.
         static let dialogDimming = adaptive(
             dark: .srgbInk(0, alpha: 0.34), light: .srgbInk(0, alpha: 0.34))
         static let tooltipShadow = adaptive(
             dark: .srgbInk(0, alpha: 0.18), light: .srgbInk(0, alpha: 0.18))
 
-        /// Selection fill, shared by every list so they look identical.
+        /// The row the keyboard is on: the system accent, thin enough that text keeps its own ink.
+        static let selectionTint = Color.accentColor.mix(with: .white, by: 0.25).opacity(0.36)
+        static let selectionEdge = ramp(dark: 0.22, light: 0.15)
+        /// The same row once a menu holds the keyboard, and any control held open.
         static let selection = ramp(dark: 0.10, light: 0.09)
         /// Mouse hover: a fainter layer, visually distinct from selection.
         static let rowHover = ramp(dark: 0.05, light: 0.045)
-        /// Emoji grid chrome: a quiet tile at rest, with two legible rings on interaction.
-        static let emojiCell = ramp(dark: 0.045, light: 0.04)
-        static let emojiHoverBorder = ramp(dark: 0.42, light: 0.34)
-        static let emojiSelectionBorder = ramp(dark: 0.92, light: 0.72)
-        static let emojiInnerBorder = adaptive(
-            dark: .srgbInk(0, alpha: 0.72), light: .srgbInk(1, alpha: 0.72))
-        static let menuHover = ramp(dark: 0.10, light: 0.09)
+        /// White under the selected emoji in both appearances: its colour glows, and grey would dull it.
+        static let emojiSelection = adaptive(dark: .srgbInk(1, alpha: 0.08), light: .srgbInk(1, alpha: 0.60))
+        static let emojiSelectionBorder = ramp(dark: 0.26, light: 0.16)
         static let separator = ramp(dark: 0.10, light: 0.12)
         /// Small control surfaces: kbd chips, glyph tiles.
         static let controlSurface = ramp(dark: 0.10, light: 0.08)
@@ -253,6 +270,8 @@ enum Theme {
         static let textSecondary = ramp(dark: 0.60, light: 0.60)
         static let textTertiary = ramp(dark: 0.40, light: 0.42)
         static let menuSymbol = ramp(dark: 0.70, light: 0.70)
+        /// The one tile that is neutral rather than a hue, dark enough to carry a white glyph.
+        static let graphite = adaptive(dark: .srgbInk(0.36, alpha: 1), light: .srgbInk(0.30, alpha: 1))
         static let iconPlaceholder = ramp(dark: 0.06, light: 0.06)
         /// The faint wash behind the Onboarding header.
         static let sheen = ramp(dark: 0.04, light: 0.04)
@@ -268,28 +287,11 @@ enum Theme {
         static let primaryAction = Color.blue
         /// Destructive tint: a destructive label, and a `.danger` dialog's glyph.
         static let destructive = Color.red
+        /// A red label needs more contrast on a wash of the same red.
+        static let destructiveActionLabel = destructive.mix(with: .primary, by: 0.40)
         /// Success tint: the leading glyph of a `.success` dialog.
         static let success = Color.green
         /// Progress tint: the message pill's spinner while the work behind it is still running.
         static let progress = Color.blue
-    }
-}
-
-extension View {
-    /// Lighter than glass: blurs what passes beneath, faded out at the edges so no outline shows.
-    func featheredBlur() -> some View {
-        background {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                // Inset by twice the blur radius, so the mask reaches zero before the frame does.
-                .mask {
-                    Capsule()
-                        .padding(Theme.Size.blurFeather)
-                        .blur(radius: Theme.Spacing.md)
-                }
-                .padding(-(Theme.Spacing.md + Theme.Size.blurFeather))
-                // It reaches past the bar into the list, where rows keep their clicks and hover.
-                .allowsHitTesting(false)
-        }
     }
 }

@@ -2,12 +2,19 @@ import SwiftUI
 
 /// The emoji and symbol picker: a sectioned grid whose ↑/↓ move by visual row, not by index.
 struct EmojiScreen: PaletteScreen {
-    let index: EmojiIndex
-    let frequent: FrequentEmojiStore
-    let pinned: PinnedEmojiStore
-    let core: AppCore
-    let vm: PaletteState
-    let openActions: () -> Void
+    let host: PaletteHost
+
+    private var index: EmojiIndex { core.emojiIndex }
+    private var frequent: FrequentEmojiStore { core.frequentEmoji }
+    private var pinned: PinnedEmojiStore { core.pinnedEmoji }
+
+    static func headerMenu(_ vm: PaletteState) -> PaletteHeaderMenu {
+        PaletteHeaderMenu(
+            EmojiCategoryFilter.allCases, current: vm.emojiCategoryFilter, title: \.title,
+            systemImage: \.systemImage, help: "Filter by category  ⌘P",
+            width: Theme.Size.emojiCategoryMenuWidth
+        ) { vm.emojiCategoryFilter = $0 }
+    }
 
     private var columns: EmojiGridColumns {
         core.settings.emojiGridColumns
@@ -37,6 +44,8 @@ struct EmojiScreen: PaletteScreen {
     var rows: [EmojiEntry] { layout.entries }
 
     var primaryActionTitle: String { vm.pasteTarget?.pasteTitle ?? "Paste" }
+
+    func caption(at selection: Int) -> String? { entry(at: selection)?.displayName }
 
     private func entry(at selection: Int) -> EmojiEntry? {
         let rows = rows
@@ -74,28 +83,38 @@ struct EmojiScreen: PaletteScreen {
     }
 
     func perform(_ shortcut: PaletteShortcut, at selection: Int) -> Bool {
-        guard shortcut == .pin, let entry = entry(at: selection) else { return false }
-        togglePin(entry)
+        switch shortcut {
+        case .pin:
+            guard let entry = entry(at: selection) else { return false }
+            togglePin(entry)
+        case .zoomIn: zoom(.zoomIn)
+        case .zoomOut: zoom(.zoomOut)
+        case .actualSize: zoom(.actualSize)
+        default: return false
+        }
         return true
     }
 
-    /// ⌥⌘↑/↓ on the selected cell, when it is pinned.
-    func movePin(_ delta: Int, at selection: Int) {
-        guard let entry = entry(at: selection) else { return }
-        movePin(entry, by: delta)
+    /// Claimed whole, pinned cell or not, so a press at an end cannot reach the caret.
+    func reorder(_ delta: Int, at selection: Int) -> Bool {
+        if let entry = entry(at: selection) { movePin(entry, by: delta) }
+        return true
     }
 
-    func zoom(_ zoom: EmojiGridZoom) {
+    /// Four visual rows, since a grid row is far taller than a list's.
+    var pageRows: Int { 4 }
+
+    private func zoom(_ zoom: EmojiGridZoom) {
         guard let next = columns.applying(zoom) else { return }
         core.settings.emojiGridColumns = next
     }
 
     /// Blind to the filter and query, so only a use or a density change rewrites it.
-    var frequentlyUsed: [String] {
+    private var frequentlyUsed: [String] {
         EmojiGrid.frequentlyUsed(frequent, in: index, columns: columns).map(\.glyph)
     }
 
-    func frequentlyUsedChanged(from old: [String], to new: [String]) {
+    private func frequentlyUsedChanged(from old: [String], to new: [String]) {
         guard isBrowsing else { return }
         let start: Int
         switch vm.emojiCategoryFilter {
@@ -122,7 +141,15 @@ struct EmojiScreen: PaletteScreen {
     }
 
     func body(selection: Int) -> AnyView {
-        AnyView(content(selection: selection))
+        AnyView(
+            content(selection: selection)
+                // Pins, use and density all move cells under the selection.
+                .onChange(of: pinned.revision) { host.rowsMoved() }
+                .onChange(of: core.settings.emojiGridColumns) { host.rowsMoved() }
+                .onChange(of: frequentlyUsed) { old, new in
+                    frequentlyUsedChanged(from: old, to: new)
+                    host.rowsMoved()
+                })
     }
 
     @ViewBuilder
@@ -140,7 +167,7 @@ struct EmojiScreen: PaletteScreen {
                 onActivate: { activate(at: vm.selection) },
                 onActions: { flat in
                     vm.selection = flat
-                    openActions()
+                    host.openActions()
                 }
             )
         }

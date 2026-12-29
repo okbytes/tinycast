@@ -20,6 +20,7 @@ struct PermissionsSettingsView: View {
                         Button(appControl == .notGranted ? "Grant Access…" : "Open…") {
                             Permissions.openAccessibilitySettings()
                         }
+                        .accessibilityLabel("Open Accessibility settings")
                         .help("Opens Privacy & Security › \(Permissions.appControlName).")
                     }
                 } label: {
@@ -31,25 +32,27 @@ struct PermissionsSettingsView: View {
                         VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
                             SettingsRowTitle(.permissionsAccessibility, "Accessibility")
                             Text("Allow paste and window management in \(Permissions.appControlName).")
+                                .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
                     }
                 }
-            } header: {
-                SettingsSectionHeader(.permissionsAccessibility)
             }
+            .settingsAnchor(.permissionsAccessibility)
 
             Section {
                 LabeledContent {
                     HStack(spacing: Theme.Spacing.lg) {
-                        Label(
-                            fullDiskAccess ? "Granted" : "Not granted",
-                            systemImage: fullDiskAccess ? "checkmark.circle.fill" : "minus.circle"
-                        )
+                        HStack(spacing: Theme.Spacing.xs) {
+                            Image(systemName: fullDiskAccess ? "checkmark.circle.fill" : "minus.circle")
+                                .accessibilityHidden(true)
+                            Text(fullDiskAccess ? "Granted" : "Not granted")
+                        }
                         .foregroundStyle(fullDiskAccess ? Color.green : .secondary)
-                        Button("Open Privacy Settings…") {
+                        Button("Open…") {
                             Permissions.openFullDiskAccessSettings()
                         }
+                        .accessibilityLabel("Open Full Disk Access settings")
                         .help("Open Privacy & Security and select Full Disk Access.")
                     }
                 } label: {
@@ -61,13 +64,13 @@ struct PermissionsSettingsView: View {
                         VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
                             SettingsRowTitle(.permissionsFullDiskAccess, "Full Disk Access")
                             Text("Optional. Lets Uninstall find protected app files.")
+                                .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
                     }
                 }
-            } header: {
-                SettingsSectionHeader(.permissionsFullDiskAccess)
             }
+            .settingsAnchor(.permissionsFullDiskAccess)
         }
         .formStyle(.grouped)
         .settingsScrollTarget(.permissions)

@@ -614,7 +614,7 @@ struct ClipboardTests {
 
             var streamed = 0
             var seen = Set<String>()
-            ClipboardStore.forEachStoredItem(inDatabaseAt: store.dbURL) { item in
+            ClipboardArchive.forEachItem(inDatabaseAt: store.dbURL) { item in
                 streamed += 1
                 if let text = item.text { seen.insert(text) }
             }
@@ -633,7 +633,7 @@ struct ClipboardTests {
 
             for pass in 1...2 {
                 try? Data("png".utf8).write(to: blob)
-                let inserted = ClipboardStore.importStoredItems(
+                let inserted = ClipboardArchive.importItems(
                     inDatabaseAt: store.dbURL, adoptingImagesInto: store.imagesDir, [staged])
                 expect(inserted == (pass == 1 ? 1 : 0), "pass \(pass) inserts \(2 - pass) row(s)")
             }
@@ -650,11 +650,11 @@ struct ClipboardTests {
         withStore { store, dir in
             let staging = dir.appendingPathComponent("staged", isDirectory: true)
             try? FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-            @MainActor func restore(_ name: String) -> Int {
+            @MainActor func restore(_ name: String, contents: String? = nil) -> Int {
                 let blob = staging.appendingPathComponent(name)
-                try? Data("staged \(name)".utf8).write(to: blob)
+                try? Data((contents ?? "staged \(name)").utf8).write(to: blob)
                 chmod(blob.path, 0o644)
-                let inserted = ClipboardStore.importStoredItems(
+                let inserted = ClipboardArchive.importItems(
                     inDatabaseAt: store.dbURL, adoptingImagesInto: store.imagesDir,
                     [ClipboardItem(imagePath: blob.path, sourceBundleID: nil)])
                 store.load()
@@ -669,6 +669,12 @@ struct ClipboardTests {
             try? Data("staged same.png".utf8).write(to: same)
             expect(restore("same.png") == 1 && files() == 1, "a matching file is reused")
             expect(store.items.first?.imagePath == same.path, "under its own name")
+
+            expect(restore("same.png", contents: "different") == 1, "another image can share a backup name")
+            let other = store.items.first.flatMap(store.imageURL)
+            expect(other.flatMap(bytes) == "different", "the other image is accessible")
+            expect(bytes(same) == "staged same.png", "the original is intact")
+            expect(restore("same.png", contents: "different") == 0, "a repeated restore adds neither again")
 
             let outside = dir.appendingPathComponent("outside.png")
             try? Data("staged link.png".utf8).write(to: outside)
@@ -980,7 +986,7 @@ struct ClipboardTests {
                 BEGIN SELECT abs(-9223372036854775807 - 1); END
                 """)
             defer { sqlite3_close(saboteur) }
-            let inserted = ClipboardStore.importStoredItems(
+            let inserted = ClipboardArchive.importItems(
                 inDatabaseAt: store.dbURL, adoptingImagesInto: store.imagesDir, staged)
             expect(inserted == 0, "a batch that fails part-way reports no rows")
             store.load()
@@ -1193,7 +1199,7 @@ struct ClipboardTests {
 
         let staged = directory.appendingPathComponent("restored.png")
         try Data("backed up".utf8).write(to: staged)
-        _ = ClipboardStore.importStoredItems(
+        _ = ClipboardArchive.importItems(
             inDatabaseAt: store.dbURL, adoptingImagesInto: store.imagesDir,
             [ClipboardItem(imagePath: staged.path, sourceBundleID: nil)])
         store.load()
@@ -1271,7 +1277,7 @@ struct ClipboardTests {
         try Data("older 8b".utf8).write(to: staged)
         let older = ClipboardItem(
             imagePath: staged.path, createdAt: Date().addingTimeInterval(-3 * 86_400), sourceBundleID: nil)
-        let inserted = ClipboardStore.importStoredItems(
+        let inserted = ClipboardArchive.importItems(
             inDatabaseAt: store.dbURL, adoptingImagesInto: store.imagesDir, [older])
         expect(inserted == 1, "the backup's image is restored")
         store.load()

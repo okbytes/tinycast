@@ -17,7 +17,6 @@ final class CalculatorHistoryStore {
     private static let cap = 200
 
     private let file: JSONFile<[CalcHistoryEntry]>
-    @ObservationIgnored private var writeProtected = false
     @ObservationIgnored var onPersistenceFailure: (() -> Void)?
 
     private(set) var entries: [CalcHistoryEntry]  // newest first
@@ -35,16 +34,9 @@ final class CalculatorHistoryStore {
     init(
         fileURL: URL = AppPaths.applicationSupport().appendingPathComponent("calculator-history.json")
     ) {
-        file = JSONFile(url: fileURL)
-        switch file.load() {
-        case .loaded(let decoded):
-            entries = decoded
-        case .missing, .damaged:
-            entries = []
-        case .unreadable:
-            writeProtected = true
-            entries = []
-        }
+        let (file, saved) = JSONFile<[CalcHistoryEntry]>.open(fileURL)
+        self.file = file
+        entries = saved ?? []
     }
 
     func record(expression: String, result: String) {
@@ -90,10 +82,6 @@ final class CalculatorHistoryStore {
 
     private func persist() {
         revision &+= 1
-        guard !writeProtected else {
-            onPersistenceFailure?()
-            return
-        }
         do {
             try file.save(entries)
         } catch {

@@ -61,7 +61,7 @@ private struct TooltipModifier: ViewModifier {
                 .padding(.horizontal, Theme.Spacing.xs)
                 .frame(minHeight: Theme.Size.keyCap)
         case .keyCap(let cap):
-            KeyCapChip(text: cap, style: .outline)
+            KeyCapChip(text: cap)
         }
     }
 }

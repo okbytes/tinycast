@@ -2,13 +2,14 @@ import SwiftUI
 
 /// AppKit resolves the named base symbol directly, without inheriting a button variant.
 private struct HeaderMenuSymbol: View {
+    @Environment(\.colorScheme) private var colorScheme
     let name: String
     let size: CGFloat
 
     var body: some View {
         let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: .medium)
         if let image = NSImage(
-            systemSymbolName: SystemSymbolName.resolve(name), accessibilityDescription: nil
+            systemSymbolName: SystemSymbolName.outlined(name, isDark: colorScheme == .dark), accessibilityDescription: nil
         )?
         .withSymbolConfiguration(configuration) {
             Image(nsImage: image)
@@ -18,43 +19,31 @@ private struct HeaderMenuSymbol: View {
     }
 }
 
-/// A bar control's hover chrome; footer pills and header pop-ups share `barControl` as one family.
-enum BarButtonChrome {
-    case capsule
-    case rounded
-
-    var shape: AnyShape {
-        switch self {
-        case .capsule:
-            return AnyShape(Capsule())
-        case .rounded:
-            return AnyShape(
-                RoundedRectangle(cornerRadius: Theme.Radius.barControl, style: .continuous))
-        }
-    }
-}
-
 /// A palette bar control, bare until hover; hover lives here so its owner never re-renders.
 struct BarButton<Label: View>: View {
-    var chrome: BarButtonChrome = .capsule
+    /// Holds the lit fill, for a control whose menu is open.
+    var isActive = false
     let action: () -> Void
     @ViewBuilder let label: Label
     @State private var hovered = false
 
     var body: some View {
-        let shape = chrome.shape
-        return Button(action: action) {
+        Button(action: action) {
             label
-                .padding(.horizontal, Theme.Spacing.md)
+                .padding(.horizontal, Theme.Spacing.lg)
                 .frame(height: Theme.Size.barButtonHeight)
-                .contentShape(shape)
-                .background(shape.fill(fill))
+                .contentShape(Capsule())
+                .background(Capsule().fill(fill))
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
+        .animation(.easeOut(duration: Theme.Duration.hover), value: hovered)
     }
 
-    private var fill: Color { hovered ? Theme.Colors.rowHover : Color.clear }
+    private var fill: Color {
+        if isActive { return Theme.Colors.selection }
+        return hovered ? Theme.Colors.rowHover : .clear
+    }
 }
 
 /// A header control that states the active choice and opens an in-window menu.
@@ -67,7 +56,7 @@ struct HeaderMenuButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        BarButton(chrome: .rounded, action: action) {
+        BarButton(isActive: isOpen, action: action) {
             HStack(spacing: Theme.Spacing.sm) {
                 HeaderMenuSymbol(
                     name: systemImage, size: Theme.Typography.menuSymbolSize)

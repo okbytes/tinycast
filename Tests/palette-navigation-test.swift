@@ -30,9 +30,10 @@ struct PaletteNavigationTests {
         let clipboard = PaletteState()
         clipboard.prepare(mode: .clipboard)
         clipboard.editedSelection = 3
-        let shortcut = clipboard.clipboardShortcutToken
-        clipboard.noteClipboardShortcut(.quickLook)
-        expect(clipboard.clipboardShortcutToken != shortcut, "a new clipboard command is delivered")
+        clipboard.deliver(.quickLook)
+        let delivery = clipboard.delivery
+        clipboard.deliver(.quickLook)
+        expect(clipboard.delivery != delivery, "the same chord pressed twice is delivered twice")
         expect(clipboard.editedSelection == 3, "a preview preserves the edited entry")
         clipboard.query = "new search"
         expect(clipboard.editedSelection == nil, "a new query chooses its own landing row")

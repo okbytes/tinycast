@@ -89,10 +89,10 @@ If a change touches anything in the right column, the harness on the left is man
 | `image-thumbnail-test` | Helper generation, fallback, reuse and removal of disk thumbnails |
 | `quick-look-test` | Supported clipboard preview types and exclusions |
 | `calc-test` | all of `Calculator/Model/` |
-| `clipboard-search-test` | Ordinary and OCR result ordering, opt-in lifecycle, cancellation, pins and type filters |
+| `clipboard-search-test` | Ordinary and OCR result ordering, opt-in lifecycle, cancellation, pins and type filters, and that a cached search still observes new copies |
 | `clipboard-text-test` | Apple Vision/PDF extraction, scheduling, retry backoff and recovery |
 | `paste-sequence-test` | `Clipboard/Model/PasteSequence.swift` — the walk's order, its end, and what starts it over |
-| `clipboard-test` | `Clipboard/Model/ClipboardStore.swift`, `ClipboardFilter.swift`, `ClipboardFileKind.swift`, the colour trio |
+| `clipboard-test` | the clipboard model (`CLIPS` in `scripts/run-tests.sh`): store, item, SQL, archive, query, `ClipboardFileKind.swift`, the colour trio |
 | `pin-slots-test` | `Clipboard/Model/PinSlots.swift` — the ⌘1…⌘0 slots, by digit and by number-row key code |
 | `pasteboard-test` | `Clipboard/Service/ClipboardManager.swift` capture and `Paster.write` — what a Finder copy reads as, and what a file entry writes back |
 | `emoji-test` | `Emoji/Model/EmojiCatalog.swift`, `EmojiGridGeometry.swift`, the generated data and keyword packs |
@@ -241,7 +241,7 @@ refreshed afterwards. Useful as orders of magnitude, not as contracts.
 | --- | --- |
 | Release binary | 3,655,736 B (from 3,471,592 B at the start of the refactor) |
 | Resident memory vs footprint | Hard ceiling is < 100 MB resident (40–80 MB in normal use; v0.33.0 after 2.5 days measured ~71 MB resident and 91.7 MB `footprint` physical footprint, peak 98.7 MB before post-hide `malloc_zone_pressure_relief`). Always state whether a measurement is resident memory or physical footprint. |
-| Largest view / owner | `RootPaletteView` 1,041 lines (662 at end of 2026 refactor), `AppCore` 398 lines (284 then) |
+| Largest view / owner | `RootPaletteView` 774 lines, `ClipboardStore` 1,010 lines |
 | Comment density | 1,653 of 27,289 source lines (6.1%) |
 | The harness suite | ~15 s wall clock, 11-way parallel (~98 s serial, ~140 s before either) |
 | `palette-selection-test` | 111,684 assertions — a tripwire: a change in this count means the row-order model moved |

@@ -8,9 +8,11 @@ struct DisabledApplicationsList: View {
     @State private var picking = false
 
     var body: some View {
-        ForEach(bundleIDs, id: \.self) { bundleID in
-            DisabledAppRow(bundleID: bundleID) {
-                bundleIDs.removeAll { $0 == bundleID }
+        let groups = Dictionary(grouping: bundleIDs, by: AppPresentation.isInstalled)
+        rows(groups[true] ?? [])
+        if let missing = groups[false] {
+            DisclosureGroup("Not Installed (\(missing.count))") {
+                rows(missing)
             }
         }
 
@@ -21,6 +23,14 @@ struct DisabledApplicationsList: View {
                     picking = false
                 }
             }
+    }
+
+    private func rows(_ ids: [String]) -> some View {
+        ForEach(ids, id: \.self) { bundleID in
+            DisabledAppRow(bundleID: bundleID) {
+                bundleIDs.removeAll { $0 == bundleID }
+            }
+        }
     }
 }
 

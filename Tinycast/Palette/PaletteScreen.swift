@@ -97,19 +97,35 @@ private extension MenuPanelCorner {
     }
 }
 
+/// What a screen is built from: the app, the palette's state, and what it may ask of the shell.
+@MainActor struct PaletteHost {
+    let core: AppCore
+    let vm: PaletteState
+    let openActions: () -> Void
+    /// A row moved under the selection: keep it in view, and any open Actions menu true to it.
+    let rowsMoved: () -> Void
+}
+
 /// One palette mode. `rows` is its single source of visible order, so selection indexes it.
 @MainActor protocol PaletteScreen {
     associatedtype Row: Identifiable
 
+    var host: PaletteHost { get }
     var rows: [Row] { get }
     var primaryActionTitle: String { get }
+    /// What the footer names when the rows cannot: the selected emoji, the app being removed.
+    func caption(at selection: Int) -> String?
     /// Where an open, a new query or a new filter puts the highlight; past row 0 it is centred.
     var landingSelection: Int { get }
+    /// How many vertical steps a page takes.
+    var pageRows: Int { get }
 
     /// False when the selection can't be acted on, which hides the footer pill and swallows ⌘K.
     func hasPrimaryAction(at selection: Int) -> Bool
     /// The ⌘K rows as the palette's own menu; nil when there are none.
     func actions(at selection: Int) -> PopoverMenuContent?
+    /// Called as ⌘K opens, for a menu whose rows must not change while it is up.
+    func actionsWillOpen(at selection: Int)
     func activate(at selection: Int)
     /// ⌘↵. False when the selection has no secondary action, leaving the key unhandled.
     func secondary(at selection: Int) -> Bool
@@ -121,12 +137,19 @@ private extension MenuPanelCorner {
     func perform(_ shortcut: PaletteShortcut, at selection: Int) -> Bool
     /// The selection an arrow key lands on, or nil to leave the key to the palette's own default.
     func move(_ delta: Int, axis: PaletteAxis, from selection: Int) -> Int?
+    /// ⌥⌘↑/↓. False on a screen whose rows have no order of their own to change.
+    func reorder(_ delta: Int, at selection: Int) -> Bool
     @ViewBuilder func body(selection: Int) -> AnyView
 }
 
 extension PaletteScreen {
+    var core: AppCore { host.core }
+    var vm: PaletteState { host.vm }
+    func caption(at selection: Int) -> String? { nil }
     func hasPrimaryAction(at selection: Int) -> Bool { true }
     var landingSelection: Int { 0 }
+    var pageRows: Int { 8 }
+    func actionsWillOpen(at selection: Int) {}
     func actions(at selection: Int) -> PopoverMenuContent? { nil }
     /// `actions(at:)` filtered by the menu's own search, as the panel that hosts it.
     func menuContent(
@@ -145,6 +168,7 @@ extension PaletteScreen {
     func pasteKeepingWindowOpen(at selection: Int) -> Bool { false }
     func perform(_ shortcut: PaletteShortcut, at selection: Int) -> Bool { false }
     func move(_ delta: Int, axis: PaletteAxis, from selection: Int) -> Int? { nil }
+    func reorder(_ delta: Int, at selection: Int) -> Bool { false }
 }
 
 extension PopoverMenuContent {

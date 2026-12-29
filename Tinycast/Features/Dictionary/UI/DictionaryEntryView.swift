@@ -12,12 +12,13 @@ struct DictionaryEntryView: View {
                 }
             }
             .textSelection(.enabled)
+            .lineSpacing(Theme.Spacing.xxs)
             .padding(.horizontal, Theme.Spacing.xxl)
             .padding(.top, Theme.Spacing.md)
             .padding(.bottom, Theme.Spacing.xxl)
             .hideNativeScrollers()
         }
-        .edgeDissolve()
+        .paletteScrollEdges()
         .thinScrollbar()
         // A new term starts at its headword, not wherever the last one was scrolled to.
         .id(entry.term)
@@ -38,7 +39,7 @@ private struct DictionaryBlockView: View {
             HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.md) {
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.xxs) {
                     Text(word)
-                        .font(Theme.Typography.calcResult.weight(.bold))
+                        .font(Theme.Typography.headword)
                     if let homograph {
                         Text(homograph)
                             .font(Theme.Typography.keyCap)
@@ -86,15 +87,10 @@ private struct DictionaryBlockView: View {
                 .overlay(noteShape.strokeBorder(Theme.Colors.cardStroke))
                 .padding(.leading, textColumn)
         case .section(let title):
-            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-                Text(title)
-                    .font(Theme.Typography.sectionHeader)
-                    .foregroundStyle(Theme.Colors.textTertiary)
-                Rectangle()
-                    .fill(Theme.Colors.separator)
-                    .frame(height: 1)
-            }
-            .padding(.top, Theme.Spacing.xl)
+            Text(title)
+                .font(Theme.Typography.sectionHeader)
+                .foregroundStyle(Theme.Colors.textSecondary)
+                .padding(.top, Theme.Spacing.xl)
         case .phrase(let runs):
             Text(runs.attributed())
                 .font(Theme.Typography.rowTitle)

@@ -1,25 +1,17 @@
 import SwiftUI
 
-/// Fill and hover for every lead card, so none can answer a selection differently from another.
+/// Fill and hover for every lead card, so none can answer a selection differently from a row.
 private struct LeadCardChrome: ViewModifier {
     let selected: Bool
     @State private var hovered = false
 
     func body(content: Content) -> some View {
         content
-            .background(shape.fill(Theme.Colors.cardFill))
-            .background(shape.fill(fill))
+            .rowHighlight(selected: selected, hovered: hovered, radius: Theme.Radius.card)
+            .background(
+                selected ? .clear : Theme.Colors.cardFill,
+                in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
             .armedHover($hovered)
-    }
-
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
-    }
-
-    private var fill: Color {
-        if selected { return Theme.Colors.selection }
-        if hovered { return Theme.Colors.rowHover }
-        return .clear
     }
 }
 
@@ -29,40 +21,30 @@ extension View {
     }
 }
 
-/// One side of a two-column lead card: a value line with an optional word-name badge beneath.
-struct LeadCardColumn: View {
-    let text: AttributedString
-    let badge: String?
-    var weight: Font.Weight = .medium
+/// An answer to the query itself: what was asked, small, over the answer, large.
+struct LeadCardAnswer<Icon: View, Trailing: View>: View {
+    let caption: AttributedString
+    let value: AttributedString
+    @ViewBuilder var icon: Icon
+    @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        VStack(spacing: Theme.Spacing.md) {
-            Text(text)
-                .font(Theme.Typography.calcResult.weight(weight))
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-            if let badge { LeadCardBadge(text: badge) }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, Theme.Spacing.md)
-    }
-}
-
-/// The pill a lead card states its kind in — the calculator's unit, a colour's notation.
-private struct LeadCardBadge: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(Theme.Typography.keyCap)
+        // The row's own leading metrics, so the answer starts under the query that asked for it.
+        HStack(spacing: Theme.Spacing.lg) {
+            icon.frame(width: Theme.Size.resultRowIcon, height: Theme.Size.resultRowIcon)
+            VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
+                Text(caption)
+                    .font(Theme.Typography.rowTrailing)
+                    .foregroundStyle(Theme.Colors.textSecondary)
+                Text(value)
+                    .font(Theme.Typography.answer)
+                    .minimumScaleFactor(0.5)
+            }
             .lineLimit(1)
-            .minimumScaleFactor(0.6)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, Theme.Spacing.sm)
-            .padding(.vertical, Theme.Spacing.xxs)
-            .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.keyCap, style: .continuous)
-                    .fill(Theme.Colors.controlSurface)
-            )
+            Spacer(minLength: Theme.Spacing.lg)
+            trailing
+        }
+        .padding(.horizontal, Theme.Spacing.md)
+        .padding(.vertical, Theme.Spacing.cardInset)
     }
 }

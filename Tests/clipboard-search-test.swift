@@ -30,10 +30,11 @@ struct ClipboardSearchTests {
             if kind != .text, index % 7 != 0 { metadata[item.id] = "Common invoice" + suffix }
             return item
         }
-        precondition(ClipboardStore.importStoredItems(inDatabaseAt: store.dbURL, entries) == entries.count)
+        precondition(ClipboardArchive.importItems(inDatabaseAt: store.dbURL, entries) == entries.count)
         store.load()
         queriesParse()
         try await compare(store, phase: "disabled by default")
+        cachedSearchesStayObserved(in: directory.appendingPathComponent("observed"))
         eligibleRowsAreNotCrowdedOut(in: directory.appendingPathComponent("crowded"))
         try await operatorsNarrowTheSearch(in: directory.appendingPathComponent("operators"))
         precondition(store.setTextSearchEnabled(true))
@@ -94,6 +95,25 @@ struct ClipboardSearchTests {
         store.close()
         for query in queries { precondition(store.search(query, filter: .all).isEmpty) }
         print("\(checks) search comparisons passed")
+    }
+
+    /// A view that last drew from the memo has to hear of the next copy as one that searched would.
+    static func cachedSearchesStayObserved(in directory: URL) {
+        let store = ClipboardStore(directory: directory)
+        for query in ["", "probe"] {
+            store.addText("probe seed \(query)", sourceBundleID: nil)
+            let before = store.search(query, filter: .all).count
+            nonisolated(unsafe) var heard = false
+            withObservationTracking {
+                precondition(store.search(query, filter: .all).count == before)
+            } onChange: {
+                heard = true
+            }
+            store.addText("probe fresh \(query)", sourceBundleID: nil)
+            precondition(heard, "a cached \(query) search missed a new copy")
+            precondition(store.search(query, filter: .all).count == before + 1)
+            checks += 1
+        }
     }
 
     /// Newer pins and prose used to fill the limit and leave the matching files out.
@@ -261,7 +281,7 @@ struct ClipboardSearchTests {
 
     static func compare(_ store: ClipboardStore, phase: String) async throws {
         var stored: [ClipboardItem] = []
-        ClipboardStore.forEachStoredItem(inDatabaseAt: store.dbURL) { stored.append($0) }
+        ClipboardArchive.forEachItem(inDatabaseAt: store.dbURL) { stored.append($0) }
         let all = Array(stored.reversed())
         let pins = store.items.filter(\.isPinned).sorted { $0.pinnedAt! < $1.pinnedAt! }
         for query in queries {

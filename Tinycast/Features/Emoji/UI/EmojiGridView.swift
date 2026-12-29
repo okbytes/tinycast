@@ -228,7 +228,7 @@ struct EmojiGridView: View {
                 .hideNativeScrollers()
                 .scrollOriginAnchor()
             }
-            .edgeDissolve()
+            .paletteScrollEdges()
             .thinScrollbar()
             // Snap to the origin on the first grid row so its header shows too.
             .scrollFollowsSelection(
@@ -348,44 +348,29 @@ private struct EmojiCell: View {
     let selected: Bool
     let hovered: Bool
     let size: CGFloat
+    @Environment(\.selectionHasKeyboard) private var hasKeyboard
 
-    private var fill: Color {
-        if selected { return Theme.Colors.selection }
-        if hovered { return Theme.Colors.rowHover }
-        return Theme.Colors.emojiCell
-    }
-
-    private var glyphSize: CGFloat { min(max(size * 0.48, 30), 52) }
+    private var glyphSize: CGFloat { min(max(size * 0.54, 30), 56) }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.emojiCell, style: .continuous)
-        return ZStack {
-            shape.fill(fill)
-            if selected {
+        ZStack {
+            if selected, !hasKeyboard {
+                shape.fill(Theme.Colors.selection)
+            } else if selected {
+                shape.fill(Theme.Colors.emojiSelection)
                 // A blurred duplicate keeps every colour in the glyph instead of inventing a tint.
                 selectedHalo
-                    .opacity(0.25)
+                    .opacity(0.42)
                     .clipShape(shape)
+                shape.strokeBorder(Theme.Colors.emojiSelectionBorder, lineWidth: 1)
+            } else if hovered {
+                shape.fill(Theme.Colors.rowHover).transition(.opacity)
             }
             Text(glyph)
                 .font(.system(size: glyphSize))
-            if selected {
-                shape.strokeBorder(Theme.Colors.emojiSelectionBorder, lineWidth: 2)
-                selectedHalo
-                    .opacity(0.30)
-                    .mask(shape.strokeBorder(lineWidth: 2))
-                shape.inset(by: 2)
-                    .strokeBorder(Theme.Colors.emojiInnerBorder, lineWidth: 1)
-            } else if hovered {
-                ZStack {
-                    shape.strokeBorder(
-                        Theme.Colors.emojiHoverBorder, lineWidth: 2)
-                    shape.inset(by: 2)
-                        .strokeBorder(Theme.Colors.emojiInnerBorder, lineWidth: 1)
-                }
-                .transition(.opacity)
-            }
         }
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .frame(width: size, height: size)
         .animation(.easeOut(duration: Theme.Duration.hover), value: hovered)
     }

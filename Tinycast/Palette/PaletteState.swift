@@ -48,10 +48,15 @@ final class PaletteState {
     var isComposing = false
     /// The clipboard screen's type filter, reset with the rest of the screen state on each summon.
     var clipboardFilter: ClipboardFilter = .all {
-        didSet { editedSelection = nil }
+        didSet {
+            editedSelection = nil
+            filterRevision += 1
+        }
     }
     /// The emoji picker's visible category, reset with the rest of a freshly opened screen.
-    var emojiCategoryFilter: EmojiCategoryFilter = .all
+    var emojiCategoryFilter: EmojiCategoryFilter = .all { didSet { filterRevision += 1 } }
+    /// Moves with every filter above: the rows it leaves need a new landing.
+    private(set) var filterRevision = 0
     /// Ordering out leaves the SwiftUI tree mounted, so a media preview needs this to stop playing.
     private(set) var isVisible = false
     /// Changes every time the palette is shown so the search field can re-focus.
@@ -62,19 +67,9 @@ final class PaletteState {
     var followToken = UUID()
     /// Bumped when an action rewrites the query, so the field lands with the caret after it.
     private(set) var queryRewriteToken = UUID()
-    /// AppKit binds ⌘. to `cancelOperation:`, so the field editor eats it before `onKeyPress`.
-    private(set) var pinChordToken = UUID()
-    private(set) var clipboardShortcutToken = UUID()
-    private(set) var clipboardShortcut: PaletteShortcut?
+    /// A chord the panel claims before `onKeyPress` could see it, handed over as what it means.
+    private(set) var delivery: Delivery?
     @ObservationIgnored var editedSelection: Int?
-    /// Bumped when AppKit resolves ⌘1…⌘0 to a slot index from the physical number row.
-    private(set) var pinSlotToken = UUID()
-    /// The last slot index from `notePinSlot`, consumed by the SwiftUI layer.
-    private(set) var pinSlotIndex: Int?
-    /// Bumped for ⌘0 / ⌘+ / ⌘-, which the panel claims before the field editor can.
-    private(set) var emojiGridZoomToken = UUID()
-    /// The last zoom from `noteEmojiGridZoom`, consumed by the SwiftUI layer.
-    private(set) var emojiGridZoom: EmojiGridZoom?
     /// Set by the compact bar's overflow to expand without a query; cleared by `prepare`.
     var forceExpanded = false
     /// The paste target, mirrored on every show; `prepare` resets the screen, not this.
@@ -140,6 +135,11 @@ final class PaletteState {
         self.mode = mode
     }
 
+    func resetFilters() {
+        clipboardFilter = .all
+        emojiCategoryFilter = .all
+    }
+
     /// The search field is one line, so pasted line breaks become spaces; true when it rewrote.
     func collapseQueryLineBreaks() -> Bool {
         guard query.contains(where: \.isNewline) else { return false }
@@ -157,8 +157,7 @@ final class PaletteState {
         query = ""
         selection = 0
         isComposing = false
-        clipboardFilter = .all
-        emojiCategoryFilter = .all
+        resetFilters()
         forceExpanded = false
         dropHoverHighlight()
         menuOpen = false
@@ -169,13 +168,14 @@ final class PaletteState {
     /// Long enough that ⌘↵ or ⌘K never flashes the numbering, short enough to feel like a reveal.
     private static let commandHoldDelay = Duration.milliseconds(400)
 
-    func noteClipboardShortcut(_ shortcut: PaletteShortcut) {
-        clipboardShortcut = shortcut
-        clipboardShortcutToken = UUID()
+    /// Identified, so the same chord pressed twice is delivered twice.
+    struct Delivery: Equatable {
+        let id = UUID()
+        let shortcut: PaletteShortcut
     }
 
-    func notePinChord() {
-        pinChordToken = UUID()
+    func deliver(_ shortcut: PaletteShortcut) {
+        delivery = Delivery(shortcut: shortcut)
     }
 
     func noteMenuPresentation() {
@@ -185,16 +185,6 @@ final class PaletteState {
     func rewriteQuery(_ text: String) {
         query = text
         queryRewriteToken = UUID()
-    }
-
-    func notePinSlot(_ index: Int) {
-        pinSlotIndex = index
-        pinSlotToken = UUID()
-    }
-
-    func noteEmojiGridZoom(_ zoom: EmojiGridZoom) {
-        emojiGridZoom = zoom
-        emojiGridZoomToken = UUID()
     }
 
     func noteCommandHeld(_ held: Bool) {

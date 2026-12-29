@@ -137,7 +137,7 @@ enum CalcEngine {
             return unchained(zone)
         }
 
-        guard let typed = tokenize(query, allowUnderscore: lastAnswer != nil), !typed.isEmpty else {
+        guard let typed = CalcTokenizer.tokenize(query, allowsAnswer: lastAnswer != nil), !typed.isEmpty else {
             return nil
         }
         let tokens = CalcQuestion.conversion(typed) ?? typed
@@ -302,47 +302,6 @@ enum CalcEngine {
             canChain: result.canChain,
             isCurrency: result.isCurrency,
             lastAnswer: answer)
-    }
-
-    private static let underscorePlaceholder = "zxprevansxz"
-
-    /// Rewrites standalone `_` before tokenizing so `CalcTokenizer` stays untouched.
-    private static func tokenize(_ query: String, allowUnderscore: Bool) -> [CalcToken]? {
-        guard allowUnderscore, query.utf8.contains(95),
-            !query.lowercased().contains(underscorePlaceholder)
-        else {
-            return CalcTokenizer.tokenize(query)
-        }
-        let scalars = Array(query.unicodeScalars)
-        var rewritten = String.UnicodeScalarView()
-        rewritten.reserveCapacity(scalars.count + 16)
-        var replaced = false
-        for index in scalars.indices {
-            let scalar = scalars[index]
-            if scalar == "_" {
-                let before = index > 0 ? scalars[index - 1] : nil
-                let after = index + 1 < scalars.count ? scalars[index + 1] : nil
-                if !isIdentifierChar(before), !isIdentifierChar(after) {
-                    rewritten.append(contentsOf: underscorePlaceholder.unicodeScalars)
-                    replaced = true
-                    continue
-                }
-            }
-            rewritten.append(scalar)
-        }
-        guard replaced else { return CalcTokenizer.tokenize(query) }
-        guard let tokens = CalcTokenizer.tokenize(String(rewritten)) else { return nil }
-        return tokens.map { $0 == .ident(underscorePlaceholder) ? .ident("_") : $0 }
-    }
-
-    private static func isIdentifierChar(_ scalar: Unicode.Scalar?) -> Bool {
-        guard let scalar else { return false }
-        if scalar.isASCII {
-            let value = scalar.value
-            return (65...90).contains(value) || (97...122).contains(value)
-                || (48...57).contains(value) || value == 95
-        }
-        return CharacterSet.alphanumerics.contains(scalar)
     }
 
     private static func closedExpressionQuery(_ query: String, closedCount: Int) -> String {

@@ -113,6 +113,9 @@ struct LauncherItemRow: View {
             AliasField(entry: entry)
             if let action = entry.hotKeyAction {
                 ShortcutRecorder(action: action)
+            } else {
+                // Holds the column, so every row's alias lines up.
+                Color.clear.frame(width: Theme.Size.shortcutRecorder, height: 1)
             }
             Toggle("", isOn: itemBinding)
                 .labelsHidden()

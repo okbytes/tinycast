@@ -4,6 +4,7 @@ import SwiftUI
 
 /// The first-launch wizard, built from the app's own controls; re-runnable from Settings.
 struct OnboardingView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var step = 0
     @State private var model = OnboardingModel()
     @Environment(AppCore.self) private var core
@@ -46,7 +47,7 @@ struct OnboardingView: View {
         )
         // Onboarding's shortcut step has a recorder too, and it isn't inside a `SettingsPane`.
         .shortcutRecorderPopoverHost()
-        .animation(.easeInOut(duration: 0.2), value: step)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: step)
         .onAppear { appControl = Permissions.appControlAccess() }
         .onReceive(refreshTimer) { _ in
             let access = Permissions.appControlAccess()
@@ -61,7 +62,7 @@ struct OnboardingView: View {
             heroMark
             VStack(spacing: Theme.Spacing.xs) {
                 Text(title)
-                    .font(.title2.weight(.bold))
+                    .font(.title.bold())
                 Text(subtitle)
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -148,7 +149,7 @@ struct OnboardingView: View {
                     subtitle: "Press this shortcut to open Tinycast.",
                     systemImage: "magnifyingglass", tint: .blue
                 ) {
-                    ShortcutRecorder(action: .togglePalette)
+                    ShortcutRecorder(action: .togglePalette, isQuiet: false)
                 }
                 OnboardingDivider()
                 OnboardingRow(
@@ -212,14 +213,16 @@ struct OnboardingView: View {
     // MARK: - Footer (step dots + navigation)
 
     private var footer: some View {
-        VStack(spacing: Theme.Spacing.lg) {
+        ZStack {
             HStack(spacing: Theme.Spacing.sm) {
                 ForEach(0...Self.lastStep, id: \.self) { index in
                     Circle()
                         .fill(index == step ? Color.primary : Color.primary.opacity(0.2))
-                        .frame(width: 7, height: 7)
+                        .frame(width: Theme.Spacing.sm, height: Theme.Spacing.sm)
                 }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Step \(step + 1) of \(Self.lastStep + 1)")
             HStack {
                 if step > 0 {
                     Button {
@@ -304,7 +307,7 @@ struct OnboardingView: View {
     private func caption(_ text: String) -> some View {
         Text(text)
             .font(.caption)
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(.secondary)
             .padding(.horizontal, Theme.Spacing.xs)
     }
 

@@ -158,18 +158,13 @@ run currency-rate-test     Tinycast/Features/Calculator/Model/*.swift \
                            Tinycast/Platform/AppPaths.swift
 run index calc-performance Tinycast/Features/Calculator/Model/*.swift
 DERIVATIVE=Tinycast/Platform/Images/ImageDerivative.swift
-run clipboard-test         Tinycast/Features/Clipboard/Model/ClipboardStore.swift \
-                           Tinycast/Features/Clipboard/Model/ClipboardFilter.swift \
-                           Tinycast/Features/Clipboard/Model/ClipboardFileKind.swift \
-                           Tinycast/Features/Clipboard/Model/ColorValue.swift \
-                           Tinycast/Features/Clipboard/Model/ColorFormat.swift \
-                           Tinycast/Features/Clipboard/Model/ColorSpaces.swift $DERIVATIVE
+# The whole clipboard model, with the URL detector a drag payload builds its link with.
+CLIPS="Tinycast/Features/Clipboard/Model/*.swift Tinycast/Platform/LinkDestination.swift $DERIVATIVE"
+run clipboard-test         $CLIPS
 run pin-slots-test         Tinycast/Features/Clipboard/Model/PinSlots.swift
-# `LINK` is the URL detector a drag payload builds its link with, rather than a second one.
-LINK=Tinycast/Platform/LinkDestination.swift
-run clipboard-search-test  Tinycast/Features/Clipboard/Model/*.swift $LINK $DERIVATIVE
-run paste-sequence-test    Tinycast/Features/Clipboard/Model/*.swift $LINK $DERIVATIVE
-run clipboard-text-test    Tinycast/Features/Clipboard/Model/*.swift $LINK $DERIVATIVE \
+run clipboard-search-test  $CLIPS
+run paste-sequence-test    $CLIPS
+run clipboard-text-test    $CLIPS \
                            Tinycast/Features/Clipboard/Service/ClipboardTextExtractor.swift \
                            Tinycast/Features/Clipboard/Service/ClipboardTextIndexer.swift \
                            Tinycast/Features/Clipboard/Service/ClipboardTextWorker.swift \
@@ -180,22 +175,12 @@ run image-thumbnail-test   Tinycast/Platform/Images/ImageThumbnail.swift $DERIVA
 run quick-look-test        Tinycast/Platform/QuickLookPolicy.swift
 run pasteboard-test        Tinycast/Features/Clipboard/UI/ClipboardEditField.swift \
                            Tinycast/Platform/PasteboardFiles.swift \
-                           Tinycast/Features/Clipboard/Model/ClipboardStore.swift \
-                           Tinycast/Features/Clipboard/Model/ClipboardFilter.swift \
-                           Tinycast/Features/Clipboard/Model/ClipboardFileKind.swift \
-                           Tinycast/Features/Clipboard/Model/ColorValue.swift \
-                           Tinycast/Features/Clipboard/Model/ColorFormat.swift \
-                           Tinycast/Features/Clipboard/Model/ColorSpaces.swift $DERIVATIVE \
+                           $CLIPS \
                            Tinycast/Features/Clipboard/Service/ClipboardManager.swift \
                            Tinycast/Features/Clipboard/Service/Paster.swift
 run index clipboard-file-performance \
                            Tinycast/Platform/PasteboardFiles.swift \
-                           Tinycast/Features/Clipboard/Model/ClipboardStore.swift \
-                           Tinycast/Features/Clipboard/Model/ClipboardFilter.swift \
-                           Tinycast/Features/Clipboard/Model/ClipboardFileKind.swift \
-                           Tinycast/Features/Clipboard/Model/ColorValue.swift \
-                           Tinycast/Features/Clipboard/Model/ColorFormat.swift \
-                           Tinycast/Features/Clipboard/Model/ColorSpaces.swift $DERIVATIVE \
+                           $CLIPS \
                            Tinycast/Features/Clipboard/Service/ClipboardManager.swift
 run emoji-test             Tinycast/Features/Emoji/Model/EmojiCatalog.swift \
                            Tinycast/Features/Emoji/Model/EmojiGridGeometry.swift \
@@ -240,14 +225,7 @@ run palette-navigation-test Tinycast/Palette/PaletteState.swift \
                            Tinycast/Palette/PaletteMode.swift \
                            Tinycast/Palette/HoverArming.swift \
                            Tinycast/Features/Emoji/Model/EmojiCatalog.swift \
-                           Tinycast/Features/Clipboard/Model/ClipboardStore.swift \
-                           Tinycast/Features/Clipboard/Model/ClipboardFilter.swift \
-                           Tinycast/Features/Clipboard/Model/ClipboardFileKind.swift \
-                           Tinycast/Features/Clipboard/Model/ColorValue.swift \
-                           Tinycast/Features/Clipboard/Model/ColorFormat.swift \
-                           Tinycast/Features/Clipboard/Model/ColorSpaces.swift $DERIVATIVE
-run palette-filter-test    Tinycast/Palette/PaletteMode.swift \
-                           Tinycast/Palette/PaletteFilterAction.swift
+                           Tinycast/Features/Clipboard/Model/ClipboardFilter.swift
 run action-menu-search-test Tinycast/Palette/ActionMenuSearchQuery.swift \
                             Tinycast/Features/Launcher/Model/FuzzyMatch.swift
 run palette-shortcut-test  Tinycast/Palette/PaletteShortcut.swift

@@ -151,9 +151,9 @@ final class ClipboardCoordinator {
     func deleteAllClips() async {
         guard
             await core.confirm(
-                title: "Delete All Entries",
-                message: "Are you sure you want to proceed with deleting all clipboard history entries?",
-                symbol: PaletteMode.clipboard.systemImage, confirmTitle: "Delete All")
+                title: "Clear clipboard history?",
+                message: "Pinned entries will be kept. This can’t be undone.",
+                symbol: PaletteMode.clipboard.systemImage, confirmTitle: "Clear History")
         else { return }
         clearHistory()
     }

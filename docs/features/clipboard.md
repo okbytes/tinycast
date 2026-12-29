@@ -23,8 +23,23 @@
 - **Paste Sequentially never promotes, and its walk is frozen at the first press.** `PasteSequence`
   keeps every entry's id, newest first, and resolves each against the live history, so a promotion
   cannot repeat or skip an entry and a deleted one is passed over rather than pasted.
-- `Model/ClipboardStore.swift` uses Foundation, CryptoKit, SQLite3 and the Foundation-only
-  `ImageDerivative` helper. The store uses `isolated deinit` to close SQLite.
+- **`ClipboardStore` is the resident history and its one connection; everything it needs is a file
+  beside it.** `Model/` stays free of AppKit, and the store uses `isolated deinit` to close SQLite.
+
+  | File | Holds |
+  | --- | --- |
+  | `ClipboardItem.swift` | the entry, its derived `textForm`, and what each type filter keeps |
+  | `ClipboardStore.swift` | the window in memory, capture, pins, retention, the byte cap |
+  | `ClipboardSQL.swift` | schema, statements and row mapping |
+  | `ClipboardTextSearch.swift` | the full-text half of a search, and the results it last returned |
+  | `ClipboardQuery.swift` | `from:`, `type:`, `today` and `yesterday` |
+  | `ClipboardArchive.swift` | whole-table reads and writes on a second connection, for backup |
+  | `ClipboardBlob.swift` | hashing, sizing and removing image files |
+  | `ClipboardPreferences.swift` | retention, the default action and its chords |
+
+- **A search always observes the history, even when it answers from its memo.** `search(_:filter:)` reads
+  `items` before it looks in the memo; without that a view drawn from a cached answer never hears about
+  the next copy. `clipboard-search-test` pins it.
 - **A database that cannot be opened is never deleted.** Clips are captured but pins are authored,
   and nothing else can put either back. A damaged file is set aside as `.damaged`; a file that was
   only locked, unreadable or short of disk is left exactly as it was. See [Store](#store).
@@ -218,7 +233,7 @@ demand under `.thumbnails`. Decoding falls back to the original if a copy fails.
 generation and removal. Deleting the original schedules deletion of both copies, and a sweep at
 load removes orphans. Referenced files never get sidecars.
 
-**A backup reads the whole table, not `items`.** `forEachStoredItem(inDatabaseAt:)` is `nonisolated`
+**A backup reads the whole table, not `items`.** `ClipboardArchive.forEachItem(inDatabaseAt:)` is `nonisolated`
 and opens a second connection, because the resident window stops at 1000 rows while the table is
 capped only by age — an export that read `items` would silently drop the rest of someone's history,
 and walking an uncapped table is not main-actor work. That connection is `SQLITE_OPEN_READWRITE`,
@@ -226,16 +241,17 @@ not read-only: a read-only connection to a WAL database still has to create its 
 fails confusingly when it cannot. It reads in `rowid` order, oldest first, so a streaming
 import rebuilds the same order it exported.
 
-**A restore streams back the same way.** `importStoredItems(inDatabaseAt:adoptingImagesInto:_:)` is the
+**A restore streams back the same way.** `ClipboardArchive.importItems(inDatabaseAt:adoptingImagesInto:_:)` is the
 one insert path a bulk import takes, `importEntries` included: it hashes the existing rows once into a
 dedupe set rather than scanning the table per candidate, holds one transaction, and moves a staged blob
-into `imagesDir` only once the row is known to be new. It answers with the rows it committed: an id
+into `imagesDir` for a new entry or to repair a missing file. It answers with the rows it committed: an id
 already in the table costs its own row, and any other failure rolls the whole batch back and removes
 the blobs it had moved in. `adoptingImagesInto` is nil where the paths
 handed in are already the ones to keep.
 
 **A file already under a restored image's name is reused only if it is that image**: a regular file,
-not a link, with the same bytes. Anything else is left as it is and the image gets a fresh
+not a link, with the same bytes. Even when a history row holds that name, a different file stays intact
+and the incoming image gets a fresh
 `<UUID>.png`. Its row then no longer matches the backup by path, so a repeat of that restore is
 recognized by hash. A clip already in history whose file is gone gets the file back. Adoption first
 waits for the queue that deletes blobs, or a file it reuses could still be removed with its old row.
@@ -357,11 +373,10 @@ paste.
 
 ## Type filter
 
-The clipboard header carries a `ClipboardFilterButton` at the trailing edge of the search field —
-the only palette screen with a control up there. It toggles a `PopoverMenu` anchored `.topTrailing`
-under the button, so the ⌘K Actions menu and this one are the same view on the same
-glass. **⌘P** toggles it; ↑/↓, ↵ and Esc come free from `RootPaletteView`'s one menu path, and the
-menu opens highlighting the *active* filter rather than the first row, the way a pop-up button does.
+`ClipboardScreen.headerMenu` hands the palette a `PaletteHeaderMenu`, which the shell draws as the
+button at the trailing edge of the search field and as the menu under it, so this menu, the emoji
+picker's and ⌘K are the same view on the same glass. **⌘P** toggles it; ↑/↓, ↵ and Esc come free from `RootPaletteView`'s one menu path, and the
+menu opens highlighting the *active* filter, ticked, the way a pop-up button does.
 A native, row-height search field above the rows filters their titles with the shared fuzzy matcher;
 an empty result centres **No Results** in one row. Escape clears a non-empty query before closing.
 The filter is not gated on the list having rows: an over-narrow filter empties it, and the button is
@@ -369,7 +384,7 @@ the way back out.
 
 `ClipboardFilter` owns the seven cases and everything the UI needs from them — title, glyph, and the
 `emptyMessage` that stops "Clipboard history is empty" from appearing over a history that only looks
-empty. The cases are **exclusive**: a copied URL is a link, not a narrower kind of text, so *Text
+empty. A typed query that finds nothing says "No matching entries" instead. The cases are **exclusive**: a copied URL is a link, not a narrower kind of text, so *Text
 Only* means prose, and *Colors Only* takes `#FF5733` out of it.
 
 `ClipboardItem.textForm` derives `plain`/`color`/`link`/`email` from the text on demand — nil for an
@@ -395,7 +410,7 @@ show fewer rows than the history holds, though never because files crowded them 
 ## Search operators
 
 A query can narrow itself, in any order and beside ordinary words. `ClipboardQuery` in
-`ClipboardFilter.swift` splits it, and every operator must hold, along with the type menu:
+`ClipboardQuery.swift` splits it, and every operator must hold, along with the type menu:
 
 | Typed | Keeps |
 | --- | --- |
@@ -472,9 +487,9 @@ measured and removed; it knew only the 59 names macOS ships, so most colours rea
 CSS's own (`gainsboro`) are in no catalog at all. The card runs **after** the calculator, which
 costs nothing — no colour notation is also an expression.
 
-`ColorCard` is built from the calculator card's own parts — `LeadCardColumn` and
+`ColorCard` is built from the calculator card's own parts — `LeadCardAnswer` and
 `.leadCard(selected:)` — so a lead card can't change height or hover with its kind. Its swatch is
-**stretched to the value column rather than sized**, since no notation has a fixed height.
+**stretched to the card's two lines rather than sized**, since no notation has a fixed height.
 
 ## Pinned entries
 

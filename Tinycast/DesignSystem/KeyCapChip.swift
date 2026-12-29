@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A single keycap chip: `.outline` for hotkey hints on rows, `.filled` for footer shortcuts.
+/// A single keycap, for the places a key is the content; a chord beside a label is `ShortcutHint`.
 struct KeyCapChip: View {
     struct Label: View {
         let text: String
@@ -17,11 +17,6 @@ struct KeyCapChip: View {
                 Text(text)
             }
         }
-    }
-
-    enum Style {
-        case outline
-        case filled
     }
 
     /// Sanctioned cap sizes, so a bigger or smaller one is a named choice, not a stray frame.
@@ -49,12 +44,11 @@ struct KeyCapChip: View {
     }
 
     let text: String
-    var style: Style = .filled
     var scale: Scale = .standard
     var prefix: String?
 
     /// "↵" falls back to another face that seats high, so nudge it render-only.
-    private static let returnGlyphDrop: CGFloat = 1.1
+    static let returnGlyphDrop: CGFloat = 1.1
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.Radius.keyCap, style: .continuous)
@@ -64,11 +58,30 @@ struct KeyCapChip: View {
             .offset(y: text == "↵" ? Self.returnGlyphDrop : 0)
             .padding(.horizontal, Theme.Spacing.xs)
             .frame(minWidth: scale.side, minHeight: scale.side)
-            .background {
-                switch style {
-                case .filled: shape.fill(Theme.Colors.controlSurface)
-                case .outline: shape.strokeBorder(Theme.Colors.border, lineWidth: 1)
-                }
+            .background(shape.fill(Theme.Colors.controlSurface))
+    }
+}
+
+/// A chord as macOS menus set one: bare glyphs, one column each, quieter than what they trigger.
+struct ShortcutHint: View {
+    let keys: [String]
+
+    init(_ keys: [String]) { self.keys = keys }
+
+    /// One glyph per key, which is how every chord literal in the app is written.
+    init(_ chord: String) { keys = chord.map(String.init) }
+
+    var body: some View {
+        HStack(spacing: Theme.Size.hairline) {
+            ForEach(Array(keys.enumerated()), id: \.offset) { _, key in
+                Text(key).offset(y: key == "↵" ? KeyCapChip.returnGlyphDrop : 0)
             }
+        }
+        .font(Theme.Typography.shortcut)
+        .foregroundStyle(Theme.Colors.textTertiary)
+        .lineLimit(1)
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(keys.joined(separator: " "))
     }
 }

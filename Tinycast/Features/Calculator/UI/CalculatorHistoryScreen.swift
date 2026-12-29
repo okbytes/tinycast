@@ -2,11 +2,9 @@ import SwiftUI
 
 /// Past calculations, led by the live answer for whatever is typed into the search field.
 struct CalculatorHistoryScreen: PaletteScreen {
-    let history: CalculatorHistoryStore
-    let currencyRates: CurrencyRateStore
-    let core: AppCore
-    let vm: PaletteState
-    let openActions: () -> Void
+    let host: PaletteHost
+
+    private var history: CalculatorHistoryStore { core.calcHistory }
 
     /// The card is a row like any other, so the flat selection indexes `rows` with no offset.
     enum Row: Equatable, Identifiable {
@@ -24,7 +22,7 @@ struct CalculatorHistoryScreen: PaletteScreen {
     private var format: CalcNumberFormat { core.calcNumberFormat }
     private var calc: CalcResult? {
         CalcMemo.evaluate(
-            vm.query, rates: currencyRates.rates, format: format,
+            vm.query, rates: core.currencyRates.rates, format: format,
             lastAnswer: core.calculatorCoordinator.lastAnswer)
     }
     /// History is stored canonical, so a localized query is searched in the same spelling.
@@ -140,7 +138,7 @@ struct CalculatorHistoryScreen: PaletteScreen {
                 onCalcActions: {
                     guard let calc, case .value = calc.payload else { return }
                     vm.selection = 0
-                    openActions()
+                    host.openActions()
                 },
                 onSelect: { entry in
                     if let index = rows.firstIndex(of: .entry(entry)) { vm.selection = index }
@@ -148,7 +146,7 @@ struct CalculatorHistoryScreen: PaletteScreen {
                 onActivate: { activate(at: vm.selection) },
                 onActions: { entry in
                     if let index = rows.firstIndex(of: .entry(entry)) { vm.selection = index }
-                    openActions()
+                    host.openActions()
                 }
             )
         }

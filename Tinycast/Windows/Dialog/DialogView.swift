@@ -25,7 +25,6 @@ struct DialogView: View {
     let onChoose: (Int) -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous)
         VStack(alignment: .leading, spacing: Theme.Spacing.xxl) {
             VStack(alignment: .leading, spacing: Theme.Spacing.xxl) {
                 if let symbol = request.symbol {
@@ -43,8 +42,6 @@ struct DialogView: View {
                     }
                 }
             }
-            .padding(.horizontal, Theme.Spacing.xs)
-            .padding(.top, Theme.Spacing.xs)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if let draft = request.clipboardEdit {
@@ -61,8 +58,7 @@ struct DialogView: View {
         }
         .padding(Theme.Spacing.dialogInset)
         .frame(width: width, alignment: .leading)
-        .background(Theme.Colors.panelScrim, in: shape)
-        .glassEffect(.regular, in: shape)
+        .glassSurface(cornerRadius: Theme.Radius.panel)
     }
 
     @ViewBuilder private var actions: some View {

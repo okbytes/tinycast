@@ -45,12 +45,11 @@ struct AppearanceTests {
         let c = Theme.Colors.self
 
         print("# dark branches are the shipped literals")
-        dark("panelScrim", c.panelScrim, is: Color.black.opacity(0.4))
+        dark("glassShade", c.glassShade, is: Color.black.opacity(0.34))
         dark("dialogDimming", c.dialogDimming, is: Color.black.opacity(0.34))
         dark("tooltipShadow", c.tooltipShadow, is: Color.black.opacity(0.18))
         dark("selection", c.selection, is: Color.white.opacity(0.10))
         dark("rowHover", c.rowHover, is: Color.white.opacity(0.05))
-        dark("menuHover", c.menuHover, is: Color.white.opacity(0.10))
         dark("separator", c.separator, is: Color.white.opacity(0.10))
         dark("controlSurface", c.controlSurface, is: Color.white.opacity(0.10))
         dark("border", c.border, is: Color.white.opacity(0.20))
@@ -66,8 +65,8 @@ struct AppearanceTests {
 
         print("# every surface token resolves per appearance")
         for (label, token) in [
-            ("panelScrim", c.panelScrim), ("selection", c.selection), ("rowHover", c.rowHover),
-            ("menuHover", c.menuHover), ("separator", c.separator),
+            ("glassShade", c.glassShade), ("selection", c.selection), ("rowHover", c.rowHover),
+            ("selectionEdge", c.selectionEdge), ("separator", c.separator),
             ("controlSurface", c.controlSurface), ("border", c.border),
             ("textPrimary", c.textPrimary), ("textSecondary", c.textSecondary),
             ("textTertiary", c.textTertiary), ("cardFill", c.cardFill),
@@ -77,9 +76,9 @@ struct AppearanceTests {
             adapts(label, token)
         }
 
-        print("# the scrim inverts rather than ramping: it lightens the light surface")
-        check("light scrim is white", components(c.panelScrim, .aqua)[0] == 255)
-        check("dark scrim is black", components(c.panelScrim, .darkAqua)[0] == 0)
+        print("# the glass shade inverts rather than ramping: it lightens the light surface")
+        check("light shade is white", components(c.glassShade, .aqua)[0] == 255)
+        check("dark shade is black", components(c.glassShade, .darkAqua)[0] == 0)
 
         print("\n\(passes) passed, \(failures) failed")
         exit(failures == 0 ? 0 : 1)

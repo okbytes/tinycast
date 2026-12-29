@@ -10,7 +10,6 @@ final class DockReservationMonitor {
         logger.notice("\(line, privacy: .public)")
     }
 
-    private let sampler = AXScreens.Sampler()
     private var subscription: NotificationCenter.ObservationToken?
     private var tokens: [NotificationToken] = []
     private var lastScreens: [AXScreens.Display] = []
@@ -18,12 +17,11 @@ final class DockReservationMonitor {
     private var windows: AXScreens.WindowList?
     private var episodes: [Int: ContinuousClock.Instant] = [:]
 
-    func start() {
+    func start(observing sampler: AXScreens.Sampler) {
         guard subscription == nil else { return }
         subscription = NotificationCenter.default.addObserver(of: sampler, for: AXScreens.Sample.self) { [weak self] sample in
             self?.record(sample)
         }
-        sampler.start()
         let workspace = NSWorkspace.shared.notificationCenter
         let appEvents: [(Notification.Name, String)] = [
             (NSWorkspace.didActivateApplicationNotification, "activated"),

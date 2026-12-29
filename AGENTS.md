@@ -12,6 +12,6 @@ Native macOS 27+ (Apple silicon, Swift 6) menu-bar launcher. SwiftUI + AppKit, z
 ## Core rules
 
 - Latest-only (macOS 27+): migrate APIs directly; never add backwards-compatibility shims or migrations unless asked.
-- Never edit `DesignSystem/Scrolling/EdgeDissolve.swift`, `ThinScrollbar.swift`, `*.generated.swift`, or `Resources/EmojiKeywords/`.
+- Never edit `DesignSystem/Scrolling/ThinScrollbar.swift`, `*.generated.swift`, or `Resources/EmojiKeywords/`.
 - Key persisted state by `Bundle.main.bundleIdentifier` (Debug uses `com.tinycast.app.dev`); keep resident RAM under 100 MB.
 - Comments are rare, one line, <= 100 chars, explaining *why* only — never stacked consecutive lines.

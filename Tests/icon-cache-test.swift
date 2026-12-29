@@ -15,9 +15,10 @@ struct IconCacheTests {
 
     static func semanticSymbolNames() {
         expect(
-            SystemSymbolName.resolve("face.smiling") == "face.smiling.inverse",
-            "the swapped smiley pair is compensated in both appearances")
-        expect(SystemSymbolName.resolve("star") == "star", "other symbols stay unchanged")
+            SystemSymbolName.outlined("face.smiling", isDark: true) == "face.smiling.inverse"
+                && SystemSymbolName.outlined("face.smiling", isDark: false) == "face.smiling",
+            "the smiley stays an outline in both appearances")
+        expect(SystemSymbolName.outlined("star", isDark: true) == "star", "other symbols stay unchanged")
     }
 
     /// A restyle has to both drop what is cached and move the generation views key their fetch on.

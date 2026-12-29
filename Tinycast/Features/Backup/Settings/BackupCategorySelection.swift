@@ -6,9 +6,6 @@ struct BackupCategorySelection: View {
     /// Categories the file actually holds, with how much. nil means everything is offered.
     var available: [BackupCategory: Int]?
 
-    private static let columns = Array(
-        repeating: GridItem(.flexible(), spacing: Theme.Spacing.md, alignment: .leading), count: 2)
-
     private var offered: [BackupCategory] {
         guard let available else { return BackupCategory.allCases }
         return BackupCategory.allCases.filter { available[$0] != nil }
@@ -31,29 +28,27 @@ struct BackupCategorySelection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-            LazyVGrid(columns: Self.columns, alignment: .leading, spacing: Theme.Spacing.sm) {
-                ForEach(offered) { category in
-                    Toggle(isOn: included(category)) {
-                        HStack(spacing: Theme.Spacing.sm) {
-                            Image(systemName: category.descriptor.symbol)
+            ForEach(offered) { category in
+                Toggle(isOn: included(category)) {
+                    HStack(spacing: Theme.Spacing.sm) {
+                        Image(systemName: category.descriptor.symbol)
+                            .foregroundStyle(.secondary)
+                            .frame(width: Theme.Size.checkbox)
+                        Text(category.descriptor.label).lineLimit(1)
+                        if let subtitle = subtitle(category) {
+                            Text(subtitle)
                                 .foregroundStyle(.secondary)
-                                .frame(width: 16)
-                            Text(category.descriptor.label).lineLimit(1)
-                            if let subtitle = subtitle(category) {
-                                Text(subtitle)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
+                                .lineLimit(1)
                         }
                     }
-                    .toggleStyle(.checkbox)
                 }
+                .toggleStyle(.checkbox)
             }
             Button(selection.isEmpty ? "Select All" : "Deselect All") {
                 selection = selection.isEmpty ? Set(offered) : []
             }
             .buttonStyle(.link)
-            .font(.caption)
+            .font(.callout)
         }
         .font(.callout)
         .frame(maxWidth: .infinity, alignment: .leading)

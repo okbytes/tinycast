@@ -91,7 +91,7 @@ struct CalculatorHistoryList: View {
                 .hideNativeScrollers()
                 .scrollOriginAnchor()
             }
-            .edgeDissolve()
+            .paletteScrollEdges()
             .thinScrollbar()
             // Snap to the origin on the first row so its section header shows too.
             .scrollFollowsSelection(
@@ -109,12 +109,6 @@ private struct CalcHistoryRow: View {
 
     private var format: CalcNumberFormat { core.calcNumberFormat }
 
-    private var fill: Color {
-        if selected { return Theme.Colors.selection }
-        if hovered { return Theme.Colors.rowHover }
-        return .clear
-    }
-
     var body: some View {
         IconCache.observeStyle()
         return HStack(spacing: Theme.Spacing.lg) {
@@ -128,14 +122,12 @@ private struct CalcHistoryRow: View {
             Spacer(minLength: Theme.Spacing.xl)
             Text(format.localized(entry.result))
                 .font(Theme.Typography.rowTitle.weight(.semibold))
+                .monospacedDigit()
                 .lineLimit(1)
         }
         .padding(.horizontal, Theme.Spacing.md)
         .padding(.vertical, Theme.Spacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
-                .fill(fill)
-        )
+        .rowHighlight(selected: selected, hovered: hovered)
         .armedHover($hovered)
     }
 }

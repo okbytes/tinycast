@@ -21,6 +21,8 @@ struct PopoverMenuItem {
     let isEnabled: Bool
     var sectionTitle: String?
     var startsSection: Bool
+    /// The choice in force, in a menu that picks one.
+    var isCurrent = false
     var shortcut: String?
     /// A value the row states rather than a chord it runs — what a "Copy as" row copies.
     var detail: String?
@@ -163,29 +165,35 @@ struct PopoverMenu: View {
     private var searchField: some View {
         @Bindable var palette = palette
         let placeholder = search.placeholder
-        return TextField("", text: $palette.menuQuery)
-            .textFieldStyle(.plain)
-            .font(Theme.Typography.menuRow)
-            .foregroundStyle(Theme.Colors.textPrimary)
-            .tint(Theme.Colors.textPrimary)
-            .focused($searchFocused)
-            .lineLimit(1)
-            .background(alignment: .leading) {
-                if palette.menuQuery.isEmpty {
-                    Text(placeholder)
-                        .font(Theme.Typography.menuRow)
-                        .foregroundStyle(Theme.Colors.textTertiary)
-                        .lineLimit(1)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+        // A row's own columns, so what is typed lines up with the titles it narrows.
+        return HStack(spacing: Theme.Spacing.md) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(Theme.Colors.textSecondary)
+                .frame(width: Theme.Size.menuIcon)
+                .accessibilityHidden(true)
+            TextField("", text: $palette.menuQuery)
+                .textFieldStyle(.plain)
+                .foregroundStyle(Theme.Colors.textPrimary)
+                .tint(Theme.Colors.textPrimary)
+                .focused($searchFocused)
+                .lineLimit(1)
+                .background(alignment: .leading) {
+                    if palette.menuQuery.isEmpty {
+                        Text(placeholder)
+                            .foregroundStyle(Theme.Colors.textTertiary)
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                 }
-            }
-            .padding(.horizontal, Theme.Spacing.xl + Theme.Spacing.sm)
-            .frame(height: Theme.Size.menuRowHeight)
-            .offset(y: search.placement == .bottom ? -Theme.Spacing.xxs / 2 : 0)
-            .padding(.vertical, Theme.Spacing.xxs / 2)
-            .accessibilityLabel(placeholder)
-            .onAppear { searchFocused = true }
+                .accessibilityLabel(placeholder)
+                .onAppear { searchFocused = true }
+        }
+        .font(Theme.Typography.menuRow)
+        .padding(.horizontal, listInset + Theme.Spacing.md)
+        .frame(height: Theme.Size.menuRowHeight)
+        .offset(y: search.placement == .bottom ? -Theme.Spacing.xxs / 2 : 0)
+        .padding(.vertical, Theme.Spacing.xxs / 2)
     }
 
     private var searchSeparator: some View {
@@ -278,7 +286,11 @@ struct PopoverMenu: View {
     /// Exact, not measured; a capped viewport ends mid-row, never on a separator or section title.
     private var listExtent: (content: CGFloat, viewport: CGFloat) {
         let rowHeight = Theme.Size.menuRowHeight
-        let capacity = Theme.Size.menuRowsMaxHeight + headerExtent
+        let visibleRows =
+            search.placement == .top ? Theme.Size.headerMenuVisibleRows : Theme.Size.menuVisibleRows
+        // Rounded: a half-row of an odd pitch lands the glass edge on a half pixel.
+        let capacity =
+            (visibleRows * (rowHeight + Theme.Size.menuRowSpacing)).rounded() + headerExtent
         var offset = headerExtent
         var fold: CGFloat = 0
         for (index, item) in items.enumerated() {
@@ -331,6 +343,7 @@ struct PopoverMenu: View {
 
 /// One menu row; highlight is selection-driven, so only one row is ever active.
 private struct PopoverMenuRow: View {
+    @Environment(\.colorScheme) private var colorScheme
     let item: PopoverMenuItem
     let selected: Bool
     let onActivate: () -> Void
@@ -342,7 +355,7 @@ private struct PopoverMenuRow: View {
                 case .blank:
                     EmptyView()
                 case .symbol(let name):
-                    Image(systemName: SystemSymbolName.resolve(name))
+                    Image(systemName: SystemSymbolName.outlined(name, isDark: colorScheme == .dark))
                         .font(
                             .system(
                                 size: Theme.Typography.menuSymbolSize,
@@ -370,12 +383,12 @@ private struct PopoverMenuRow: View {
                         // A notation opens with what identifies it, so the tail is what can go.
                         .truncationMode(.tail)
                 }
-                if let shortcut = item.shortcut {
-                    HStack(spacing: Theme.Spacing.xxs) {
-                        ForEach(Array(shortcut.enumerated()), id: \.offset) { _, glyph in
-                            KeyCapChip(text: String(glyph), style: .outline)
-                        }
-                    }
+                if let shortcut = item.shortcut { ShortcutHint(shortcut) }
+                if item.isCurrent {
+                    Image(systemName: "checkmark")
+                        .font(Theme.Typography.disclosure)
+                        .foregroundStyle(Theme.Colors.textSecondary)
+                        .accessibilityLabel("Current")
                 }
             }
             .padding(.horizontal, Theme.Spacing.md)
@@ -385,10 +398,7 @@ private struct PopoverMenuRow: View {
                 maxHeight: Theme.Size.menuRowHeight, alignment: .leading
             )
             .contentShape(Rectangle())
-            .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.menuRow, style: .continuous)
-                    .fill(selected ? Theme.Colors.menuHover : Color.clear)
-            )
+            .rowHighlight(selected: selected, radius: Theme.Radius.menuRow)
             .opacity(item.isEnabled ? 1 : 0.45)
         }
         .buttonStyle(.plain)

@@ -36,12 +36,9 @@ struct IconRequest<Key: Hashable>: Hashable {
 }
 
 enum SystemSymbolName {
-    // This pair renders opposite to its name on the target SF Symbols runtime, in both appearances.
-    static func resolve(_ name: String) -> String {
-        switch name {
-        case "face.smiling": "face.smiling.inverse"
-        default: name
-        }
+    /// SF Symbols fills this face in dark and outlines it in light; the inverse does the opposite.
+    static func outlined(_ name: String, isDark: Bool) -> String {
+        name == "face.smiling" && isDark ? "face.smiling.inverse" : name
     }
 }
 
@@ -252,7 +249,7 @@ enum IconCache {
             NSColor.srgbInk(plainInk, alpha: 0.09).setFill()
             NSBezierPath(roundedRect: tile, xRadius: 9, yRadius: 9).fill()
 
-            guard let symbol = glyph(named: name, tint: .srgbInk(plainInk, alpha: 0.85))
+            guard let symbol = glyph(named: name, tint: .srgbInk(plainInk, alpha: 0.85), isDark: isDark)
             else { return true }
             let size = symbol.size
             symbol.draw(
@@ -261,17 +258,21 @@ enum IconCache {
                     width: size.width, height: size.height))
             return true
         }
-        let (icon, cost) = downsampled(image)
-        cache.setObject(icon, forKey: key, cost: cost)
-        return icon
+        var drawn = (image, 0)
+        // Some symbols swap fill for outline by appearance, and off-main that is macOS's, not the app's.
+        NSAppearance(named: isDark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+            drawn = downsampled(image)
+        }
+        cache.setObject(drawn.0, forKey: key, cost: drawn.1)
+        return drawn.0
     }
 
     /// Symbols where they exist; the names SF Symbols lacks fall back to template assets.
-    private static func glyph(named name: String, tint: NSColor) -> NSImage? {
+    private static func glyph(named name: String, tint: NSColor, isDark: Bool) -> NSImage? {
         let config = NSImage.SymbolConfiguration(pointSize: 21, weight: .medium)
             .applying(.init(paletteColors: [tint]))
         if let symbol = NSImage(
-            systemSymbolName: SystemSymbolName.resolve(name), accessibilityDescription: nil
+            systemSymbolName: SystemSymbolName.outlined(name, isDark: isDark), accessibilityDescription: nil
         )?
         .withSymbolConfiguration(config) {
             return symbol

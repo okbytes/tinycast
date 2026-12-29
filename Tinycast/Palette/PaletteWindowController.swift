@@ -20,6 +20,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private var pasteApp: NSRunningApplication?
     private var popToRootTimer: Timer?
     private var memoryReliefTask: Task<Void, Never>?
+    private var shrinkTask: Task<Void, Never>?
     private var focusGuard = PaletteFocusGuard()
     private var scheduledFocusGeneration: Int?
     private var summonSignpost: OSSignpostIntervalState?
@@ -145,7 +146,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     }
 
     /// Shift is allowed, since ⌘+ is a shifted = on most layouts; the base key decides.
-    private static func emojiGridZoom(from event: NSEvent) -> EmojiGridZoom? {
+    private static func zoom(from event: NSEvent) -> PaletteShortcut? {
         guard !event.isARepeat, event.modifierFlags.isDisjoint(with: [.option, .control]) else {
             return nil
         }
@@ -347,20 +348,21 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         // Handled at the panel: the field editor or a missing main menu eats these first.
         panel.onCommandShortcut = { [weak self] event in
             guard let self else { return false }
-            if self.core.palette.mode == .emoji, let zoom = Self.emojiGridZoom(from: event) {
-                self.core.palette.noteEmojiGridZoom(zoom)
+            let palette = core.palette
+            if palette.mode == .emoji, let zoom = Self.zoom(from: event) {
+                palette.deliver(zoom)
                 return true
             }
             guard let character = Self.commandCharacter(from: event) else { return false }
-            if self.core.palette.mode == .clipboard,
-                let index = PinSlots.index(forKeyCode: event.keyCode)
-            {
-                self.core.palette.notePinSlot(index)
-                return true
-            }
-            if self.core.palette.mode == .clipboard, character == "e" || character == "y" {
-                self.core.palette.noteClipboardShortcut(character == "e" ? .editEntry : .quickLook)
-                return true
+            if palette.mode == .clipboard {
+                if let index = PinSlots.index(forKeyCode: event.keyCode) {
+                    palette.deliver(.pinSlot(index))
+                    return true
+                }
+                if character == "e" || character == "y" {
+                    palette.deliver(character == "e" ? .editEntry : .quickLook)
+                    return true
+                }
             }
             switch character {
             case ",":
@@ -368,7 +370,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
                 return true
             // Pin. Swallowed on every screen, since ⌘. only ever means cancel to a search field.
             case ".":
-                self.core.palette.notePinChord()
+                palette.deliver(.pin)
                 return true
             case "w":
                 self.core.paletteCoordinator.hidePalette()
@@ -381,10 +383,19 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         return panel
     }
 
-    /// Resize to the given state, top edge anchored; applied even while hidden.
+    /// The window is never smaller than its glass: it grows first, and shrinks once that has.
     func applyCollapsed(_ collapsed: Bool) {
+        shrinkTask?.cancel()
+        shrinkTask = nil
         guard let panel else { return }
-        positionPanel(panel, collapsed: collapsed)
+        guard collapsed, panel.isVisible, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            return positionPanel(panel, collapsed: collapsed)
+        }
+        shrinkTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Theme.Motion.growthDuration * 1.5))
+            guard !Task.isCancelled, let self, let panel = self.panel else { return }
+            positionPanel(panel, collapsed: true)
+        }
     }
 
     /// Size to height and place against the session anchor, so the list grows downward.

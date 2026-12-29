@@ -48,7 +48,7 @@ struct UninstallList: View {
                 .hideNativeScrollers()
                 .scrollOriginAnchor()
             }
-            .edgeDissolve()
+            .paletteScrollEdges()
             .thinScrollbar()
             // On the first row, snap to the origin so the summary header shows too.
             .scrollFollowsSelection(
@@ -65,13 +65,6 @@ private struct UninstallRow: View {
     let checked: Bool
     let onToggle: () -> Void
     @State private var hovered = false
-
-    /// Selection wins over hover when a row is both.
-    private var fill: Color {
-        if selected { return Theme.Colors.selection }
-        if hovered { return Theme.Colors.rowHover }
-        return .clear
-    }
 
     private var glyph: String {
         if candidate.isLocked { return "lock.fill" }
@@ -105,18 +98,16 @@ private struct UninstallRow: View {
             }
             Spacer(minLength: Theme.Spacing.md)
             Text(candidate.size?.formatted ?? "")
+                .monospacedDigit()
                 .font(Theme.Typography.rowTrailing)
                 .foregroundStyle(.secondary)
             FileIconView(path: candidate.path)
                 .frame(width: Theme.Size.resultRowIcon, height: Theme.Size.resultRowIcon)
         }
-        .opacity(candidate.isLocked ? 0.55 : 1)
+        .opacity(candidate.isLocked ? 0.7 : 1)
         .padding(.horizontal, Theme.Spacing.md)
         .padding(.vertical, Theme.Spacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.Radius.row, style: .continuous)
-                .fill(fill)
-        )
+        .rowHighlight(selected: selected, hovered: hovered)
         .armedHover($hovered)
     }
 }

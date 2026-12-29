@@ -151,8 +151,7 @@ struct RankingTest {
 
         let second = Data("another broken document".utf8)
         try second.write(to: fileURL)
-        let recovery = JSONFile<[String: LauncherVisit]>(url: fileURL)
-        _ = recovery.load()
+        _ = JSONFile<[String: LauncherVisit]>.open(fileURL)
         let numbered = folder.appending(path: "ranking.json.damaged-1")
         check("a previous recovery file survives a second quarantine", (try? Data(contentsOf: damagedURL)) == truncated)
         check("new damaged bytes get a fresh recovery name", (try? Data(contentsOf: numbered)) == second)

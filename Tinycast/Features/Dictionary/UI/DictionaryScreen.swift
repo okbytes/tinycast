@@ -2,9 +2,9 @@ import SwiftUI
 
 /// The search field is the term; the entry fills the palette instead of competing with a list.
 struct DictionaryScreen: PaletteScreen {
-    let session: DictionarySession
-    let core: AppCore
-    let vm: PaletteState
+    let host: PaletteHost
+
+    private var session: DictionarySession { core.dictionary }
 
     private var term: String { vm.query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -42,9 +42,22 @@ struct DictionaryScreen: PaletteScreen {
     }
 
     func body(selection: Int) -> AnyView {
-        if term.isEmpty { return AnyView(EmptyResults(text: "Type a word to define")) }
-        if let entry { return AnyView(DictionaryEntryView(entry: entry)) }
-        if session.lookup?.term == term { return AnyView(EmptyResults(text: "No definition found")) }
-        return AnyView(Color.clear)
+        AnyView(
+            content
+                .onChange(of: vm.query, initial: true) { session.lookUp(vm.query) }
+                .onDisappear { session.reset() })
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if term.isEmpty {
+            EmptyResults(text: "Type a word to define")
+        } else if let entry {
+            DictionaryEntryView(entry: entry)
+        } else if session.lookup?.term == term {
+            EmptyResults(text: "No definition found")
+        } else {
+            Color.clear
+        }
     }
 }

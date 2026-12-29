@@ -8,22 +8,14 @@ final class PinnedEmojiStore {
     private static let cap = 3_000
 
     private let file: JSONFile<[String]>
-    @ObservationIgnored private var writeProtected = false
     private(set) var glyphs: [String]
     private(set) var revision = 0
     @ObservationIgnored var onPersistenceFailure: (() -> Void)?
 
     init(fileURL: URL = AppPaths.applicationSupport().appendingPathComponent("emoji-pinned.json")) {
-        file = JSONFile(url: fileURL)
-        switch file.load() {
-        case .loaded(let decoded):
-            glyphs = Self.normalized(decoded)
-        case .missing, .damaged:
-            glyphs = []
-        case .unreadable:
-            writeProtected = true
-            glyphs = []
-        }
+        let (file, saved) = JSONFile<[String]>.open(fileURL)
+        self.file = file
+        glyphs = Self.normalized(saved ?? [])
     }
 
     func toggle(_ glyph: String) {
@@ -53,10 +45,6 @@ final class PinnedEmojiStore {
 
     private func didChange() {
         revision &+= 1
-        guard !writeProtected else {
-            onPersistenceFailure?()
-            return
-        }
         do {
             try file.save(glyphs)
         } catch {
