@@ -65,6 +65,15 @@ struct PalettePlacementTests {
         expect(
             offset.y, external.maxY - external.height * topFraction,
             "and its top edge is measured from its own maxY")
+
+        // A short display lifts the anchor so an expanded palette never clips past the bottom.
+        let short = CGRect(x: 0, y: 0, width: 1280, height: 500)
+        let clamped = PalettePlacement.defaultAnchor(
+            in: short, width: width, height: Theme.Size.panelHeight, topMarginFraction: topFraction)
+        expect(
+            clamped.y - Theme.Size.panelHeight >= short.minY,
+            "an expanded palette stays inside a short display")
+        expect(clamped.y <= short.maxY, "clamping never lifts the top edge off the screen")
     }
 
     // MARK: - Menu panels

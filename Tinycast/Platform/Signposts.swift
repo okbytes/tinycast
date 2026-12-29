@@ -5,6 +5,14 @@ enum Signposts {
     private static let signposter = OSSignposter(
         subsystem: "com.tinycast.perf", category: "Performance")
 
+    static func begin(_ name: StaticString) -> OSSignpostIntervalState {
+        signposter.beginInterval(name)
+    }
+
+    static func end(_ name: StaticString, _ state: OSSignpostIntervalState) {
+        signposter.endInterval(name, state)
+    }
+
     /// Own the `defer`: `withIntervalSignpost` skips its end event when the wrapped work throws.
     static func interval<T>(_ name: StaticString, around work: () throws -> T) rethrows -> T {
         let state = signposter.beginInterval(name)

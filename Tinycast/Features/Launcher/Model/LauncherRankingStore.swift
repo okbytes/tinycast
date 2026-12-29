@@ -33,8 +33,12 @@ final class LauncherRankingStore {
     /// Caps pasted input, so one visit cannot store a paragraph as a term.
     private static let queryLimit = 64
 
-    private let fileURL: URL
+    private let file: JSONFile<[String: LauncherVisit]>
     private let now: () -> Date
+    /// Keeps an unreadable file untouched for this session instead of saving an empty map over it.
+    @ObservationIgnored private var writeProtected = false
+    @ObservationIgnored private var dirty = false
+    @ObservationIgnored var onPersistenceFailure: (() -> Void)?
 
     private(set) var visits: [String: LauncherVisit]
     /// Part of `AppIndex`'s cache key, invalidating a result after a visit or a reset.
@@ -44,12 +48,18 @@ final class LauncherRankingStore {
     @ObservationIgnored private var writeTask: Task<Void, Never>?
 
     init(fileURL: URL? = nil, now: @escaping () -> Date = Date.init) {
-        self.fileURL = fileURL ?? Self.defaultFileURL()
+        let resolved = fileURL ?? Self.defaultFileURL()
+        self.file = JSONFile(url: resolved)
         self.now = now
-        let decoded =
-            (try? Data(contentsOf: self.fileURL))
-            .flatMap { try? JSONDecoder().decode([String: LauncherVisit].self, from: $0) } ?? [:]
-        visits = Self.live(decoded, at: now())
+        switch self.file.load() {
+        case .loaded(let decoded):
+            visits = Self.live(decoded, at: now())
+        case .missing, .damaged:
+            visits = [:]
+        case .unreadable:
+            writeProtected = true
+            visits = [:]
+        }
     }
 
     var isEmpty: Bool { visits.isEmpty }
@@ -57,6 +67,15 @@ final class LauncherRankingStore {
     /// Awaits the pending persist. The launcher never needs it; reading the file back does.
     func flush() async {
         await writeTask?.value
+    }
+
+    /// Synchronous save on app termination so the latest launches are never dropped on quit.
+    func flushForTermination() {
+        guard dirty, !writeProtected else { return }
+        writeTask?.cancel()
+        writeTask = nil
+        dirty = false
+        try? file.save(visits)
     }
 
     /// `query` is nil when the text was no search for the entry, like a category word.
@@ -143,14 +162,28 @@ final class LauncherRankingStore {
 
     private func didMutate() {
         revision &+= 1
+        guard !writeProtected else {
+            onPersistenceFailure?()
+            return
+        }
+        dirty = true
         // Off-main: this lands on ↵, in front of the launch. Chained, so writes stay ordered.
         let snapshot = visits
-        let fileURL = fileURL
+        let file = file
         let previous = writeTask
+        let currentRevision = revision
         writeTask = Task.detached(priority: .utility) {
             await previous?.value
-            guard let data = try? JSONEncoder().encode(snapshot) else { return }
-            try? data.write(to: fileURL, options: .atomic)
+            guard !Task.isCancelled else { return }
+            do {
+                try file.save(snapshot)
+                await MainActor.run { [weak self] in
+                    guard let self, self.revision == currentRevision else { return }
+                    self.dirty = false
+                }
+            } catch {
+                await MainActor.run { [weak self] in self?.onPersistenceFailure?() }
+            }
         }
     }
 

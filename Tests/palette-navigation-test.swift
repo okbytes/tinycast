@@ -45,6 +45,7 @@ struct PaletteNavigationTests {
         scrollingDisarms()
         driftDoesNotRearm()
         theDisarmTokenClearsLitRows()
+        focusGuardBehavior()
 
         let vm = searchingLauncher()
         expect(!vm.canGoBack, "a prepared screen is a root with nothing behind it")
@@ -56,7 +57,6 @@ struct PaletteNavigationTests {
         expect(vm.canGoBack, "the screen it was pushed over is still there to return to")
 
         vm.emojiCategoryFilter = .pinned
-        vm.emojiGridColumnsOverride = .six
 
         expect(vm.pop(), "a pushed screen has a step back")
         expect(
@@ -70,11 +70,10 @@ struct PaletteNavigationTests {
 
         let freshEmoji = searchingLauncher()
         freshEmoji.emojiCategoryFilter = .category(.flags)
-        freshEmoji.emojiGridColumnsOverride = .ten
         freshEmoji.prepare(mode: .emoji)
         expect(
-            freshEmoji.emojiCategoryFilter == .all && freshEmoji.emojiGridColumnsOverride == nil,
-            "a fresh emoji screen restores all categories and the configured grid default")
+            freshEmoji.emojiCategoryFilter == .all,
+            "a fresh emoji screen restores all categories")
 
         // A list snapped to the top would throw away the very selection being restored.
         let tokens = searchingLauncher()
@@ -235,5 +234,42 @@ struct PaletteNavigationTests {
         state.notePointerMoved(to: CGPoint(x: rest.x + 40, y: rest.y))
         expect(
             state.hoverDisarmToken == quiet, "and arming is silent: pointer movement never rebuilds")
+    }
+
+    static func focusGuardBehavior() {
+        var guardState = PaletteFocusGuard()
+        let first = guardState.noteShow(at: 10.0, frontmostPID: 42)
+        expect(
+            guardState.shouldSuppressResignKey(at: 10.01, mouseButtonsDown: false, frontmostPID: 42),
+            "transient blur during initial focus check is held")
+        expect(
+            !guardState.shouldSuppressResignKey(at: 10.01, mouseButtonsDown: true, frontmostPID: 42),
+            "a click-away mouse press is never suppressed")
+        expect(
+            !guardState.shouldSuppressResignKey(
+                at: 10.01, mouseButtonsDown: false, frontmostPID: 99),
+            "switching to another app is never suppressed")
+        expect(
+            guardState.evaluateFocusCheck(
+                generation: first, isVisible: true, isKey: false, frontmostPID: 42) == .retryFocus,
+            "missed initial key focus retries once")
+        expect(
+            guardState.evaluateFocusCheck(
+                generation: first, isVisible: true, isKey: false, frontmostPID: 42) == .none,
+            "retry happens at most once per show")
+        expect(
+            guardState.shouldSuppressResignKey(
+                at: 10.10, mouseButtonsDown: false, frontmostPID: 42),
+            "blur inside the 180 ms grace window is suppressed")
+        expect(
+            !guardState.shouldSuppressResignKey(
+                at: 10.25, mouseButtonsDown: false, frontmostPID: 42),
+            "blur after the grace window dismisses normally")
+        let hidden = guardState.noteHide()
+        expect(hidden != first, "hiding advances the show generation")
+        expect(
+            guardState.evaluateFocusCheck(
+                generation: first, isVisible: true, isKey: false, frontmostPID: 42) == .none,
+            "stale focus checks from an earlier summon are ignored")
     }
 }

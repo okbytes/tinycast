@@ -119,11 +119,12 @@ run() {
 }
 
 L=Tinycast/Features/Launcher/Model
+JSONFILE=Tinycast/Platform/JSONFile.swift
 run slow -O fuzz-test      $L/FuzzyMatch.swift $L/ScriptRomanization.swift \
                            $L/LauncherMatch.swift $L/EntryNaming.swift $L/LauncherOrder.swift \
-                           $L/LauncherRankingStore.swift $L/LauncherSuggestions.swift
+                           $L/LauncherRankingStore.swift $L/LauncherSuggestions.swift $JSONFILE
 run ranking-test           $L/FuzzyMatch.swift $L/ScriptRomanization.swift \
-                           $L/LauncherMatch.swift $L/LauncherRankingStore.swift
+                           $L/LauncherMatch.swift $L/LauncherRankingStore.swift $JSONFILE
 run scopes-test            $L/SearchScopes.swift
 run app-name-test          Tinycast/Platform/AppDisplayName.swift \
                            Tinycast/Platform/BundleLocalization.swift \
@@ -205,14 +206,14 @@ run emoji-search-test      Tinycast/Features/Emoji/Model/EmojiCatalog.swift \
                            Tinycast/Features/Emoji/Service/FrequentEmojiStore.swift \
                            Tinycast/Features/Emoji/Service/PinnedEmojiStore.swift \
                            Tinycast/Features/Launcher/Model/FuzzyMatch.swift \
-                           Tinycast/Platform/AppPaths.swift Tinycast/Platform/Memo.swift
+                           Tinycast/Platform/AppPaths.swift Tinycast/Platform/Memo.swift $JSONFILE
 run index emoji-search-performance \
                            Tinycast/Features/Emoji/Model/EmojiCatalog.swift \
                            Tinycast/Features/Emoji/Model/EmojiData.generated.swift \
                            Tinycast/Features/Emoji/Service/EmojiIndex.swift \
                            Tinycast/Features/Emoji/Service/FrequentEmojiStore.swift \
                            Tinycast/Features/Launcher/Model/FuzzyMatch.swift \
-                           Tinycast/Platform/AppPaths.swift Tinycast/Platform/Memo.swift
+                           Tinycast/Platform/AppPaths.swift Tinycast/Platform/Memo.swift $JSONFILE
 run palette-selection-test Tinycast/Features/PaletteRowIndex.swift \
                            Tinycast/Features/Emoji/Model/EmojiGridGeometry.swift
 run appearance-test        Tinycast/Platform/Appearance.swift \
@@ -233,6 +234,7 @@ run palette-escape-test    Tinycast/Palette/PaletteMode.swift \
                            Tinycast/Palette/CommandEscapeTap.swift Tinycast/Platform/KeyEventTap.swift \
                            Tinycast/Features/Settings/EscapeKeyBehavior.swift
 run palette-navigation-test Tinycast/Palette/PaletteState.swift \
+                           Tinycast/Palette/PaletteFocusGuard.swift \
                            Tinycast/Palette/PaletteShortcut.swift \
                            Tinycast/DesignSystem/Scrolling/ScrollIntent.swift \
                            Tinycast/Palette/PaletteMode.swift \

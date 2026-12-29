@@ -48,6 +48,8 @@ enum LauncherOrder {
         /// Which kind wins a full tie; higher first.
         var priority: Int
         var title: String
+        /// Precomputed locale title-order rank; falls back to `localizedStandardCompare` when nil.
+        var titleRank: Int?
     }
 
     static func ranked<Item>(
@@ -327,7 +329,10 @@ enum LauncherOrder {
 
     /// Numeric and case-blind: `Item 2` before `Item 10`.
     private static func collate(_ a: Candidate, _ b: Candidate) -> Int {
-        switch a.signals.title.localizedStandardCompare(b.signals.title) {
+        if let left = a.signals.titleRank, let right = b.signals.titleRank {
+            return left == right ? 0 : (left < right ? -1 : 1)
+        }
+        return switch a.signals.title.localizedStandardCompare(b.signals.title) {
         case .orderedAscending: -1
         case .orderedDescending: 1
         case .orderedSame: 0

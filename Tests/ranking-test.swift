@@ -110,7 +110,34 @@ struct RankingTest {
         check("an import keeps only live, keyed entries", Array(store.visits.keys) == ["kept"])
 
         await store.flush()
+
+        // Damaged JSON is quarantined instead of silently overwritten on next visit.
+        let truncated = Data("{\"kept\":".utf8)
+        try? truncated.write(to: fileURL)
+        let damagedStore = LauncherRankingStore(fileURL: fileURL) { clock }
+        check("damaged ranking starts empty", damagedStore.isEmpty)
+        let damagedURL = URL(fileURLWithPath: fileURL.path + ".damaged")
+        check(
+            "damaged bytes are preserved beside the file",
+            (try? Data(contentsOf: damagedURL)) == truncated)
+
+        // Unreadable JSON must never be overwritten during the session.
+        let validBytes = Data("{\"keep\":true}".utf8)
+        try? validBytes.write(to: fileURL)
+        chmod(fileURL.path, 0)
+        let unreadableStore = LauncherRankingStore(fileURL: fileURL) { clock }
+        var reportedUnreadable = false
+        unreadableStore.onPersistenceFailure = { reportedUnreadable = true }
+        unreadableStore.visit(itemKey: "new", query: "n")
+        await unreadableStore.flush()
+        chmod(fileURL.path, 0o600)
+        check("unreadable ranking reports persistence failure", reportedUnreadable)
+        check(
+            "unreadable ranking file stays intact on disk",
+            (try? Data(contentsOf: fileURL)) == validBytes)
+
         try? FileManager.default.removeItem(at: fileURL)
+        try? FileManager.default.removeItem(at: damagedURL)
 
         print(failures == 0 ? "\nALL PASSED" : "\n\(failures) FAILED")
         exit(failures == 0 ? 0 : 1)

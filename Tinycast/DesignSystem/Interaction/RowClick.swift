@@ -32,8 +32,8 @@ struct RowPress {
     let select: () -> Void
     let activate: () -> Void
     /// The right-click action; nil leaves right presses to whatever sits beneath the catcher.
-    var actions: (() -> Void)? = nil
-    var drag: RowDrag? = nil
+    var actions: (() -> Void)?
+    var drag: RowDrag?
 }
 
 /// The frames of a list's rows in the list's own coordinate space, kept outside SwiftUI state: a
@@ -57,15 +57,6 @@ final class RowFrames {
 }
 
 extension View {
-    /// Selects on the press rather than a double-click interval later; a double click activates.
-    func onRowClick(
-        select: @escaping () -> Void, activate: @escaping () -> Void, drag: RowDrag? = nil
-    ) -> some View {
-        overlay(
-            RowPressCatcher(
-                press: RowPress(activation: .doubleClick, select: select, activate: activate, drag: drag)))
-    }
-
     /// Publishes this row's frame in `space` for the list's `ListPressCatcher`; the catcher needs it
     /// on every row it serves. The frame is dropped with the row, so a dropped row cannot be hit.
     func reportRowFrame(_ id: String, to frames: RowFrames, in space: String) -> some View {
@@ -87,17 +78,6 @@ extension View {
 }
 
 /// AppKit, not `onDrag`: only an `NSDraggingSource` can force `.copy` over a same-volume move.
-private struct RowPressCatcher: NSViewRepresentable {
-    let press: RowPress
-
-    func makeNSView(context: Context) -> RowPressView { RowPressView() }
-
-    func updateNSView(_ view: RowPressView, context: Context) {
-        let press = press
-        view.resolve = { _ in press }
-    }
-}
-
 private struct ListPressCatcher: NSViewRepresentable {
     let resolve: (CGPoint) -> RowPress?
 

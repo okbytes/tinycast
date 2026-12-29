@@ -1,4 +1,6 @@
 import AppKit
+import IOKit
+import IOKit.hidsystem
 import Observation
 import ServiceManagement
 import XPC
@@ -54,6 +56,8 @@ final class KeyRemapManager: HealthCheckable {
     @ObservationIgnored private var userSessionTokens: [NotificationToken] = []
     /// False while fast user switching has another account at the keyboard.
     @ObservationIgnored private var userSessionActive = true
+    /// Tracks whether Caps Lock was bound so we clear a latched Caps Lock once on enable.
+    @ObservationIgnored private var wasBindingCapsLock = false
     @ObservationIgnored private let logger = Logger(subsystem: "com.tinycast.app", category: "key-remap")
 
     private let label = KeyRemapHelperInterface.label(
@@ -158,6 +162,11 @@ final class KeyRemapManager: HealthCheckable {
 
     /// Turning both keys off only closes the session; the helper then releases and exits by itself.
     private func apply() {
+        let bindsCapsLock = settings?.hyperKey == .capsLock || settings?.mehKey == .capsLock
+        if userSessionActive, bindsCapsLock, !wasBindingCapsLock {
+            Self.clearCapsLockLatch()
+        }
+        wasBindingCapsLock = userSessionActive && bindsCapsLock
         guard userSessionActive, !configuration.bindings.isEmpty else {
             healthTicker?.unsubscribe(self)
             closeSession()
@@ -168,6 +177,27 @@ final class KeyRemapManager: HealthCheckable {
         }
         healthTicker?.subscribe(self)
         healthCheck()
+    }
+
+    /// Drops an active Caps Lock latch once when seizing Caps Lock so typing isn't stuck uppercase.
+    private static func clearCapsLockLatch() {
+        let service = IOServiceGetMatchingService(
+            kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
+        guard service != 0 else { return }
+        defer { IOObjectRelease(service) }
+        var connection: io_connect_t = 0
+        guard
+            IOServiceOpen(
+                service, mach_task_self_, UInt32(kIOHIDParamConnectType), &connection)
+                == KERN_SUCCESS
+        else { return }
+        defer { IOServiceClose(connection) }
+        var latched = false
+        guard
+            IOHIDGetModifierLockState(connection, Int32(kIOHIDCapsLockState), &latched)
+                == KERN_SUCCESS, latched
+        else { return }
+        _ = IOHIDSetModifierLockState(connection, Int32(kIOHIDCapsLockState), false)
     }
 
     /// One-second watchdog while a key is bound: registers, connects, re-sends, refreshes status.

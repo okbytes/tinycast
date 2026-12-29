@@ -114,6 +114,11 @@ final class SettingsFileRepository {
         saveTask = nil
         let data = renderObserved()
         guard data != baseline else { return }
+        // Avoid clobbering an external edit that landed during the save debounce window.
+        if let lastSeen, let current = try? Data(contentsOf: fileURL), current != lastSeen {
+            reload()
+            return
+        }
         if !write(data) { report([.unwritable]) }
     }
 

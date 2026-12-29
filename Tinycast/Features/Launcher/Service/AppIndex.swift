@@ -469,43 +469,71 @@ final class AppIndex {
                     + commandEntries)
         guard updated != apps else { return }
         apps = updated
+        titleRanks = Self.computeTitleRanks(for: updated)
         entriesRevision &+= 1
     }
 
+    @ObservationIgnored private var titleRanks: [String: Int] = [:]
+
+    /// Assigns equal ranks to titles that compare `.orderedSame` under `localizedStandardCompare`.
+    private static func computeTitleRanks(for entries: [AppEntry]) -> [String: Int] {
+        let sorted = entries.map(\.name).sorted {
+            $0.localizedStandardCompare($1) == .orderedAscending
+        }
+        var ranks: [String: Int] = [:]
+        ranks.reserveCapacity(sorted.count)
+        var currentRank = 0
+        var previous: String?
+        for name in sorted {
+            if let prev = previous, prev.localizedStandardCompare(name) != .orderedSame {
+                currentRank += 1
+            }
+            if ranks[name] == nil { ranks[name] = currentRank }
+            previous = name
+        }
+        return ranks
+    }
+
     func matches(_ query: String, limit: Int = 200) -> [AppEntry] {
-        searchResults(query, limit: limit).entries
+        searchResults(query, limit: limit, usage: ranking.snapshot()).entries
     }
 
     /// Ranked matches lead so Return still opens the best one; a started category only appends.
-    private func searchResults(_ query: String, limit: Int = 200) -> Results {
+    private func searchResults(
+        _ query: String, limit: Int = 200, usage: LauncherRankingStore.Snapshot
+    ) -> Results {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return Results(entries: apps) }
         return matchMemo.value(for: matchKey(q, limit: limit)) {
             let category = LauncherOrder.CategoryQuery(q)
             if let kind = AppEntry.Kind.named(by: category) {
-                return Results(entries: categoryListing(kind, query: category.name))
+                return Results(entries: categoryListing(kind, query: category.name, usage: usage))
             }
-            let ranked = rank(q, limit: limit)
-            let listed = categoryRemainder(AppEntry.Kind.matching(by: category), excluding: ranked)
+            let ranked = rank(q, limit: limit, usage: usage)
+            let listed = categoryRemainder(
+                AppEntry.Kind.matching(by: category), excluding: ranked, usage: usage)
             return Results(entries: ranked + listed, matchCount: ranked.count)
         }
     }
 
     /// Slice order is section order, so filtering keeps sections and selection aligned.
-    private func categoryListing(_ kind: AppEntry.Kind, query: String) -> [AppEntry] {
+    private func categoryListing(
+        _ kind: AppEntry.Kind, query: String, usage: LauncherRankingStore.Snapshot
+    ) -> [AppEntry] {
         let listed = apps.filter {
             $0.kind == kind || FuzzyMatch.normalized($0.name) == query
         }
-        return byUsage(listed, usage: ranking.snapshot())
+        return byUsage(listed, usage: usage)
     }
 
     private func categoryRemainder(
-        _ kinds: Set<AppEntry.Kind>, excluding ranked: [AppEntry]
+        _ kinds: Set<AppEntry.Kind>, excluding ranked: [AppEntry],
+        usage: LauncherRankingStore.Snapshot
     ) -> [AppEntry] {
         guard !kinds.isEmpty else { return [] }
         let matched = Set(ranked.map(\.id))
         let listed = apps.filter { kinds.contains($0.kind) && !matched.contains($0.id) }
-        return byUsage(listed, usage: ranking.snapshot())
+        return byUsage(listed, usage: usage)
     }
 
     /// The launcher's rows: ranked matches, or suggestions and each kind by usage.
@@ -517,13 +545,15 @@ final class AppIndex {
         let usage = ranking.snapshot()
         let key = ResultsKey(
             match: matchKey(q, limit: 200), visibilityRevision: visibility.revision,
-            hotKeysRevision: hotKeys.revision, showsSuggestions: showsSuggestions, minute: Int(usage.now.timeIntervalSince1970 / 60))
+            hotKeysRevision: hotKeys.revision, showsSuggestions: showsSuggestions,
+            minute: Int(usage.now.timeIntervalSince1970 / 60))
         return resultsMemo.value(for: key) {
             // Filtering stays downstream of `matches` so that memo is never keyed on hidden state.
-            let matched = searchResults(q)
+            let matched = searchResults(q, usage: usage)
             let visible = matched.entries.filter(visibility.isVisible)
             guard q.isEmpty else {
-                let matchCount = matched.entries.prefix(matched.matchCount).count(where: visibility.isVisible)
+                let matchCount = matched.entries.prefix(matched.matchCount).count(
+                    where: visibility.isVisible)
                 return Results(entries: visible, matchCount: matchCount)
             }
             let suggested =
@@ -538,14 +568,14 @@ final class AppIndex {
 
     private func matchKey(_ query: String, limit: Int) -> MatchKey {
         MatchKey(
-            query: query, limit: limit, entriesRevision: entriesRevision, rankingRevision: ranking.revision,
+            query: query, limit: limit, entriesRevision: entriesRevision,
+            rankingRevision: ranking.revision,
             aliasRevision: aliases.revision, sensitivity: sensitivity)
     }
 
-    private func rank(_ q: String, limit: Int) -> [AppEntry] {
+    private func rank(_ q: String, limit: Int, usage: LauncherRankingStore.Snapshot) -> [AppEntry] {
         Signposts.interval("AppIndex.rank") {
-            let usage = ranking.snapshot()
-            return LauncherOrder.ranked(
+            LauncherOrder.ranked(
                 apps, query: LauncherOrder.Query(q), sensitivity: sensitivity, limit: limit,
                 profile: \.search, signals: { self.signals(for: $0, usage: usage) })
         }
@@ -588,6 +618,7 @@ final class AppIndex {
         LauncherOrder.Signals(
             alias: aliases.alias(for: entry.preferenceKey).map { SearchText($0, transliterated: false) },
             usage: usage.usage(for: entry.preferenceKey),
-            priority: entry.kind.descriptor.rankPriority, title: entry.name)
+            priority: entry.kind.descriptor.rankPriority, title: entry.name,
+            titleRank: titleRanks[entry.name])
     }
 }

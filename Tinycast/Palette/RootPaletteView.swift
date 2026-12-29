@@ -165,7 +165,7 @@ struct RootPaletteView: View {
                 (screen as? EmojiScreen)?.frequentlyUsedChanged(from: old, to: new)
                 emojiGridChanged()
             }
-            .onChange(of: vm.emojiGridColumnsOverride) { emojiGridChanged() }
+            .onChange(of: settings.emojiGridColumns) { emojiGridChanged() }
             // ⌘0 / ⌘+ / ⌘- arrive as a token, like ⌘. does. See `PaletteState.emojiGridZoomToken`.
             .onChange(of: vm.emojiGridZoomToken) {
                 guard let zoom = vm.emojiGridZoom else { return }
@@ -195,7 +195,6 @@ struct RootPaletteView: View {
             .onChange(of: vm.mode) {
                 vm.clipboardFilter = .all
                 vm.emojiCategoryFilter = .all
-                vm.emojiGridColumnsOverride = nil
                 if menuOpen { closeMenus() }
                 land()
                 searchFocused = true

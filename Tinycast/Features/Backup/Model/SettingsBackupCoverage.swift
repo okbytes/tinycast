@@ -24,7 +24,8 @@ enum SettingsBackupCoverage {
         "windowHalfStart": .windowHalfStart,
         "windowQuarterStart": .windowQuarterStart,
         "windowCenterWidth": .windowCenterWidth,
-        "commandFolder": .commandFolder
+        "commandFolder": .commandFolder,
+        "emojiGridColumns": .emojiGridColumns
     ]
 
     /// The `SettingsData` fields no `AppSettings` key stands behind, and what they read instead.

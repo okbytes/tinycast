@@ -16,7 +16,9 @@ struct CalcHistoryEntry: Identifiable, Codable, Hashable, Sendable {
 final class CalculatorHistoryStore {
     private static let cap = 200
 
-    private let fileURL: URL
+    private let file: JSONFile<[CalcHistoryEntry]>
+    @ObservationIgnored private var writeProtected = false
+    @ObservationIgnored var onPersistenceFailure: (() -> Void)?
 
     private(set) var entries: [CalcHistoryEntry]  // newest first
 
@@ -30,14 +32,17 @@ final class CalculatorHistoryStore {
     /// Bumped on every persisted mutation, so the key above names the entries it filtered.
     private var revision = 0
 
-    init() {
-        fileURL = AppPaths.applicationSupport().appendingPathComponent("calculator-history.json")
-
-        if let data = try? Data(contentsOf: fileURL),
-            let decoded = try? JSONDecoder().decode([CalcHistoryEntry].self, from: data)
-        {
+    init(
+        fileURL: URL = AppPaths.applicationSupport().appendingPathComponent("calculator-history.json")
+    ) {
+        file = JSONFile(url: fileURL)
+        switch file.load() {
+        case .loaded(let decoded):
             entries = decoded
-        } else {
+        case .missing, .damaged:
+            entries = []
+        case .unreadable:
+            writeProtected = true
             entries = []
         }
     }
@@ -85,8 +90,14 @@ final class CalculatorHistoryStore {
 
     private func persist() {
         revision &+= 1
-        if let data = try? JSONEncoder().encode(entries) {
-            try? data.write(to: fileURL, options: .atomic)
+        guard !writeProtected else {
+            onPersistenceFailure?()
+            return
+        }
+        do {
+            try file.save(entries)
+        } catch {
+            onPersistenceFailure?()
         }
     }
 }

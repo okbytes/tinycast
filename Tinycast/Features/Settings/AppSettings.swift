@@ -163,6 +163,11 @@ final class AppSettings {
         didSet { defaults.set(settingsFileEnabled, forKey: Key.settingsFileEnabled.rawValue) }
     }
 
+    /// Persisted emoji picker zoom level; `EmojiGridColumns.default` until zoomed.
+    var emojiGridColumns: EmojiGridColumns {
+        didSet { defaults.set(emojiGridColumns.rawValue, forKey: Key.emojiGridColumns.rawValue) }
+    }
+
     init() {
         // The only feature switch that defaults on, so absence has to outrank a stored `false`.
         clipboardEnabled =
@@ -176,7 +181,14 @@ final class AppSettings {
         // Password managers ship excluded, until the user first edits the list.
         clipboardDisabledApps =
             defaults.stringArray(forKey: Key.clipboardDisabledApps.rawValue)
-            ?? ["com.apple.keychainaccess", "com.apple.Passwords"]
+            ?? [
+                "com.apple.keychainaccess", "com.apple.Passwords",
+                "com.1password.1password", "com.agilebits.onepassword7",
+                "com.bitwarden.desktop", "org.keepassxc.keepassxc",
+                "me.proton.pass", "com.dashlane.Dashlane",
+                "com.lastpass.LastPass", "com.callpod.keeper.mac",
+                "com.nordpass.macos", "in.sinew.Enpass-Desktop"
+            ]
         clipboardDefaultAction =
             defaults.string(forKey: Key.clipboardDefaultAction.rawValue)
             .flatMap(ClipboardDefaultAction.init) ?? .paste
@@ -232,5 +244,8 @@ final class AppSettings {
             ?? windowDefaults.centerWidth
         commandFolder = defaults.string(forKey: Key.commandFolder.rawValue) ?? ""
         settingsFileEnabled = defaults.bool(forKey: Key.settingsFileEnabled.rawValue)
+        emojiGridColumns =
+            EmojiGridColumns(rawValue: defaults.integer(forKey: Key.emojiGridColumns.rawValue))
+            ?? .default
     }
 }

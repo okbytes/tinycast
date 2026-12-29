@@ -8,6 +8,8 @@ final class PaletteCoordinator {
     private let windowController: PaletteWindowController
     /// Features whose launcher rows are read from outside Tinycast re-read them on each open.
     var onLauncherShown: (() -> Void)?
+    /// Runs before a show chooses its landing row, so a fresh copy is already in history.
+    var onBeforeShow: (() -> Void)?
 
     init(
         palette: PaletteState,
@@ -62,8 +64,14 @@ final class PaletteCoordinator {
         }
     }
 
+    /// Prebuilds the panel off-screen after launch so the first summon avoids view-tree build lag.
+    func prewarm() {
+        windowController.prewarm()
+    }
+
     /// Shows the palette, honoring Pop to Root Search. See docs/features/palette.md#state-flow.
     func showPalette(mode: PaletteMode, restoreAnyMode: Bool = false) {
+        onBeforeShow?()
         let preserved = windowController.consumePreservedState()
         let restoring = preserved && (restoreAnyMode || palette.mode == mode)
         // Resetting a screen the pop to root already reset would only re-render the whole palette.

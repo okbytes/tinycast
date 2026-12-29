@@ -37,6 +37,7 @@ struct SettingsBackup: Codable {
         var windowCenterWidth: Int?
         // A `~` path, so it lands on the other Mac's home; the folder itself is not carried.
         var commandFolder: String?
+        var emojiGridColumns: Int?
     }
 
     /// One entry per bindable action. docs/features/hotkeys.md#persistence
@@ -88,7 +89,8 @@ extension SettingsBackup {
             windowHalfStart: s.windowHalfStart.rawValue,
             windowQuarterStart: s.windowQuarterStart.rawValue,
             windowCenterWidth: s.windowCenterWidth,
-            commandFolder: s.commandFolder)
+            commandFolder: s.commandFolder,
+            emojiGridColumns: s.emojiGridColumns.rawValue)
 
         let hk = core.hotKeys
         var hotkeys = HotkeyBackup()
@@ -231,6 +233,10 @@ extension SettingsBackup {
         }
         if let path = s.commandFolder {
             settings.commandFolder = path
+            count += 1
+        }
+        if let cols = s.emojiGridColumns, let columns = EmojiGridColumns(rawValue: cols) {
+            settings.emojiGridColumns = columns
             count += 1
         }
         return count

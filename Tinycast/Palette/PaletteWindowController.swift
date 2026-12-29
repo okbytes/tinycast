@@ -1,10 +1,15 @@
 import AppKit
 import Carbon.HIToolbox
+import Darwin
+import OSLog
 import QuickLookUI
 import SwiftUI
 
 @MainActor
 final class PaletteWindowController: NSObject, NSWindowDelegate {
+    private static let logger = Logger(subsystem: "com.tinycast.app", category: "palette")
+    private static let memoryReliefDelay = Duration.seconds(5)
+
     private unowned let core: AppCore
     private var panel: PalettePanel?
     let quickLook = PaletteQuickLookController()
@@ -14,6 +19,9 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private weak var previousEditor: NSTextView?
     private var pasteApp: NSRunningApplication?
     private var popToRootTimer: Timer?
+    private var memoryReliefTask: Task<Void, Never>?
+    private var focusGuard = PaletteFocusGuard()
+    private var summonSignpost: OSSignpostIntervalState?
     // Reopen beat the timeout, so select the preserved query.
     private var queryWasPreserved = false
     /// Set by a pop to root while hidden and spent by the next show: that screen is already fresh.
@@ -36,8 +44,21 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
 
     var isVisible: Bool { panel?.isVisible ?? false }
 
+    /// Builds and lays out the panel off-screen once after launch so the first summon feels instant.
+    func prewarm() {
+        guard panel == nil else { return }
+        let panel = ensurePanel()
+        positionPanel(panel, collapsed: core.paletteCoordinator.paletteIsCollapsed)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        anchor = nil
+    }
+
     func show() {
         Signposts.interval("PaletteWindowController.show") {
+            memoryReliefTask?.cancel()
+            memoryReliefTask = nil
+            endSummonSignpost()
+            summonSignpost = Signposts.begin("Palette.summonToKey")
             isPoppedToRoot = false
             core.palette.focusToken = UUID()
             // Summoned over one of our own windows: there is no external paste or focus target.
@@ -68,13 +89,26 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
                 preferredInputSourceID: core.settings.autoSwitchInputSourceID)
             core.palette.noteVisible(true)
             core.clipboardStore.setTextSearchActive(true)
+            let generation = focusGuard.noteShow(
+                at: ProcessInfo.processInfo.systemUptime, frontmostPID: frontmost?.processIdentifier)
             // Non-activating, so summoning never raises our own aux windows behind it.
             panel.makeKeyAndOrderFront(nil)
             panel.orderFrontRegardless()
-            // A never-activated login item can drop the first key request, so re-assert.
-            DispatchQueue.main.async { [weak panel] in
-                guard let panel, panel.isVisible, !panel.isKeyWindow else { return }
-                panel.makeKeyAndOrderFront(nil)
+            // A never-activated login item can drop the first key request, so verify once next turn.
+            DispatchQueue.main.async { [weak self, weak panel] in
+                guard let self, let panel else { return }
+                let action = self.focusGuard.evaluateFocusCheck(
+                    generation: generation, isVisible: panel.isVisible, isKey: panel.isKeyWindow,
+                    frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+                switch action {
+                case .none:
+                    break
+                case .retryFocus:
+                    Self.logger.notice("Palette missed initial key focus; retrying once")
+                    panel.makeKeyAndOrderFront(nil)
+                case .hideDeferred:
+                    self.core.paletteCoordinator.hidePalette(restoreFocus: false)
+                }
             }
         }
     }
@@ -102,6 +136,8 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     }
 
     func hide(restoreFocus: Bool) {
+        _ = focusGuard.noteHide()
+        endSummonSignpost()
         panel?.orderOut(nil)
         quickLook.close()
         commandEscapeTap.disable()
@@ -114,6 +150,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         ImageThumbnail.purgePreviews()
         FilePreviewThumbnail.purgePreviews()
         IconCache.purgeFitted()
+        scheduleMemoryRelief()
         schedulePopToRoot()
         guard restoreFocus else { return }
         // Our own window first: it is still open, and activating another app would bury it.
@@ -122,6 +159,21 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         } else {
             previousApp?.activate()
         }
+    }
+
+    private func scheduleMemoryRelief() {
+        memoryReliefTask?.cancel()
+        memoryReliefTask = Task.detached(priority: .utility) {
+            try? await Task.sleep(for: PaletteWindowController.memoryReliefDelay)
+            guard !Task.isCancelled else { return }
+            malloc_zone_pressure_relief(nil, 0)
+        }
+    }
+
+    private func endSummonSignpost() {
+        guard let state = summonSignpost else { return }
+        summonSignpost = nil
+        Signposts.end("Palette.summonToKey", state)
     }
 
     /// Pop to Root Search: reset now, or after the delay unless a reopen consumes it.
@@ -218,14 +270,26 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
             panel?.level = .normal
             return
         }
+        if focusGuard.shouldSuppressResignKey(
+            at: ProcessInfo.processInfo.systemUptime,
+            mouseButtonsDown: NSEvent.pressedMouseButtons != 0,
+            frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        {
+            return
+        }
         core.paletteCoordinator.hidePalette(restoreFocus: false)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        focusGuard.noteBecameKey()
+        endSummonSignpost()
         commandEscapeTap.enable()
         panel?.level = .palette
+        let generation = focusGuard.showGeneration
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.focusGuard.showGeneration == generation, self.isVisible else {
+                return
+            }
             // A re-summon leaves first responder where it was, so neither of these gets an event.
             panel?.trackComposition()
             if let context = panel?.fieldEditorContext {
@@ -316,6 +380,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         anchor = NSScreen.underCursor.map {
             PalettePlacement.defaultAnchor(
                 in: $0.visibleFrame, width: Theme.Size.panelWidth,
+                height: Theme.Size.panelHeight,
                 topMarginFraction: Theme.Size.paletteTopMarginFraction)
         }
         return anchor

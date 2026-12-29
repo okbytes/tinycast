@@ -52,7 +52,7 @@ struct DialogView: View {
                     ClipboardEditField(draft: draft)
                         .frame(height: 200)
                         .background(Theme.Colors.controlSurface, in: .rect(cornerRadius: Theme.Radius.menu))
-                    Text("\(draft.text.count.formatted()) / \(ClipboardStore.maxTextLength.formatted())")
+                    Text("\(draft.text.utf16.count.formatted()) / \(ClipboardStore.maxTextLength.formatted())")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(draft.canSave ? Color.secondary : .orange)
                 }

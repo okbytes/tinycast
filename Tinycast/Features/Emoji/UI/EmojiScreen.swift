@@ -10,7 +10,7 @@ struct EmojiScreen: PaletteScreen {
     let openActions: () -> Void
 
     private var columns: EmojiGridColumns {
-        vm.emojiGridColumnsOverride ?? .default
+        core.settings.emojiGridColumns
     }
 
     /// The pins the grid shows; a stored glyph the catalog lacks must not shift any position.
@@ -87,7 +87,7 @@ struct EmojiScreen: PaletteScreen {
 
     func zoom(_ zoom: EmojiGridZoom) {
         guard let next = columns.applying(zoom) else { return }
-        vm.emojiGridColumnsOverride = next == .default ? nil : next
+        core.settings.emojiGridColumns = next
     }
 
     /// Blind to the filter and query, so only a use or a density change rewrites it.

@@ -47,6 +47,8 @@ enum SettingsFileCoverage {
         .clipboardTextSearchEnabled:
             "Background OCR is an opt-in processing choice; a file must not switch it on.",
         .settingsFileEnabled:
-            "Enables syncing from settings.json; the file itself must never toggle its own sync."
+            "Enables syncing from settings.json; the file itself must never toggle its own sync.",
+        .emojiGridColumns:
+            "Emoji picker zoom is display-dependent UI state with no Settings pane."
     ]
 }

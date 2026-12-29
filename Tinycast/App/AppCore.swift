@@ -105,17 +105,34 @@ final class AppCore {
             pinnedEmoji.onPersistenceFailure = { [weak self] in
                 self?.showMessage("Couldn't save Emoji & Symbols pins", tone: .danger)
             }
+            frequentEmoji.onPersistenceFailure = { [weak self] in
+                self?.showMessage("Couldn't save Emoji & Symbols history", tone: .danger)
+            }
+            calcHistory.onPersistenceFailure = { [weak self] in
+                self?.showMessage("Couldn't save Calculator history", tone: .danger)
+            }
+            launcherRanking.onPersistenceFailure = { [weak self] in
+                self?.showMessage("Couldn't save launcher ranking", tone: .danger)
+            }
+            clipboardStore.onPersistenceFailure = { [weak self] in
+                self?.showMessage($0, tone: .danger)
+            }
+            Paster.willWriteGeneral = { [weak self] in
+                self?.clipboardManager.prepareForTinycastPasteboardMutation()
+            }
 
             appIndex.start(settings: settings)
             clipboardCoordinator.applyEnabled()
             applyWindowCommandsPresence()
             folderCommandCoordinator.start()
+            paletteCoordinator.onBeforeShow = { [weak self] in
+                self?.clipboardManager.prepareForTinycastPasteboardMutation()
+            }
             paletteCoordinator.onLauncherShown = { [weak self] in
                 self?.folderCommandCoordinator.refreshIfStale()
             }
             Task { await appIndex.refresh() }
             Task { await emojiIndex.load(languages: Locale.preferredLanguages) }
-            currencyRates.start()
 
             keyRemap.healthTicker = healthTicker
             hotKeys.modifierTapMonitor.healthTicker = healthTicker
@@ -145,6 +162,7 @@ final class AppCore {
                 guard let self else { return }
                 appIndex.removeUninstalledAliases()
                 hotKeys.removeAppBindings { appIndex.installedApplication(bundleID: $0) == nil }
+                paletteCoordinator.prewarm()
                 // After the first scan, so the file's apps have entries to match.
                 if settings.settingsFileEnabled, settingsFile == nil {
                     startSettingsFile(importing: true)
@@ -230,6 +248,7 @@ final class AppCore {
 
     func prepareForTermination() {
         settingsFile?.flush()
+        launcherRanking.flushForTermination()
         clipboardTextIndexer?.stop()
         keyRemap.prepareForTermination()
         inputSourceSwitcher.endSession()

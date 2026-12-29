@@ -123,20 +123,6 @@ enum DateBucket: Int {
         case .earlier: return "Earlier"
         }
     }
-
-    init(for date: Date, now: Date = Date(), calendar: Calendar = .current) {
-        if calendar.isDateInToday(date) {
-            self = .today
-        } else if calendar.isDateInYesterday(date) {
-            self = .yesterday
-        } else if calendar.isDate(date, equalTo: now, toGranularity: .weekOfYear) {
-            self = .thisWeek
-        } else if calendar.isDate(date, equalTo: now, toGranularity: .month) {
-            self = .thisMonth
-        } else {
-            self = .earlier
-        }
-    }
 }
 
 /// Date boundaries resolved once per list, so a row costs comparisons and not `Calendar` calls.

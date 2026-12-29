@@ -4,13 +4,14 @@ import CoreGraphics
 enum PalettePlacement {
     /// The untouched placement: centred, top edge a fraction of the way down, growing downward.
     static func defaultAnchor(
-        in visibleFrame: CGRect, width: CGFloat, topMarginFraction: CGFloat
+        in visibleFrame: CGRect, width: CGFloat, height: CGFloat = 0, topMarginFraction: CGFloat
     )
         -> CGPoint
     {
-        CGPoint(
-            x: visibleFrame.midX - width / 2,
-            y: visibleFrame.maxY - visibleFrame.height * topMarginFraction)
+        let preferredY = visibleFrame.maxY - visibleFrame.height * topMarginFraction
+        let y = height > 0
+            ? min(visibleFrame.maxY, max(visibleFrame.minY + height, preferredY)) : preferredY
+        return CGPoint(x: visibleFrame.midX - width / 2, y: y)
     }
 }
 

@@ -52,8 +52,6 @@ final class PaletteState {
     }
     /// The emoji picker's visible category, reset with the rest of a freshly opened screen.
     var emojiCategoryFilter: EmojiCategoryFilter = .all
-    /// Nil means `EmojiGridColumns.default`; zoom only overrides it for this picker session.
-    var emojiGridColumnsOverride: EmojiGridColumns?
     /// Ordering out leaves the SwiftUI tree mounted, so a media preview needs this to stop playing.
     private(set) var isVisible = false
     /// Changes every time the palette is shown so the search field can re-focus.
@@ -161,7 +159,6 @@ final class PaletteState {
         isComposing = false
         clipboardFilter = .all
         emojiCategoryFilter = .all
-        emojiGridColumnsOverride = nil
         forceExpanded = false
         dropHoverHighlight()
         menuOpen = false

@@ -13,7 +13,9 @@ struct FrequentEmoji: Codable, Hashable, Sendable {
 final class FrequentEmojiStore {
     private static let cap = 300
 
-    private let fileURL: URL
+    private let file: JSONFile<[FrequentEmoji]>
+    @ObservationIgnored private var writeProtected = false
+    @ObservationIgnored var onPersistenceFailure: (() -> Void)?
 
     private(set) var records: [FrequentEmoji]
 
@@ -22,13 +24,14 @@ final class FrequentEmojiStore {
     private(set) var revision = 0
 
     init(fileURL: URL = AppPaths.applicationSupport().appendingPathComponent("emoji-frequency.json")) {
-        self.fileURL = fileURL
-
-        if let data = try? Data(contentsOf: fileURL),
-            let decoded = try? JSONDecoder().decode([FrequentEmoji].self, from: data)
-        {
+        file = JSONFile(url: fileURL)
+        switch file.load() {
+        case .loaded(let decoded):
             records = Self.history(decoded)
-        } else {
+        case .missing, .damaged:
+            records = []
+        case .unreadable:
+            writeProtected = true
             records = []
         }
     }
@@ -78,8 +81,14 @@ final class FrequentEmojiStore {
     }
 
     private func persist() {
-        if let data = try? JSONEncoder().encode(records) {
-            try? data.write(to: fileURL, options: .atomic)
+        guard !writeProtected else {
+            onPersistenceFailure?()
+            return
+        }
+        do {
+            try file.save(records)
+        } catch {
+            onPersistenceFailure?()
         }
     }
 }

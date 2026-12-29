@@ -47,6 +47,12 @@ final class CurrencyRateStore {
         }
     }
 
+    /// Lazy refresh on currency demand, avoiding network traffic on cold launch.
+    func refreshIfNeeded() async {
+        guard nextRefresh == 0 else { return }
+        _ = await refresh()
+    }
+
     private var nextRefresh: TimeInterval {
         guard let rates, rates.asOf != nil else { return 0 }
         let age = Date.now.timeIntervalSince(rates.fetchedAt)

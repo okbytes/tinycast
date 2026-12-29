@@ -63,8 +63,7 @@ final class CameraCoordinator {
                 core.showMessage("Couldn't take the photo", tone: .danger)
                 return
             }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setData(png, forType: .png)
+            Paster.copyPNG(png)
             core.showMessage("Photo copied")
         }
     }

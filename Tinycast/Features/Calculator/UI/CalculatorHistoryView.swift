@@ -43,9 +43,10 @@ struct CalculatorHistoryList: View {
     private var rows: [Row] {
         var rows: [Row] = []
         if let calc { rows = [.header("Calculator"), .calc(calc)] }
+        let buckets = DateBuckets()
         var currentBucket: DateBucket?
         for entry in results {
-            let bucket = DateBucket(for: entry.createdAt)
+            let bucket = buckets.bucket(for: entry.createdAt)
             if bucket != currentBucket {
                 rows.append(.header(bucket.title))
                 currentBucket = bucket

@@ -117,6 +117,7 @@ private struct RatesFreshness: View {
         .lineLimit(1)
         .padding(.trailing, Theme.Spacing.xl)
         .padding(.bottom, Theme.Spacing.sm)
+        .task { await currencyRates.refreshIfNeeded() }
     }
 }
 

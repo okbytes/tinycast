@@ -27,4 +27,5 @@ enum AppSettingsKey: String, CaseIterable {
     case windowCenterWidth = "windowManagementCenterWidth"
     case commandFolder = "commandFolder"
     case settingsFileEnabled = "settingsFileEnabled"
+    case emojiGridColumns = "emojiGridColumns"
 }
