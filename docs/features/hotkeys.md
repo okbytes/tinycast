@@ -4,10 +4,10 @@
 
 - `KeyShortcut` — Sendable model, Carbon keycode + modifiers, layout-aware glyphs via `UCKeyTranslate`.
 - `HotKeyBinding` — what an action is bound to: `.combo(KeyShortcut)`, `.systemOverride(KeyShortcut)`,
-  `.doubleTap(DoubleTapModifier)`, sided `.modifier` / `.doubleModifier`, `.globe`, or `.doubleGlobe`.
+  `.doubleTap(KeyModifier)`, sided `.modifier` / `.doubleModifier`, `.globe`, or `.doubleGlobe`.
 - `HotKeyCenter` — the Carbon `RegisterEventHotKey` layer, pausable.
 - `SystemShortcutTap` — captures confirmed overrides before application menu handling.
-- `DoubleTapModifier` / `DoubleTapDetector` — the double-tap recognizer.
+- `KeyModifier` / `DoubleTapDetector` — the double-tap recognizer.
 - `ModifierKey` / `ModifierKeyDetector` — reported sides, lone presses, taps and holds.
 - `ModifierTapMonitor` — the shared modifier-only tap.
 
@@ -164,15 +164,16 @@ where a bare ⇧ combo would shadow typing.
 
 ## Hyper and Meh
 
-Right Command and Right Option can each hold a chord: Hyper is ⌃⌥⌘ with or without ⇧, Meh is ⌃⌥⇧. The
-root keyboard helper does it below every event tap ([key-remap.md](key-remap.md)). The chord reaches
+Right Command, Right Option and Caps Lock can each hold any set of modifiers. One that includes ⌃⌥⌘,
+with or without ⇧, is Hyper; the rest, such as Meh's ⌃⌥⇧, have no name in the app. The root keyboard
+helper does it below every event tap ([key-remap.md](key-remap.md)). The chord reaches
 the system as real modifier keys, so Carbon matches existing combo hotkeys from Hyper+key with no extra
 registration, and the recorder captures it like any other chord.
 
-The choice persists as a `ModifierOverride` raw value in `AppSettings`; renaming a case is a migration,
-and an unknown one decodes to `.off`. **The two keys never hold the same role**
-(`ModifierOverride.sharesRole(with:)`): giving one the other's role hands the other what this one had,
-so Hyper always has one spelling and moving it across is one click.
+Each is a `Set<KeyModifier>` in `AppSettings`, stored as `HotKeySpelling` spells it
+(`ctrl+option+cmd`), and empty leaves the key alone. **Hyper has one spelling even when two keys hold
+it**: `AppSettings.hyperIncludesShift` answers for the first of Right Command, Right Option and Caps
+Lock, and another key's chord shows literally if it differs.
 
 ### ✦ is the notation, not a preference
 

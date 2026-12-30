@@ -117,32 +117,29 @@ final class KeyRemapManager: HealthCheckable {
 
     private var configuration: KeyRemapConfiguration {
         guard let settings else { return .off }
-        let overrides: [(HIDUsage, ModifierOverride)] = [
+        let overrides: [(HIDUsage, Set<KeyModifier>)] = [
             (.rightCommand, settings.rightCommandOverride), (.rightOption, settings.rightOptionOverride)
         ]
         return KeyRemapConfiguration(
             bindings: overrides.compactMap { usage, override in
-                Self.modifiers(of: override).map { .init(usage: usage.usage, modifiers: $0) }
+                Self.bits(of: override).map { .init(usage: usage.usage, modifiers: $0) }
             },
-            capsLockModifiers: Self.modifiers(of: settings.capsLockOverride),
+            capsLockModifiers: Self.bits(of: settings.capsLockOverride),
             emojiShortcutID: systemTap?.emojiFallbackID,
             // Read per tick, so flipping it in System Settings reaches the helper within a second.
             functionKeysAreStandard: UserDefaults.standard.bool(forKey: "com.apple.keyboard.fnState"))
     }
 
-    private static func modifiers(of override: ModifierOverride) -> UInt8? {
-        if let includesShift = override.hyperIncludesShift {
-            return KeyRemapConfiguration.hyperModifiers(includesShift: includesShift)
-        }
-        return override == .meh ? KeyRemapConfiguration.mehModifiers : nil
-    }
-
-    private static func modifiers(of override: CapsLockOverride) -> UInt8? {
-        switch override {
-        case .off: nil
-        case .control: KeyRemapConfiguration.ModifierBit.leftControl
-        case .option: KeyRemapConfiguration.ModifierBit.leftOption
-        case .command: KeyRemapConfiguration.ModifierBit.leftCommand
+    /// Nil for no modifiers, which leaves the key alone.
+    private static func bits(of modifiers: Set<KeyModifier>) -> UInt8? {
+        guard !modifiers.isEmpty else { return nil }
+        return modifiers.reduce(0) { bits, modifier in
+            switch modifier {
+            case .control: bits | KeyRemapConfiguration.ModifierBit.leftControl
+            case .option: bits | KeyRemapConfiguration.ModifierBit.leftOption
+            case .shift: bits | KeyRemapConfiguration.ModifierBit.leftShift
+            case .command: bits | KeyRemapConfiguration.ModifierBit.leftCommand
+            }
         }
     }
 

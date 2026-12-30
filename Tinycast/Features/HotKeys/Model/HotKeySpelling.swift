@@ -49,9 +49,22 @@ struct HotKeySpelling: Sendable {
             let modifier = String(spelled.dropFirst(Self.doubleTapPrefix.count))
             if modifier == "globe" { return .doubleGlobe }
             if let key = Self.modifierKey(named: modifier) { return key.doubleBinding }
-            return Self.doubleTapModifier(named: modifier).map(HotKeyBinding.doubleTap)
+            return Self.keyModifier(named: modifier).map(HotKeyBinding.doubleTap)
         }
         return shortcut(from: spelled).map(HotKeyBinding.combo)
+    }
+
+    // MARK: - Modifiers alone
+
+    /// What an overridden key holds: `ctrl+option+cmd`, or empty for nothing.
+    static func text(for modifiers: Set<KeyModifier>) -> String {
+        KeyModifier.allCases.filter(modifiers.contains).map(name(of:)).joined(separator: "+")
+    }
+
+    static func modifiers(from text: String) -> Set<KeyModifier>? {
+        let names = text.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+        let modifiers = names.compactMap(keyModifier(named:))
+        return modifiers.count == names.count ? Set(modifiers) : nil
     }
 
     // MARK: - Combos
@@ -159,7 +172,7 @@ struct HotKeySpelling: Sendable {
             }
     }
 
-    private static func name(of modifier: DoubleTapModifier) -> String {
+    private static func name(of modifier: KeyModifier) -> String {
         switch modifier {
         case .control: "ctrl"
         case .option: "option"
@@ -175,7 +188,7 @@ struct HotKeySpelling: Sendable {
 
     private static func modifierKey(named name: String) -> ModifierKey? {
         let parts = name.split(separator: " ")
-        guard parts.count == 2, let modifier = doubleTapModifier(named: String(parts[1])) else {
+        guard parts.count == 2, let modifier = keyModifier(named: String(parts[1])) else {
             return nil
         }
         return ModifierKey.allCases.first {
@@ -183,7 +196,7 @@ struct HotKeySpelling: Sendable {
         }
     }
 
-    private static func doubleTapModifier(named name: String) -> DoubleTapModifier? {
+    private static func keyModifier(named name: String) -> KeyModifier? {
         switch modifierMasks[name] {
         case controlKey: .control
         case optionKey: .option

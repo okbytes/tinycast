@@ -104,7 +104,7 @@ struct ShortcutRecorderPopover: View {
             from: flags, hyperChord: KeyShortcut.displayedHyperChord())
         guard held.isEmpty else { return State(caps: held, label: "Add a key") }
         return State(
-            caps: [DoubleTapModifier.option.glyph, "A"], label: "Type a shortcut", isExample: true)
+            caps: [KeyModifier.option.glyph, "A"], label: "Type a shortcut", isExample: true)
     }
 }
 

@@ -1,11 +1,10 @@
 # Key Remapping
 
 Key Overrides reassign the three keys on the built-in keyboard that are worth more than what they do:
-
-| Key | Choices |
-| --- | --- |
-| **Caps Lock** | Escape when tapped; Control, Option or Command when held, with H J K L as ← ↓ ↑ → |
-| **Right Command**, **Right Option** | Hyper with Shift (⌃⌥⇧⌘), Hyper (⌃⌥⌘) or Meh (⌃⌥⇧) |
+**Caps Lock**, **Right Command** and **Right Option**. Each has a switch for ⌃, ⌥, ⇧ and ⌘ and holds
+whichever are on, so ⌃⌥⇧⌘ makes one Hyper and ⌃⌥⇧ makes one Meh. With none on, the key is the one
+macOS knows. Caps Lock with any on is also Escape when tapped, and turns H J K L into ← ↓ ↑ → while
+held.
 
 Tinycast does it below every event tap, by taking the built-in keyboard over and retyping it through a
 virtual one, so an override keeps working where a `CGEventTap` goes blind: Secure Input, a stalled main
@@ -33,9 +32,9 @@ itself is not needed.
   for a second, ten seconds without a byte, or a write blocked for half a second drops the connection
   and with it the keyboard.
 - **The keyboard is held only while Tinycast holds a session.** The helper is configured over XPC, and
-  the session closing — a quit, a crash, a switch to another account, every override set to
-  Off — releases it. A
-  stale session closing after a newer one took over releases nothing (`HelperMailbox.closeSession`).
+  the session closing — a quit, a crash, a switch to another account, every override
+  turned off — releases it. A stale session closing after a newer one took over releases nothing
+  (`HelperMailbox.closeSession`).
 - **A stalled keyboard thread kills the helper.** `HelperWatchdog` exits once the thread has not
   ticked for two seconds while the keyboard is held — armed from before the device is opened until it
   is closed — because the kernel frees a seized device when its process dies, and launchd starts a
@@ -140,14 +139,14 @@ Caps Lock is a tap until something says otherwise, and nothing goes out while it
 - **Released within 250 ms with no other key pressed since**, it taps Escape. A letter that was already
   down when it was pressed can lift in between without spoiling the tap. It never lifts an Escape the
   user is physically holding.
-- **Held past 250 ms**, it presses its modifier, so Control-click and a held ⌘ work. `tapDeadline` is
+- **Held past 250 ms**, it presses its modifiers, so Control-click and a held ⌘ work. `tapDeadline` is
   when, and the worker's timer calls `settle` then; an input that arrives later than the deadline
   settles it first, so a late timer can't turn a hold into a tap.
-- **Another key ends the wait at once.** The modifier goes out in a report of its own before the key, so
+- **Another key ends the wait at once.** The modifiers go out in a report of their own before the key, so
   a fast ⌃C is never a bare c.
-- **H J K L are arrows**, by position. The modifier lifts first, so an arrow is bare; ⇧, ⌥, ⌘ and Globe
+- **H J K L are arrows**, by position. The modifiers lift first, so an arrow is bare; ⇧, ⌥, ⌘ and Globe
   held as well join it (⇧ selects, ⌥ moves by words). Any other key lifts the arrows and brings the
-  modifier back.
+  modifiers back.
 
 `sent` remembers what each key went out as, so a key lifts as what it was pressed as, whichever of the
 two is let go first. `releaseAll` forgets a pending tap instead of sending it: a restart must not type.

@@ -85,10 +85,6 @@ struct SettingsFileTest {
 
     // MARK: - Values
 
-    private enum Flavor: String, CaseIterable, SettingsFileRawValue {
-        case vanilla, mint
-    }
-
     private enum Keep: Int, CaseIterable, SettingsFileToken {
         case week = 7
         case forever = -1
@@ -119,9 +115,6 @@ struct SettingsFileTest {
         check("a value reads as a present optional", String?(settingsJSON: "x") == .some("x"))
         check("a wrong type is not an optional", String?(settingsJSON: 1) == nil)
         check("an optional writes null", (nil as String?).settingsJSON == .null)
-        check("a raw enum reads its raw value", Flavor(settingsJSON: "mint") == .mint)
-        check("a raw enum rejects an unknown one", Flavor(settingsJSON: "chocolate") == nil)
-        check("a raw enum writes its raw value", Flavor.vanilla.settingsJSON == "vanilla")
         check("a token enum reads a number", Keep(settingsJSON: 7) == .week)
         check("a token enum reads its word", Keep(settingsJSON: "forever") == .forever)
         check("a sentinel's raw number is not its spelling", Keep(settingsJSON: -1) == nil)

@@ -6,19 +6,6 @@ protocol SettingsFileValue: Equatable {
     var settingsJSON: SettingsFileJSON { get }
 }
 
-/// An enum the file spells as its raw value.
-protocol SettingsFileRawValue: SettingsFileValue, RawRepresentable
-where RawValue: SettingsFileValue {}
-
-extension SettingsFileRawValue {
-    init?(settingsJSON: SettingsFileJSON) {
-        guard let rawValue = RawValue(settingsJSON: settingsJSON) else { return nil }
-        self.init(rawValue: rawValue)
-    }
-
-    var settingsJSON: SettingsFileJSON { rawValue.settingsJSON }
-}
-
 /// An enum the file spells through its own table, so a sentinel reads as a word.
 protocol SettingsFileToken: SettingsFileValue, CaseIterable {
     /// Exhaustive by construction: a new case fails to build until it names its spelling.

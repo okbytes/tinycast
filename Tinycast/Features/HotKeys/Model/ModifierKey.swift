@@ -7,7 +7,7 @@ enum ModifierKey: String, CaseIterable, Codable, Sendable {
     case leftCommand, rightCommand
     case globe
 
-    var modifier: DoubleTapModifier? {
+    var modifier: KeyModifier? {
         switch self {
         case .leftControl, .rightControl: .control
         case .leftOption, .rightOption: .option

@@ -64,8 +64,19 @@ enum SettingsFileSchema {
     }
 }
 
-extension CapsLockOverride: SettingsFileRawValue {}
-extension ModifierOverride: SettingsFileRawValue {}
+/// The modifiers a key override holds, spelled as a shortcut's are; none is `null`.
+extension Set: SettingsFileValue where Element == KeyModifier {
+    init?(settingsJSON: SettingsFileJSON) {
+        guard let text = String?(settingsJSON: settingsJSON),
+            let modifiers = HotKeySpelling.modifiers(from: text ?? "")
+        else { return nil }
+        self = modifiers
+    }
+
+    var settingsJSON: SettingsFileJSON {
+        isEmpty ? .null : HotKeySpelling.text(for: self).settingsJSON
+    }
+}
 
 extension ClipboardRetention: SettingsFileToken {
     var settingsToken: SettingsFileJSON {

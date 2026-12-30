@@ -8,26 +8,28 @@ struct KeyOverridesSection: View {
     var body: some View {
         @Bindable var settings = settings
         Section {
-            Picker(selection: $settings.capsLockOverride) {
-                ForEach(CapsLockOverride.allCases) { Text($0.title).tag($0) }
+            LabeledContent {
+                ModifierToggles(key: "Caps Lock", modifiers: $settings.capsLockOverride)
             } label: {
                 SettingsRowTitle(.generalKeyOverrides, "Caps Lock")
-                Text("Tap for Escape. Hold with H J K L for ← ↓ ↑ →.")
+                if !settings.capsLockOverride.isEmpty {
+                    Text("Tap for Escape. Hold with H J K L for ← ↓ ↑ →.")
+                }
             }
-            Picker(selection: $settings.rightCommandOverride) {
-                ForEach(ModifierOverride.allCases) { Text($0.title).tag($0) }
+            LabeledContent {
+                ModifierToggles(key: "Right Command", modifiers: $settings.rightCommandOverride)
             } label: {
                 SettingsRowTitle(.generalKeyOverrides, "Right Command")
             }
-            Picker(selection: $settings.rightOptionOverride) {
-                ForEach(ModifierOverride.allCases) { Text($0.title).tag($0) }
+            LabeledContent {
+                ModifierToggles(key: "Right Option", modifiers: $settings.rightOptionOverride)
             } label: {
                 SettingsRowTitle(.generalKeyOverrides, "Right Option")
             }
-            if settings.rightCommandOverride != .off {
+            if !settings.rightCommandOverride.isEmpty {
                 TapConflictRow(keyName: "Right Command", action: core.hotKeys.tapAction(on: .rightCommand))
             }
-            if settings.rightOptionOverride != .off {
+            if !settings.rightOptionOverride.isEmpty {
                 TapConflictRow(keyName: "Right Option", action: core.hotKeys.tapAction(on: .rightOption))
             }
             KeyRemapStatusRow(status: core.keyRemap.status)
@@ -37,24 +39,29 @@ struct KeyOverridesSection: View {
     }
 }
 
-extension CapsLockOverride {
-    fileprivate var title: String {
-        switch self {
-        case .off: "Off"
-        case .control: "Escape + Control (⌃)"
-        case .option: "Escape + Option (⌥)"
-        case .command: "Escape + Command (⌘)"
-        }
-    }
-}
+/// The modifiers a key holds, one switch each; with none on, it is the key macOS knows.
+private struct ModifierToggles: View {
+    let key: String
+    @Binding var modifiers: Set<KeyModifier>
 
-extension ModifierOverride {
-    fileprivate var title: String {
-        switch self {
-        case .off: "Off"
-        case .hyperWithShift: "Hyper with Shift (⌃⌥⇧⌘)"
-        case .hyper: "Hyper (⌃⌥⌘)"
-        case .meh: "Meh (⌃⌥⇧)"
+    var body: some View {
+        HStack(spacing: Theme.Spacing.sm) {
+            ForEach(KeyModifier.allCases, id: \.self) { modifier in
+                Toggle(isOn: isHeld(modifier)) {
+                    Text(modifier.glyph).frame(width: Theme.Size.settingsRowIcon)
+                }
+                .help(modifier.rawValue.capitalized)
+                .accessibilityLabel("\(key) holds \(modifier.rawValue.capitalized)")
+            }
+        }
+        .toggleStyle(.button)
+    }
+
+    private func isHeld(_ modifier: KeyModifier) -> Binding<Bool> {
+        Binding {
+            modifiers.contains(modifier)
+        } set: { isOn in
+            if isOn { modifiers.insert(modifier) } else { modifiers.remove(modifier) }
         }
     }
 }

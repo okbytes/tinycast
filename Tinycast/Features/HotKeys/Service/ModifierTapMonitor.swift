@@ -179,8 +179,8 @@ final class ModifierTapMonitor: HealthCheckable {
         cancelPendingSingle()
     }
 
-    private static func modifiers(in flags: CGEventFlags) -> Set<DoubleTapModifier> {
-        var held: Set<DoubleTapModifier> = []
+    private static func modifiers(in flags: CGEventFlags) -> Set<KeyModifier> {
+        var held: Set<KeyModifier> = []
         if flags.contains(.maskControl) { held.insert(.control) }
         if flags.contains(.maskAlternate) { held.insert(.option) }
         if flags.contains(.maskShift) { held.insert(.shift) }

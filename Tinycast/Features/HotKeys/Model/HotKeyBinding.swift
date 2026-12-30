@@ -4,7 +4,7 @@ import Foundation
 enum HotKeyBinding: Hashable, Sendable, Codable {
     case combo(KeyShortcut)
     case systemOverride(KeyShortcut)
-    case doubleTap(DoubleTapModifier)
+    case doubleTap(KeyModifier)
     case modifier(ModifierKey)
     case doubleModifier(ModifierKey)
     case globe

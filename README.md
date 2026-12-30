@@ -36,8 +36,8 @@ source, and staying that way.
 - **System actions** — lock, sleep, restart, empty trash, toggle appearance, Bluetooth, hidden files,
   and more.
 - **Emoji picker** — a searchable emoji grid, one keystroke away.
-- **Key overrides** — Caps Lock as Escape on tap, a modifier on hold and H J K L arrows; Right Command and
-  Right Option as Hyper and Meh.
+- **Key overrides** — Caps Lock as Escape on tap, modifiers on hold and H J K L arrows; Right Command and
+  Right Option as Hyper, Meh or any other chord.
 - **One settings file** — settings, shortcuts and aliases live in `~/.config/tinycast/settings.json`; edit
   it, or import another Mac's.
 

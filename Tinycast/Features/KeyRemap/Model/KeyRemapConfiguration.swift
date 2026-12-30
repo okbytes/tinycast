@@ -29,14 +29,6 @@ struct KeyRemapConfiguration: Codable, Equatable, Sendable {
         static let leftCommand: UInt8 = 0x08
     }
 
-    /// ⌃⌥⌘, plus ⇧ when asked.
-    static func hyperModifiers(includesShift: Bool) -> UInt8 {
-        ModifierBit.leftControl | ModifierBit.leftOption | ModifierBit.leftCommand
-            | (includesShift ? ModifierBit.leftShift : 0)
-    }
-
-    static let mehModifiers = ModifierBit.leftControl | ModifierBit.leftOption | ModifierBit.leftShift
-
     func modifiers(for usage: UInt16) -> UInt8? {
         bindings.first { $0.usage == usage }?.modifiers
     }

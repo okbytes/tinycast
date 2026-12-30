@@ -9,17 +9,17 @@ struct DoubleTapDetector {
 
     enum Input: Sendable {
         /// Which of the four eligible modifiers are now held, and whether `fn` is down too.
-        case modifiers(Set<DoubleTapModifier>, hasOtherModifiers: Bool)
+        case modifiers(Set<KeyModifier>, hasOtherModifiers: Bool)
         /// A key press or mouse click, which turns the press in flight into a chord.
         case otherInput
     }
 
-    private var held: Set<DoubleTapModifier> = []
-    private var press: (modifier: DoubleTapModifier, startedAt: TimeInterval)?
-    private var pendingTap: (modifier: DoubleTapModifier, releasedAt: TimeInterval)?
+    private var held: Set<KeyModifier> = []
+    private var press: (modifier: KeyModifier, startedAt: TimeInterval)?
+    private var pendingTap: (modifier: KeyModifier, releasedAt: TimeInterval)?
 
     /// The modifier whose double-tap completed, fired on the second release, never the press.
-    mutating func handle(_ input: Input, at now: TimeInterval) -> DoubleTapModifier? {
+    mutating func handle(_ input: Input, at now: TimeInterval) -> KeyModifier? {
         switch input {
         case .otherInput:
             invalidate()
@@ -35,8 +35,8 @@ struct DoubleTapDetector {
     }
 
     private mutating func handle(
-        _ modifiers: Set<DoubleTapModifier>, hasOtherModifiers: Bool, at now: TimeInterval
-    ) -> DoubleTapModifier? {
+        _ modifiers: Set<KeyModifier>, hasOtherModifiers: Bool, at now: TimeInterval
+    ) -> KeyModifier? {
         let previous = held
         held = modifiers
 
@@ -55,7 +55,7 @@ struct DoubleTapDetector {
         return nil
     }
 
-    private mutating func completeTap(at now: TimeInterval) -> DoubleTapModifier? {
+    private mutating func completeTap(at now: TimeInterval) -> KeyModifier? {
         guard let press, now - press.startedAt <= Self.maxHold else {
             invalidate()
             return nil

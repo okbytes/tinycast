@@ -6,10 +6,10 @@ import Foundation
 @MainActor
 private struct Keyboard {
     var detector = DoubleTapDetector()
-    private(set) var fired: [DoubleTapModifier] = []
+    private(set) var fired: [KeyModifier] = []
 
     mutating func press(
-        _ modifiers: Set<DoubleTapModifier>, other: Bool = false, at time: TimeInterval
+        _ modifiers: Set<KeyModifier>, other: Bool = false, at time: TimeInterval
     ) {
         if let modifier = detector.handle(
             .modifiers(modifiers, hasOtherModifiers: other), at: time)
@@ -27,7 +27,7 @@ private struct Keyboard {
     }
 
     mutating func tap(
-        _ modifier: DoubleTapModifier, at time: TimeInterval, hold: TimeInterval = 0.05
+        _ modifier: KeyModifier, at time: TimeInterval, hold: TimeInterval = 0.05
     ) {
         press([modifier], at: time)
         release(at: time + hold)
@@ -49,7 +49,7 @@ struct DoubleTapDetectorTests {
         }
     }
 
-    static func expect(_ fired: [DoubleTapModifier], _ expected: [DoubleTapModifier], _ m: String) {
+    static func expect(_ fired: [KeyModifier], _ expected: [KeyModifier], _ m: String) {
         expect(fired == expected, "\(m) — fired \(fired.map(\.rawValue)), want \(expected.map(\.rawValue))")
     }
 
@@ -297,15 +297,15 @@ struct DoubleTapDetectorTests {
     }
 
     static func modifierGlyphs() {
-        expect(DoubleTapModifier.allCases.count == 4, "exactly four modifiers are eligible")
+        expect(KeyModifier.allCases.count == 4, "exactly four modifiers are eligible")
         expect(
-            Set(DoubleTapModifier.allCases.map(\.glyph)) == ["⌃", "⌥", "⇧", "⌘"],
+            Set(KeyModifier.allCases.map(\.glyph)) == ["⌃", "⌥", "⇧", "⌘"],
             "the glyphs are the four macOS modifier symbols")
         expect(
-            DoubleTapModifier.allCases.allSatisfy { $0.keycaps == [$0.glyph, $0.glyph] },
+            KeyModifier.allCases.allSatisfy { $0.keycaps == [$0.glyph, $0.glyph] },
             "a double-tap renders as its glyph twice")
         expect(
-            DoubleTapModifier.allCases.map(\.rawValue)
+            KeyModifier.allCases.map(\.rawValue)
                 == ["control", "option", "shift", "command"],
             "raw values are the persisted spelling and stay in canonical ⌃⌥⇧⌘ order")
     }
@@ -557,7 +557,7 @@ struct DoubleTapDetectorTests {
     // MARK: - Firing
 
     static func firing() {
-        for modifier in DoubleTapModifier.allCases {
+        for modifier in KeyModifier.allCases {
             var keyboard = Keyboard()
             keyboard.tap(modifier, at: 0)
             expect(keyboard.fired, [], "\(modifier.rawValue): one tap alone doesn't fire")

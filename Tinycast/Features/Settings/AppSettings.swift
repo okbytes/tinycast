@@ -42,34 +42,27 @@ final class AppSettings {
         didSet { defaults.set(showInMenuBar, forKey: Key.showInMenuBar.rawValue) }
     }
 
-    /// What each overridden key does; `KeyRemapManager` reacts via its observer.
-    var capsLockOverride: CapsLockOverride {
-        didSet { defaults.set(capsLockOverride.rawValue, forKey: Key.capsLockOverride.rawValue) }
+    /// The modifiers each overridden key holds; empty leaves the key as macOS has it.
+    var capsLockOverride: Set<KeyModifier> {
+        didSet { store(capsLockOverride, for: .capsLockOverride) }
     }
 
-    /// Taking the role the other key holds hands that key this one's, so Hyper is never on both.
-    var rightCommandOverride: ModifierOverride {
-        didSet {
-            defaults.set(
-                rightCommandOverride.rawValue, forKey: Key.rightCommandOverride.rawValue)
-            if rightCommandOverride.sharesRole(with: rightOptionOverride) {
-                rightOptionOverride = oldValue
-            }
-        }
+    var rightCommandOverride: Set<KeyModifier> {
+        didSet { store(rightCommandOverride, for: .rightCommandOverride) }
     }
 
-    var rightOptionOverride: ModifierOverride {
-        didSet {
-            defaults.set(rightOptionOverride.rawValue, forKey: Key.rightOptionOverride.rawValue)
-            if rightOptionOverride.sharesRole(with: rightCommandOverride) {
-                rightCommandOverride = oldValue
-            }
-        }
+    var rightOptionOverride: Set<KeyModifier> {
+        didSet { store(rightOptionOverride, for: .rightOptionOverride) }
     }
 
-    /// The modifiers the Hyper key holds, `nil` while no key is Hyper.
+    private func store(_ override: Set<KeyModifier>, for key: Key) {
+        defaults.set(HotKeySpelling.text(for: override), forKey: key.rawValue)
+    }
+
+    /// Whether the first key to hold ⌃⌥⌘, which is Hyper, holds ⇧ too; nil while none does.
     var hyperIncludesShift: Bool? {
-        rightCommandOverride.hyperIncludesShift ?? rightOptionOverride.hyperIncludesShift
+        [rightCommandOverride, rightOptionOverride, capsLockOverride]
+            .first { $0.isSuperset(of: [.control, .option, .command]) }?.contains(.shift)
     }
 
     /// Off means fully off: no launcher entries, and a still-registered shortcut moves nothing.
@@ -120,13 +113,13 @@ final class AppSettings {
             || defaults.bool(forKey: Key.showInMenuBar.rawValue)
         capsLockOverride =
             defaults.string(forKey: Key.capsLockOverride.rawValue)
-            .flatMap(CapsLockOverride.init) ?? .off
+            .flatMap(HotKeySpelling.modifiers(from:)) ?? []
         rightCommandOverride =
             defaults.string(forKey: Key.rightCommandOverride.rawValue)
-            .flatMap(ModifierOverride.init) ?? .off
+            .flatMap(HotKeySpelling.modifiers(from:)) ?? []
         rightOptionOverride =
             defaults.string(forKey: Key.rightOptionOverride.rawValue)
-            .flatMap(ModifierOverride.init) ?? .off
+            .flatMap(HotKeySpelling.modifiers(from:)) ?? []
         // Unset seeds the defaults; a stored empty array is a deliberately cleared list.
         searchScopes =
             defaults.stringArray(forKey: Key.searchScopes.rawValue) ?? SearchScopes.defaults

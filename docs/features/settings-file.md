@@ -33,7 +33,7 @@ Import…**, is how settings move between Macs. The machinery lives in `Features
 | --- | --- |
 | `Settings/Model/SettingsFileKey.swift` | Every key, in file order; the raw value is its `section.name` path |
 | `Settings/Model/SettingsFileJSON.swift` | An ordered JSON tree, so records print in a readable key order |
-| `Settings/Model/SettingsFileValue.swift` | Value conversions; `SettingsFileRawValue` and `SettingsFileToken` for enums |
+| `Settings/Model/SettingsFileValue.swift` | Value conversions; `SettingsFileToken` for enums |
 | `Settings/Model/SettingsFileBinding.swift` | One key bound to wherever its value lives |
 | `Settings/Model/SettingsFileFormat.swift` | The printer and the parser |
 | `Settings/Model/SettingsFileIssue.swift` | Every problem the file can have, and the HUD's line for them |
@@ -85,9 +85,9 @@ because the app rewrites the file.
 ```json
 {
   "keyOverrides": {
-    "capsLock": "control",
-    "rightCommand": "hyperWithShift",
-    "rightOption": "meh"
+    "capsLock": "ctrl",
+    "rightCommand": "ctrl+option+shift+cmd",
+    "rightOption": "ctrl+option+shift"
   },
   "general": {
     "launcherShortcut": "cmd+space",
@@ -104,14 +104,13 @@ because the app rewrites the file.
 }
 ```
 
-An enum is its raw value, an unset optional is `null`, and a number with a unit names it in the key.
+An unset optional is `null`, and a number with a unit names it in the key.
 Where a number has a special case, the case is a word:
 
 | Key | Values |
 | --- | --- |
 | `clipboard.retentionDays` | 1, 7, 30, 90, 180, 365, `"forever"` |
-| `keyOverrides.capsLock` | `"off"`, `"control"`, `"option"`, `"command"` |
-| `keyOverrides.rightCommand`, `rightOption` | `"off"`, `"hyperWithShift"`, `"hyper"`, `"meh"` |
+| `keyOverrides.capsLock`, `rightCommand`, `rightOption` | modifiers spelled as a chord's, or `null` for none |
 | `windowManagement.centerWidthPercent` | 20 to 100 |
 
 ## Shortcut chords
@@ -159,8 +158,8 @@ Launcher is `general.launcherShortcut`.
 1. Add the property to its store as usual, with its `AppSettingsKey` and its `SettingsFileCoverage`
    entry.
 2. Add a `SettingsFileKey` case in pane order, its raw value the `section.name` path.
-3. Bind it in `SettingsFileSchema`; an enum conforms to `SettingsFileRawValue`, or to
-   `SettingsFileToken` when its file spelling differs from its raw value.
+3. Bind it in `SettingsFileSchema`; an enum conforms to `SettingsFileToken`, which names each
+   case's spelling.
 4. Run its side effect from a `track` sink in `AppCore`.
 
 Content and machine state get no key.
