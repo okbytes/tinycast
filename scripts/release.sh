@@ -147,6 +147,11 @@ load_notary_auth() {
 }
 
 latest="$(gh release view --repo "$REPO" --json tagName -q .tagName 2>/dev/null || echo none)"
+released="$(gh api "repos/$REPO/commits/$latest" -q .sha 2>/dev/null || true)"
+if [ "$released" = "$(git rev-parse HEAD)" ] && [ -z "$(git status --porcelain)" ]; then
+    echo "✓ Nothing to release: $latest is already this commit ($(git rev-parse --short HEAD))"
+    exit 0
+fi
 if [ $# -gt 0 ]; then
     VERSION="$1"
 elif [[ "$latest" =~ ^v([0-9]+)\.([0-9]+)\.[0-9]+$ ]]; then

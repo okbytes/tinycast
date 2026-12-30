@@ -49,7 +49,8 @@ releases. A build signed some other way loses Hyper and asks for both grants aga
 ```
 
 With no version, `release.sh` bumps the latest GitHub release's minor (v0.18.0 → 0.19.0), and
-stops if it can't read one. It refuses a dirty tree or a version already tagged, signs Release
+stops if it can't read one. If the latest release is already this commit, it says so and does
+nothing, even with a version named. It refuses a dirty tree or a version already tagged, signs Release
 with Developer ID, runs `verify-signature.sh`, notarizes the zipped app with the App Store Connect
 API key and staples the ticket, so the published zip opens offline. It then pushes the tag and attaches the zip to a GitHub
 release on this private repo, with the commits since the last release as notes. The version it
