@@ -2,15 +2,23 @@ import SwiftUI
 
 /// Which of a pane's items its lists show.
 enum LauncherItemFilter: String, CaseIterable, Identifiable {
-    case all, inLauncher, customized
+    case all, checked, customized
 
     var id: Self { self }
 
     var title: String {
         switch self {
         case .all: "All"
-        case .inLauncher: "Shown in Launcher"
+        case .checked: "Checked"
         case .customized: "Alias or Hotkey"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .all: "line.3.horizontal.decrease"
+        case .checked: "checkmark.square"
+        case .customized: "command"
         }
     }
 }
@@ -84,11 +92,14 @@ struct LauncherItemsPane<Content: View>: View {
     private var bar: some View {
         HStack(spacing: Theme.Spacing.md) {
             SettingsFilterField(prompt: prompt, query: $query)
-            Picker("Show", selection: $filter) {
-                ForEach(LauncherItemFilter.allCases) { Text($0.title).tag($0) }
+            Picker("Filter", selection: $filter) {
+                ForEach(LauncherItemFilter.allCases) { option in
+                    Label(option.title, systemImage: option.systemImage).tag(option)
+                }
             }
             .labelsHidden()
             .fixedSize()
+            .help("Filter list")
         }
         .padding(.horizontal, Theme.Size.settingsFormInset)
         .padding(.vertical, Theme.Spacing.md)
@@ -117,7 +128,7 @@ struct LauncherItemsPane<Content: View>: View {
     private func meets(_ filter: LauncherItemFilter, _ entry: AppEntry) -> Bool {
         switch filter {
         case .all: true
-        case .inLauncher: visibility.isItemVisible(entry)
+        case .checked: visibility.isItemVisible(entry)
         case .customized:
             aliases.alias(for: entry.preferenceKey) != nil
                 || entry.hotKeyAction.flatMap(hotKeys.binding(for:)) != nil

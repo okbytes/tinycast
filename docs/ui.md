@@ -512,10 +512,10 @@ system-drawn and a pane reads exactly as macOS System Settings does.
 - **A pane of launcher items has one search and one filter, over every list in it** (`LauncherItemsPane`).
   They sit in a `.safeAreaBar(edge: .top)`, so they stay put and the `Form` blurs out under them.
   Typing hides the pane's own controls and its empty lists, so matches start at the top; the filter
-  (All, Shown in Launcher, Alias or Hotkey) is remembered per pane, and the search is not. **What
-  matches is worked out when the query, the filter or the items change, never when a row does**:
-  unticking a row under Shown in Launcher, or clearing the alias you are editing, must not pull the
-  row out from under the pointer.
+  (All, Checked, Alias or Hotkey — named for what is visible in the rows) is remembered per pane,
+  and the search is not. **What matches is worked out when the query, the filter or the items
+  change, never when a row does**: unticking a row under Checked, or clearing the alias you are
+  editing, must not pull the row out from under the pointer.
 - **The sidebar's field is the system's, not `SettingsFilterField`.** That one is drawn, because a
   window takes only one toolbar search; the sidebar's is `.searchable`, which AppKit seats as a split-item
   accessory with a soft scroll edge — the list blurs out under it, as in System Settings.
@@ -536,13 +536,14 @@ system-drawn and a pane reads exactly as macOS System Settings does.
   off and builds them again when one scrolls on, about 7 ms and 4 ms on macOS 27. A fast scrollbar
   drag replaces a screenful of rows per update, so the list froze for 100–400 ms at a time.
   The Applications and folder-command lists therefore use `LauncherItemsTable`, an `NSTableView`
-  filling one Form row; the shorter launcher-item lists use native Form rows. The table keeps a
-  screenful of cells and hands each a new entry, and each cell hosts the
-  SwiftUI `LauncherItemRow`, so a reused row's controls update in place. A hosted row inherits nothing
-  from the pane, so the table injects the stores the row reads, and moves Tab on to the next row's
-  alias field itself; rows are a fixed 45 pt to match the native Form rows. A negative `.padding`
-  doesn't move an AppKit view, so the table hangs 10 pt into the Form row's padding at both ends,
-  matching native row origins without adding space after the last row.
+  filling one Form row; the shorter launcher-item lists use native Form rows. Each reused cell is
+  native AppKit with manual frame layout (no per-row `NSHostingView` or Auto Layout constraints),
+  mounting an `NSTextView` only while an alias is actively edited and observing the stores once at
+  the coordinator level, so fast scrolling stays within the 120 Hz frame budget whether filtered or
+  unfiltered. The coordinator also moves Tab and Shift-Tab between alias fields and tracks the
+  active recorder's bounds; rows are a fixed 45 pt to match the native Form rows. A negative
+  `.padding` doesn't move an AppKit view, so the table hangs 10 pt into the Form row's padding at
+  both ends, matching native row origins without adding space after the last row.
   `SettingsListMetrics` keeps row icons at one size, and `SettingsScopeRow` renders folder and
   application scope icons consistently across pages.
   A long list whose rows hold no AppKit control can stay a `LazyVStack`.
@@ -560,8 +561,9 @@ shortcut"), live held keys with their reported side, a pending second modifier t
 - **An ancestor draws it.** The open recorder publishes its bounds via `ShortcutRecorderAnchorKey`;
   `.shortcutRecorderPopoverHost()` sits on `SettingsDetailView` — one host above every pane's
   `Form`, and on `OnboardingView`. An overlay on the row would be clipped by the scroll view. A
-  recorder in a `LauncherItemsTable` cell sits in its own hosting view, where the preference stops,
-  so the cell reports the recorder's frame and `LauncherItemsSection` republishes it as the anchor.
+  recorder in a `LauncherItemsTable` cell is native AppKit outside SwiftUI's preference tree, so
+  the coordinator reports the recording well's frame and `LauncherItemsSection` republishes it as
+  the anchor.
 - **`shortcutPopover.width` is load-bearing.** The callout centres on the recorder only while it
   fits either side of it; wider than that and the clamp kicks in and skews the caret.
   `Tests/callout-test.swift` pins this.

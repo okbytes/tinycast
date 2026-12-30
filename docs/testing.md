@@ -428,8 +428,8 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
 - Every pane renders and the sidebar switches without flicker
 - A feature switch takes effect in the launcher immediately; every setting survives relaunch
 - In Applications, System Actions and Commands: one search covers every list in the pane, the filter
-  is as it was left after a relaunch, and unticking a row under **Shown in Launcher** leaves it in
-  place until the filter or search changes
+  is as it was left after a relaunch, and unticking a row under **Checked** leaves it in place until
+  the filter or search changes
 - A change in Settings shows up in settings.json, and an edit there shows up in Settings
 - Import another settings.json: the dialog asks first, the settings change, and
   `settings.previous.json` holds the ones before. A JSON file that isn't Tinycast's is refused
