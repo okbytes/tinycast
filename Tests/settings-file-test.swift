@@ -44,9 +44,9 @@ struct SettingsFileTest {
         }
         check("each section's keys are declared together", reopened.isEmpty)
         check(
-            "Key Overrides leads, so a hyper chord below it reads; the rest follow the sidebar",
+            "sections follow the Settings sidebar",
             SettingsFileKey.sections == [
-                "keyOverrides", "general", "search", "applications", "systemActions", "commands",
+                "general", "search", "keyOverrides", "applications", "systemActions", "commands",
                 "windowManagement", "clipboard", "emoji"
             ])
 

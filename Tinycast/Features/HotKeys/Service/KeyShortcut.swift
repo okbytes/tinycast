@@ -22,14 +22,8 @@ struct KeyShortcut: Hashable, Sendable {
         self.init(carbonKeyCode: keyCode, carbonModifiers: Self.carbonModifiers(from: flags))
     }
 
-    /// The chord ✦ stands for, nil without a Hyper key; a closure, so a toggle re-renders keycaps.
-    @MainActor static var displayedHyperChord: () -> NSEvent.ModifierFlags? = { nil }
-
     /// One string per keycap in canonical order (🌐⌃⌥⇧⌘), with the key glyph last.
-    @MainActor var keycaps: [String] {
-        Self.collapsedModifierSymbols(from: modifierFlags, hyperChord: Self.displayedHyperChord())
-            + [keyGlyph]
-    }
+    @MainActor var keycaps: [String] { Self.modifierSymbols(from: modifierFlags) + [keyGlyph] }
 
     var modifierFlags: NSEvent.ModifierFlags { Self.modifierFlags(from: carbonModifiers) }
 
@@ -55,9 +49,6 @@ struct KeyShortcut: Hashable, Sendable {
 
     // MARK: - The Hyper chord
 
-    /// The single glyph Hyper shortcuts collapse to.
-    private static let hyperGlyph = "✦"
-
     /// ⌃⌥⌘, plus ⇧ for Hyper with Shift — the one place the chord is spelled out.
     static func hyperChord(includesShift: Bool) -> NSEvent.ModifierFlags {
         includesShift ? [.control, .option, .shift, .command] : [.control, .option, .command]
@@ -71,16 +62,6 @@ struct KeyShortcut: Hashable, Sendable {
             modifierFlags.subtracting(stale).union(Self.hyperChord(includesShift: includesShift))
         return KeyShortcut(
             carbonKeyCode: carbonKeyCode, carbonModifiers: Self.carbonModifiers(from: retargeted))
-    }
-
-    /// `modifierSymbols` with the Hyper chord collapsed to "✦", when one is configured at all.
-    static func collapsedModifierSymbols(
-        from flags: NSEvent.ModifierFlags, hyperChord: NSEvent.ModifierFlags?
-    ) -> [String] {
-        guard let hyperChord, flags.isSuperset(of: hyperChord) else {
-            return modifierSymbols(from: flags)
-        }
-        return [hyperGlyph] + modifierSymbols(from: flags.subtracting(hyperChord))
     }
 
     /// Modifier symbols in fixed 🌐⌃⌥⇧⌘ order.

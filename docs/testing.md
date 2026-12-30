@@ -372,7 +372,7 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
 - Recording captures a shortcut, and the old binding does not fire while recording
 - A conflicting binding is rejected and names its current owner
 - A double-tap binding fires
-- **Key overrides, on the built-in keyboard.** Right Command + a letter fires a ✦ shortcut. Caps Lock:
+- **Key overrides, on the built-in keyboard.** Right Command + a letter fires a shortcut recorded with it. Caps Lock:
   a tap is Escape; held, H J K L move the caret and repeat, ⇧ selects and ⌥ moves by words; with
   Control, ⌃C typed fast in Terminal interrupts and never types a c; the light never comes on. All of
   it again with a password field focused, which is where an event tap would go blind

@@ -39,9 +39,8 @@ Carbon's dispatcher enters through an explicit `@MainActor` callback. The press 
 - **The modifier-only detectors stay Foundation-only and pure** for `hotkey-test`, with the clock
   injected as a parameter. `Service/ModifierTapMonitor.swift` is listen-only, installs *only* while a modifier-only
   shortcut is bound, and never prompts for Accessibility.
-- **`KeyShortcut.hyperChord(includesShift:)` is the only spelling of the Hyper chord**, read by both the
-  ✦ collapse and the re-point below. `KeyRemapConfiguration` states the same chord as HID modifier
-  bits for the keyboard helper, which no display path wants.
+- **`KeyShortcut.hyperChord(includesShift:)` is the only spelling of the Hyper chord**, read by the
+  re-point below.
 
 ## Persistence
 
@@ -171,30 +170,20 @@ the system as real modifier keys, so Carbon matches existing combo hotkeys from 
 registration, and the recorder captures it like any other chord.
 
 Each is a `Set<KeyModifier>` in `AppSettings`, stored as `HotKeySpelling` spells it
-(`ctrl+option+cmd`), and empty leaves the key alone. **Hyper has one spelling even when two keys hold
-it**: `AppSettings.hyperIncludesShift` answers for the first of Right Command, Right Option and Caps
-Lock, and another key's chord shows literally if it differs.
-
-### ✦ is the notation, not a preference
-
-Any combo whose modifiers are a superset of the chord renders with the Hyper set replaced by a single
-**✦** keycap — `✦G`, or `✦⇧G` when a modifier survives the subtraction. It is unconditional: there is
-no toggle, because collapsing the chord is what the feature *is*. The one condition is that a key holds
-Hyper at all — `AppCore` hands `KeyShortcut.displayedHyperChord` a `nil` chord otherwise, and a
-literal ⌃⌥⌘G renders as itself. That hook is a **closure rather than a value** so reading it inside a
-view body registers the `AppSettings` dependency, and every keycap re-renders the moment it changes.
+(`ctrl+option+cmd`), and empty leaves the key alone. A shortcut always shows and spells its own
+modifiers, whichever key they came from.
 
 ### Changing Hyper re-points what is already recorded
 
-A `KeyShortcut` stores absolute Carbon modifiers, captured from the chord as it arrived, so a chord
-recorded under Hyper is stale under Hyper with Shift: it would stop collapsing to ✦ *and* stop firing,
-because Carbon is registered for ⌃⌥⌘ while the helper has started sending ⌃⌥⇧⌘. So changing one for
-the other re-points ordinary combos — `HotKeyManager.retargetHyperBindings`, driven by the same
-`AppCore.track` observation the feature switches use, swapping the stale chord for the current one
-through `setBinding` so persistence and re-registration stay on one path. A re-point that would land on
-a chord another action already holds is skipped rather than clobbering it; that row keeps its literal
-keycaps. `retargetingHyper` is idempotent, which is what makes an import that sets the same Hyper a
-no-op rather than a corruption. Nothing is re-pointed while no key holds Hyper.
+A `KeyShortcut` stores the modifiers it was recorded with, so a shortcut recorded while a key held ⌃⌥⌘
+stops firing from that key once it holds ⌃⌥⇧⌘. So turning ⇧ on or off for a ⌃⌥⌘ key re-points ordinary
+combos — `HotKeyManager.retargetHyperBindings`, driven by the same `AppCore.track` observation the
+feature switches use, swapping the stale chord for the current one through `setBinding` so persistence
+and re-registration stay on one path. `AppSettings.hyperIncludesShift` answers for the first of Right
+Command, Right Option and Caps Lock to hold ⌃⌥⌘. A re-point that would land on a chord another action
+already holds is skipped rather than clobbering it. `retargetingHyper` is idempotent, which is what makes
+an import that sets the same Hyper a no-op rather than a corruption. Nothing is re-pointed while no key
+holds Hyper.
 
 ## Recorder
 

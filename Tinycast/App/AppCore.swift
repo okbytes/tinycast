@@ -187,9 +187,6 @@ final class AppCore {
                 default: return true
                 }
             }
-            KeyShortcut.displayedHyperChord = { [settings] in
-                settings.hyperIncludesShift.map(KeyShortcut.hyperChord(includesShift:))
-            }
             SystemActionRunner.onAsyncFailure = { [weak self] id, failure in
                 self?.systemActionCoordinator.presentSystemActionFailure(id: id, failure: failure)
             }

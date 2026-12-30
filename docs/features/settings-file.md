@@ -77,21 +77,20 @@ can change a setting while no pane is open.
 
 ## The format
 
-`keyOverrides` comes first, so a `hyper+…` chord further down reads against the Hyper key the same file
-sets. The other sections follow the Settings sidebar and keys the rows of each pane. The app writes strict JSON with two
+Sections follow the Settings sidebar, and keys the rows of each pane. The app writes strict JSON with two
 spaces of indent, every list item on its own line and a trailing newline; comments are not allowed,
 because the app rewrites the file.
 
 ```json
 {
+  "general": {
+    "launcherShortcut": "cmd+space",
+    "showInMenuBar": true
+  },
   "keyOverrides": {
     "capsLock": "ctrl",
     "rightCommand": "ctrl+option+shift+cmd",
     "rightOption": "ctrl+option+shift"
-  },
-  "general": {
-    "launcherShortcut": "cmd+space",
-    "showInMenuBar": true
   },
   "clipboard": {
     "enabled": true,
@@ -116,8 +115,7 @@ Where a number has a special case, the case is a word:
 ## Shortcut chords
 
 `[fn+][ctrl+][option+][shift+][cmd+]key`, written in that order and read in any; `control`, `opt`,
-`alt` and `command` also read. While a key holds Hyper, its chord is written `hyper+key`, as the app
-shows ✦. The key is the lowercase character this Mac's keyboard types, or a name: `space`, `return`,
+`alt` and `command` also read. The key is the lowercase character this Mac's keyboard types, or a name: `space`, `return`,
 `enter`, `tab`, `delete`, `forward-delete`, `escape`, `left`, `right`, `up`, `down`, `home`, `end`,
 `page-up`, `page-down`, `help`, `f1`–`f20`, `keypad-0`…; any other key is `key-<code>`. `cmd++` is the
 plus key. Keyless bindings are `left|right ctrl|option|shift|cmd`, their `double-tap` forms,

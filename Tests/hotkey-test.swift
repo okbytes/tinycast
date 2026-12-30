@@ -83,11 +83,9 @@ struct DoubleTapDetectorTests {
         kVK_ANSI_K: "k", kVK_ANSI_1: "1", kVK_ANSI_Keypad1: "1", kVK_ANSI_Slash: "/",
         kVK_ANSI_Equal: "="
     ]
-    private static let hyperModifiers = controlKey | optionKey | shiftKey | cmdKey
 
     static func spelling() {
-        let plain = HotKeySpelling(characters: usKeys, hyperModifiers: nil)
-        let hyper = HotKeySpelling(characters: usKeys, hyperModifiers: hyperModifiers)
+        let plain = HotKeySpelling(characters: usKeys)
         func combo(_ keyCode: Int, _ modifiers: Int) -> HotKeyBinding {
             .combo(KeyShortcut(carbonKeyCode: keyCode, carbonModifiers: modifiers))
         }
@@ -112,8 +110,8 @@ struct DoubleTapDetectorTests {
         roundTrips(.doubleTap(.control), as: "double-tap ctrl", plain)
         roundTrips(.globe, as: "globe", plain)
         roundTrips(.doubleGlobe, as: "double-tap globe", plain)
-        roundTrips(combo(kVK_ANSI_K, hyperModifiers), as: "hyper+k", hyper)
-        roundTrips(combo(kVK_ANSI_K, controlKey | optionKey | cmdKey), as: "ctrl+option+cmd+k", hyper)
+        roundTrips(
+            combo(kVK_ANSI_K, controlKey | optionKey | shiftKey | cmdKey), as: "ctrl+option+shift+cmd+k", plain)
 
         expect(
             plain.binding(from: " Command+Shift+K ") == combo(kVK_ANSI_K, shiftKey | cmdKey),
@@ -123,12 +121,8 @@ struct DoubleTapDetectorTests {
         expect(
             plain.binding(from: "double-tap command") == .doubleTap(.command),
             "a double-tap reads its modifier's alias")
-        expect(
-            plain.text(for: combo(kVK_ANSI_K, hyperModifiers)) == "ctrl+option+shift+cmd+k",
-            "without a Hyper key the chord is spelled out")
-        expect(plain.binding(from: "hyper+k") == nil, "without a Hyper key, hyper means nothing")
 
-        let plusKey = HotKeySpelling(characters: [kVK_ANSI_Equal: "+"], hyperModifiers: nil)
+        let plusKey = HotKeySpelling(characters: [kVK_ANSI_Equal: "+"])
         expect(
             plusKey.binding(from: "cmd++") == combo(kVK_ANSI_Equal, cmdKey),
             "a layout's plus key is spelled after the separator")
@@ -211,7 +205,7 @@ struct DoubleTapDetectorTests {
     }
 
     static func sidedModifiers() {
-        let spelling = HotKeySpelling(characters: usKeys, hyperModifiers: nil)
+        let spelling = HotKeySpelling(characters: usKeys)
         let physicalMasks: [(UInt64, ModifierKey)] = [
             (0x1, .leftControl), (0x2000, .rightControl),
             (0x20, .leftOption), (0x40, .rightOption),
@@ -370,12 +364,6 @@ struct DoubleTapDetectorTests {
             carbonKeyCode: kVK_ANSI_G, carbonModifiers: KeyShortcut.carbonModifiers(from: flags))
     }
 
-    private static func caps(_ flags: NSEvent.ModifierFlags, includesShift: Bool?) -> [String] {
-        KeyShortcut.collapsedModifierSymbols(
-            from: flags,
-            hyperChord: includesShift.map { KeyShortcut.hyperChord(includesShift: $0) })
-    }
-
     static func hyperChord() {
         expect(
             KeyShortcut.hyperChord(includesShift: false) == [.control, .option, .command],
@@ -384,29 +372,10 @@ struct DoubleTapDetectorTests {
             KeyShortcut.hyperChord(includesShift: true) == [.control, .option, .shift, .command],
             "Include Shift adds ⇧ and nothing else")
 
-        for includesShift in [false, true] {
-            let chord = KeyShortcut.hyperChord(includesShift: includesShift)
-            expect(
-                caps(chord, includesShift: includesShift) == ["✦"],
-                "the chord itself collapses to a lone ✦ (shift \(includesShift))")
-            expect(
-                caps(chord.union(.capsLock), includesShift: includesShift) == ["✦"],
-                "a stray non-shortcut flag doesn't defeat the collapse (shift \(includesShift))")
-            expect(
-                caps(chord, includesShift: nil) == KeyShortcut.modifierSymbols(from: chord),
-                "with no Hyper key configured the chord renders literally (shift \(includesShift))")
-        }
-
-        // ⌃⌥⌘ is a subset of ⌃⌥⇧⌘, so only the shift-off chord can collapse under the wider set.
         expect(
-            caps([.control, .option, .command], includesShift: true) == ["⌃", "⌥", "⌘"],
-            "the narrower chord doesn't collapse while Include Shift is on")
-        expect(
-            caps([.control, .option, .shift, .command], includesShift: false) == ["✦", "⇧"],
-            "an extra modifier trails ✦ in canonical order")
-        expect(
-            caps([.command, .shift], includesShift: false) == ["⇧", "⌘"],
-            "an ordinary combo is untouched, and stays in ⌃⌥⇧⌘ order rather than press order")
+            KeyShortcut.modifierSymbols(from: [.command, .shift, .option, .control, .capsLock])
+                == ["⌃", "⌥", "⇧", "⌘"],
+            "every modifier shows as itself, in ⌃⌥⇧⌘ order, without stray flags")
 
         expect(
             KeyShortcut(
@@ -479,11 +448,8 @@ struct DoubleTapDetectorTests {
     }
 
     static func hyperModifierIsolation() {
-        let previousChord = KeyShortcut.displayedHyperChord
-        defer { KeyShortcut.displayedHyperChord = previousChord }
         for includesShift in [false, true] {
             let chord = KeyShortcut.hyperChord(includesShift: includesShift)
-            KeyShortcut.displayedHyperChord = { chord }
             // Hyper adds left device bits; a remapped right key may retain its own bit too.
             let leftBits: UInt64 = includesShift ? 0x2B : 0x29
             let residues: [(ModifierKey, UInt64)] = [(.rightOption, 0x40), (.rightCommand, 0x10)]
@@ -496,7 +462,9 @@ struct DoubleTapDetectorTests {
                 expect(recorded == combo(chord), "\(context): recording discards all device bits")
                 if let recorded {
                     let binding = HotKeyBinding.combo(recorded)
-                    expect(binding.recorderKeycaps == ["✦", "G"], "\(context): Hyper keeps its glyph")
+                    expect(
+                        binding.recorderKeycaps == KeyShortcut.modifierSymbols(from: chord) + ["G"],
+                        "\(context): Hyper shows its modifiers")
                     expect(binding.recorderPrefix == nil, "\(context): Hyper has no L/R prefix")
                 }
 

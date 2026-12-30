@@ -100,8 +100,7 @@ struct ShortcutRecorderPopover: View {
         let flags =
             capture.heldGlobe
             ? capture.heldModifiers.union(.function) : capture.heldModifiers
-        let held = KeyShortcut.collapsedModifierSymbols(
-            from: flags, hyperChord: KeyShortcut.displayedHyperChord())
+        let held = KeyShortcut.modifierSymbols(from: flags)
         guard held.isEmpty else { return State(caps: held, label: "Add a key") }
         return State(
             caps: [KeyModifier.option.glyph, "A"], label: "Type a shortcut", isExample: true)
