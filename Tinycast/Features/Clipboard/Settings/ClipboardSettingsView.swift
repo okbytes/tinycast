@@ -52,6 +52,7 @@ struct ClipboardSettingsView: View {
         }
         .formStyle(.grouped)
         .settingsScrollTarget(.clipboard)
+        .releasesFocusOnOutsideClick()
         .confirmationDialog(
             "Clear clipboard history?",
             isPresented: $confirmingClear,

@@ -25,6 +25,7 @@ struct WindowManagementSettingsView: View {
         }
         .formStyle(.grouped)
         .settingsScrollTarget(.windowManagement)
+        .releasesFocusOnOutsideClick()
     }
 
     /// One section per catalog group.

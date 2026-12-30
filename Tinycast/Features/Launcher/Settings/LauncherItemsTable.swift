@@ -88,17 +88,8 @@ struct LauncherItemsTable: NSViewRepresentable {
 
         fileprivate func dismantle() {
             isDismantled = true
-            scrollObserver = nil
-            frameObserver = nil
             commitActiveAliasIfNeeded()
-            if let cell = recordingCell, let list {
-                cell.clearActiveRecorder(in: list.hotKeys)
-                if let action = recordingActionForTable, list.hotKeys.recordingAction == action {
-                    list.hotKeys.recordingAction = nil
-                }
-            }
-            recordingCell = nil
-            recordingActionForTable = nil
+            cancelOwnedRecording()
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
@@ -115,15 +106,8 @@ struct LauncherItemsTable: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, didRemove rowView: NSTableRowView, forRow row: Int) {
             guard let cell = rowView.view(atColumn: 0) as? LauncherItemCellView else { return }
             cell.commitEditingIfFocused()
-            guard cell === recordingCell, let list else { return }
-            cell.clearActiveRecorder(in: list.hotKeys)
-            recordingCell = nil
-            if let action = recordingActionForTable, list.hotKeys.recordingAction == action {
-                list.hotKeys.recordingAction = nil
-            }
-            recordingActionForTable = nil
-            stopRecorderTracking()
-            publish(nil)
+            guard cell === recordingCell else { return }
+            cancelOwnedRecording()
         }
 
         func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
@@ -136,9 +120,54 @@ struct LauncherItemsTable: NSViewRepresentable {
             list?.visibility.setItemVisible(visible, for: entry)
         }
 
-        fileprivate func toggleRecording(for action: HotKeyAction) {
-            guard let hotKeys = list?.hotKeys else { return }
-            hotKeys.recordingAction = hotKeys.recordingAction == action ? nil : action
+        @discardableResult
+        fileprivate func toggleRecording(for action: HotKeyAction, in cell: LauncherItemCellView) -> Bool {
+            guard !isDismantled, let list, let table, let container else { return false }
+            let hotKeys = list.hotKeys
+            if hotKeys.recordingAction == action {
+                if recordingActionForTable == action {
+                    cancelOwnedRecording()
+                } else {
+                    cell.clearActiveRecorder(in: hotKeys)
+                    releaseRecorderTracking()
+                    hotKeys.recordingAction = nil
+                }
+                let row = table.row(for: cell)
+                if row >= 0, row < entries.count { configure(cell, row: row, list: list) }
+                return true
+            }
+            guard list.isEnabled else { return false }
+            let row = table.row(for: cell)
+            guard row >= 0, row < entries.count, entries[row].hotKeyAction == action else { return false }
+            if visibleRowRange(in: table)?.contains(row) != true {
+                table.scrollRowToVisible(row)
+                table.layoutSubtreeIfNeeded()
+                guard visibleRowRange(in: table)?.contains(row) == true else { return false }
+            }
+            guard let activeCell = table.view(atColumn: 0, row: row, makeIfNecessary: false)
+                as? LauncherItemCellView
+            else { return false }
+            let previousCell = recordingCell
+            if let previousCell, previousCell !== activeCell {
+                previousCell.clearActiveRecorder(in: hotKeys)
+            }
+            recordingCell = activeCell
+            recordingActionForTable = action
+            hotKeys.recordingAction = action
+            guard hotKeys.recordingAction == action else {
+                releaseRecorderTracking()
+                return false
+            }
+            if let previousCell, previousCell !== activeCell {
+                let previousRow = table.row(for: previousCell)
+                if previousRow >= 0, previousRow < entries.count {
+                    configure(previousCell, row: previousRow, list: list)
+                }
+            }
+            configure(activeCell, row: row, list: list)
+            startRecorderTracking()
+            publish(activeCell.recorderFrame(in: container))
+            return true
         }
 
         fileprivate func clearBinding(for action: HotKeyAction) {
@@ -185,12 +214,12 @@ struct LauncherItemsTable: NSViewRepresentable {
 
         private func refreshVisibleCells() {
             guard let table, let list else { return }
-            if let rows = visibleRowRange(in: table) {
-                for row in rows {
-                    if let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? LauncherItemCellView {
-                        configure(cell, row: row, list: list)
-                    }
-                }
+            // Enumerate all available rows, including AppKit's offscreen prepared buffer.
+            table.enumerateAvailableRowViews { rowView, row in
+                guard row >= 0, row < entries.count,
+                    let cell = rowView.view(atColumn: 0) as? LauncherItemCellView
+                else { return }
+                configure(cell, row: row, list: list)
             }
             syncRecorderAnchor()
         }
@@ -211,9 +240,9 @@ struct LauncherItemsTable: NSViewRepresentable {
         }
 
         private func commitActiveAliasIfNeeded() {
-            guard let table, let rows = visibleRowRange(in: table) else { return }
-            for row in rows {
-                let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? LauncherItemCellView
+            guard let table else { return }
+            table.enumerateAvailableRowViews { rowView, _ in
+                let cell = rowView.view(atColumn: 0) as? LauncherItemCellView
                 cell?.commitEditingIfFocused()
             }
         }
@@ -221,11 +250,27 @@ struct LauncherItemsTable: NSViewRepresentable {
         private func syncRecorderAnchor() {
             guard let table, let container, let list else { return }
             guard let recordingAction = list.hotKeys.recordingAction else {
-                recordingCell = nil
-                recordingActionForTable = nil
-                stopRecorderTracking()
-                publish(nil)
+                releaseRecorderTracking()
                 return
+            }
+            guard list.isEnabled else {
+                if recordingActionForTable == recordingAction {
+                    cancelOwnedRecording()
+                } else {
+                    releaseRecorderTracking()
+                }
+                return
+            }
+            if let cell = recordingCell, recordingActionForTable == recordingAction {
+                let row = table.row(for: cell)
+                if row >= 0, row < entries.count,
+                    entries[row].hotKeyAction == recordingAction,
+                    visibleRowRange(in: table)?.contains(row) == true
+                {
+                    startRecorderTracking()
+                    publish(cell.recorderFrame(in: container))
+                    return
+                }
             }
             if let rows = visibleRowRange(in: table) {
                 for row in rows where entries[row].hotKeyAction == recordingAction {
@@ -238,6 +283,25 @@ struct LauncherItemsTable: NSViewRepresentable {
                     }
                 }
             }
+            if recordingActionForTable == recordingAction {
+                cancelOwnedRecording()
+            } else {
+                releaseRecorderTracking()
+            }
+        }
+
+        private func cancelOwnedRecording() {
+            let ownedAction = recordingActionForTable
+            if let cell = recordingCell, let list {
+                cell.clearActiveRecorder(in: list.hotKeys)
+            }
+            releaseRecorderTracking()
+            if let ownedAction, let list, list.hotKeys.recordingAction == ownedAction {
+                list.hotKeys.recordingAction = nil
+            }
+        }
+
+        private func releaseRecorderTracking() {
             recordingCell = nil
             recordingActionForTable = nil
             stopRecorderTracking()
@@ -245,9 +309,9 @@ struct LauncherItemsTable: NSViewRepresentable {
         }
 
         private func startRecorderTracking() {
-            guard scrollObserver == nil, let table, let container else { return }
+            guard let table, let container else { return }
             let center = NotificationCenter.default
-            if let clipView = table.enclosingScrollView?.contentView {
+            if scrollObserver == nil, let clipView = table.enclosingScrollView?.contentView {
                 clipView.postsBoundsChangedNotifications = true
                 let token = center.addObserver(
                     forName: NSView.boundsDidChangeNotification, object: clipView, queue: .main
@@ -256,13 +320,15 @@ struct LauncherItemsTable: NSViewRepresentable {
                 }
                 scrollObserver = NotificationToken(token, center: center)
             }
-            container.postsFrameChangedNotifications = true
-            let frameToken = center.addObserver(
-                forName: NSView.frameDidChangeNotification, object: container, queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.updateRecorderFrame() }
+            if frameObserver == nil {
+                container.postsFrameChangedNotifications = true
+                let frameToken = center.addObserver(
+                    forName: NSView.frameDidChangeNotification, object: container, queue: .main
+                ) { [weak self] _ in
+                    Task { @MainActor [weak self] in self?.updateRecorderFrame() }
+                }
+                frameObserver = NotificationToken(frameToken, center: center)
             }
-            frameObserver = NotificationToken(frameToken, center: center)
         }
 
         private func stopRecorderTracking() {
@@ -271,7 +337,16 @@ struct LauncherItemsTable: NSViewRepresentable {
         }
 
         private func updateRecorderFrame() {
-            guard !isDismantled, let cell = recordingCell, let container else { return }
+            guard !isDismantled, let table, let container else { return }
+            guard let cell = recordingCell else {
+                if recordingActionForTable != nil { cancelOwnedRecording() }
+                return
+            }
+            let row = table.row(for: cell)
+            guard row >= 0, visibleRowRange(in: table)?.contains(row) == true else {
+                cancelOwnedRecording()
+                return
+            }
             publish(cell.recorderFrame(in: container))
         }
 
@@ -376,7 +451,8 @@ private final class LauncherItemCellView: NSTableCellView {
         addSubview(aliasWell)
 
         shortcutWell.onToggleRecord = { [weak self] action in
-            self?.coordinator?.toggleRecording(for: action)
+            guard let self, let coordinator = self.coordinator else { return false }
+            return coordinator.toggleRecording(for: action, in: self)
         }
         shortcutWell.onClear = { [weak self] action in
             self?.coordinator?.clearBinding(for: action)
@@ -408,8 +484,12 @@ private final class LauncherItemCellView: NSTableCellView {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        currentEntry = nil
         iconTask?.cancel()
         iconTask = nil
+        iconKey = ""
+        iconStyleGeneration = -1
+        iconView.image = nil
         aliasWell.endEditingAndCommitIfNeeded()
         aliasWell.resetHover()
         shortcutWell.resetHover()
@@ -767,11 +847,33 @@ private final class AliasWellView: SettingsWellView, NSTextViewDelegate {
         addCursorRect(rect, cursor: .iBeam)
     }
 
+    override var acceptsFirstResponder: Bool { isEnabled && !isHidden }
+
+    override var canBecomeKeyView: Bool { isEnabled && !isHidden }
+
+    override func becomeFirstResponder() -> Bool {
+        guard isEnabled else { return false }
+        if !isEditing {
+            // Defer so we don't re-enter `makeFirstResponder` mid-handoff.
+            Task { @MainActor [weak self] in
+                guard let self, self.window?.firstResponder === self else { return }
+                _ = self.beginEditing(selectAll: true)
+            }
+        }
+        return true
+    }
+
+    override func accessibilityValue() -> Any? { currentText }
+
+    override func accessibilityPerformPress() -> Bool {
+        beginEditing(selectAll: true)
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
         let point = convert(event.locationInWindow, from: nil)
         if !clearButton.isHidden, clearButton.frame.contains(point) { return }
-        if !isEditing { _ = beginEditing(selectAll: false) }
+        if !isEditing { _ = beginEditing(selectAll: false, clickInWindow: event.locationInWindow) }
     }
 
     override func hoverDidChange() {
@@ -801,7 +903,7 @@ private final class AliasWellView: SettingsWellView, NSTextViewDelegate {
     }
 
     @discardableResult
-    func beginEditing(selectAll: Bool) -> Bool {
+    func beginEditing(selectAll: Bool, clickInWindow: NSPoint? = nil) -> Bool {
         guard isEnabled, let window else { return false }
         if isEditing, let editor {
             window.makeFirstResponder(editor)
@@ -820,6 +922,9 @@ private final class AliasWellView: SettingsWellView, NSTextViewDelegate {
         if focused {
             if selectAll {
                 field.selectAll(nil)
+            } else if let clickInWindow, !field.string.isEmpty {
+                let index = field.characterIndexForInsertion(at: field.convert(clickInWindow, from: nil))
+                field.setSelectedRange(NSRange(location: index, length: 0))
             } else {
                 let end = (field.string as NSString).length
                 field.setSelectedRange(NSRange(location: end, length: 0))
@@ -965,7 +1070,7 @@ private final class AliasWellView: SettingsWellView, NSTextViewDelegate {
 
 /// Native shortcut well: unbound prompt, keycap chips, warning icon, and hover clear button.
 private final class ShortcutWellView: SettingsWellView {
-    var onToggleRecord: ((HotKeyAction) -> Void)?
+    var onToggleRecord: ((HotKeyAction) -> Bool)?
     var onClear: ((HotKeyAction) -> Void)?
 
     private let promptLabel = NSTextField(labelWithString: "Record Hotkey")
@@ -1041,6 +1146,17 @@ private final class ShortcutWellView: SettingsWellView {
         }
     }
 
+    // Deliberately not focusable (see docs/features/hotkeys.md#recorder); AX press still activates.
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled, let action else { return false }
+        return onToggleRecord?(action) ?? false
+    }
+
+    override func resetHover() {
+        pressedInside = false
+        super.resetHover()
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard isEnabled, action != nil else { return }
         let point = convert(event.locationInWindow, from: nil)
@@ -1054,7 +1170,7 @@ private final class ShortcutWellView: SettingsWellView {
         pressedInside = false
         let point = convert(event.locationInWindow, from: nil)
         guard isEnabled, let action, bounds.contains(point) else { return }
-        onToggleRecord?(action)
+        _ = onToggleRecord?(action)
     }
 
     override func hoverDidChange() {
@@ -1081,6 +1197,7 @@ private final class ShortcutWellView: SettingsWellView {
         self.hotKeys = hotKeys
         self.isEnabled = isEnabled
         self.isRecording = isRecording
+        if actionChanged || !isEnabled { pressedInside = false }
         if actionChanged { isHovered = false }
 
         let hideAll = action == nil
@@ -1088,6 +1205,11 @@ private final class ShortcutWellView: SettingsWellView {
         guard action != nil else {
             self.binding = nil
             self.failure = nil
+            rebuildChips(for: nil)
+            updateWarning()
+            clearButton.isHidden = true
+            isWellLit = false
+            applyWellAppearance(animated: false)
             return
         }
 

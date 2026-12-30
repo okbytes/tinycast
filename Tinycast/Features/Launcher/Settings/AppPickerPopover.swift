@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 /// Searchable list of installed apps, drawn from the launcher's own index.
@@ -25,7 +24,7 @@ struct AppPickerPopover: View {
             ScrollView {
                 LazyVStack(spacing: 1) {
                     ForEach(candidates) { app in
-                        row(title: app.name, icon: app.icon) {
+                        row(for: app) {
                             if let id = app.bundleID { onSelect(id) }
                         }
                     }
@@ -36,12 +35,12 @@ struct AppPickerPopover: View {
         .frame(width: 220, height: 240)
     }
 
-    private func row(title: String, icon: NSImage, action: @escaping () -> Void) -> some View {
+    private func row(for app: AppEntry, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: Theme.Spacing.lg) {
-                Image(nsImage: icon).resizable()
-                    .frame(width: 20, height: 20)
-                Text(title)
+                AppIconView(app: app)
+                    .frame(width: Theme.Size.settingsRowIcon, height: Theme.Size.settingsRowIcon)
+                Text(app.name)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }

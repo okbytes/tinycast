@@ -221,6 +221,8 @@ private struct AliasTextField: NSViewRepresentable {
     func makeNSView(context: Context) -> NSTextView {
         let editor = NSTextView()
         editor.delegate = context.coordinator
+        // Matches `FocusReleaseOnOutsideClick`, which checks `isFieldEditor` before resigning.
+        editor.isFieldEditor = true
         editor.isRichText = false
         editor.importsGraphics = false
         editor.allowsUndo = true
