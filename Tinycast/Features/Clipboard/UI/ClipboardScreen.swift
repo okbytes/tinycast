@@ -20,11 +20,7 @@ struct ClipboardScreen: PaletteScreen {
         vm.editedSelection ?? store.landingIndex(in: vm.query, filter: vm.clipboardFilter)
     }
 
-    var primaryActionTitle: String {
-        let defaultAction = core.settings.clipboardDefaultAction
-        let action = item(at: vm.selection).flatMap { defaultAction.action(for: .return, on: $0) }
-        return (action ?? defaultAction).title(pastingInto: vm.pasteTarget)
-    }
+    var primaryActionTitle: String { ClipboardActionsMenu.copyTitle }
 
     private func item(at selection: Int) -> ClipboardItem? {
         let rows = rows
@@ -39,7 +35,7 @@ struct ClipboardScreen: PaletteScreen {
 
     func activate(at selection: Int) {
         guard let item = item(at: selection) else { return }
-        core.clipboardCoordinator.activate(item)
+        core.clipboardCoordinator.copyToClipboard(item)
     }
 
     func perform(_ shortcut: PaletteShortcut, at selection: Int) -> Bool {
@@ -69,20 +65,22 @@ struct ClipboardScreen: PaletteScreen {
         guard let item = store.pinnedItem(at: index, in: vm.query, filter: vm.clipboardFilter) else {
             return false
         }
-        core.clipboardCoordinator.activate(item)
+        core.clipboardCoordinator.copyToClipboard(item)
         return true
     }
 
-    /// ⌘↵ — the action ↵ is not set to.
+    /// ⌘↵ — paste it into the app behind the palette.
     func secondary(at selection: Int) -> Bool {
         guard let item = item(at: selection) else { return false }
-        return core.clipboardCoordinator.activate(item, chord: .command)
+        core.clipboardCoordinator.paste(item)
+        return true
     }
 
-    /// ⌃⌘↵ — Paste as Plain Text, or Paste while that is the default.
+    /// ⌃⌘↵ — Paste as Plain Text; an image has none, so the chord falls back to ⌘↵.
     func tertiary(at selection: Int) -> Bool {
-        guard let item = item(at: selection) else { return false }
-        return core.clipboardCoordinator.activate(item, chord: .controlCommand)
+        guard let item = item(at: selection), item.plainText != nil else { return false }
+        core.clipboardCoordinator.pasteAsPlainText(item)
+        return true
     }
 
     /// ⌥↵ — the palette stays up, so a run of entries goes over without re-summoning it.
@@ -174,20 +172,31 @@ private struct ClipFollowKey: Equatable {
 /// Actions menu for an entry, shown bottom-right on right-click like `AppActionsMenu`.
 @MainActor
 enum ClipboardActionsMenu {
+    /// What ↵ does, in the footer pill and the menu alike.
+    static let copyTitle = "Copy to Clipboard"
+
     static func content(
         item: ClipboardItem, core: AppCore, store: ClipboardStore, target: PasteTarget?
     ) -> PopoverMenuContent {
-        let defaultAction = core.settings.clipboardDefaultAction
-        // Chord order puts the default first, beside the ↵ it answers.
-        var items: [PopoverMenuItem] = ClipboardChord.allCases.compactMap { chord in
-            defaultAction.action(for: chord, on: item).map { action in
-                PopoverMenuItem(
-                    title: action.title(pastingInto: target), icon: icon(for: action, target: target),
-                    shortcut: chord.label
-                ) {
-                    core.clipboardCoordinator.perform(action, on: item)
-                }
+        var items = [
+            PopoverMenuItem(title: copyTitle, systemImage: "doc.on.doc", shortcut: "↵") {
+                core.clipboardCoordinator.copyToClipboard(item)
+            },
+            PopoverMenuItem(
+                title: target?.pasteTitle ?? "Paste", icon: .paste(target, fallback: "doc.on.clipboard"),
+                shortcut: "⌘↵"
+            ) {
+                core.clipboardCoordinator.paste(item)
             }
+        ]
+        if item.plainText != nil {
+            items.append(
+                PopoverMenuItem(
+                    title: "Paste as Plain Text" + (target.map { " to \($0.name)" } ?? ""),
+                    icon: .paste(target, fallback: "doc.plaintext"), shortcut: "⌃⌘↵"
+                ) {
+                    core.clipboardCoordinator.pasteAsPlainText(item)
+                })
         }
         items.append(
             PopoverMenuItem(
@@ -256,16 +265,6 @@ enum ClipboardActionsMenu {
         return PopoverMenuContent(header: headerText(item), items: items)
     }
 
-    private static func icon(
-        for action: ClipboardDefaultAction, target: PasteTarget?
-    ) -> PopoverMenuIcon {
-        switch action {
-        case .paste: .paste(target, fallback: "doc.on.clipboard")
-        case .copy: .symbol("doc.on.doc")
-        case .pastePlainText: .paste(target, fallback: "doc.plaintext")
-        }
-    }
-
     private static func headerText(_ item: ClipboardItem) -> String {
         switch item.kind {
         case .text:
@@ -276,14 +275,6 @@ enum ClipboardActionsMenu {
         case .image: return "Image"
         case .file: return (item.filePath as NSString?)?.lastPathComponent ?? "File"
         }
-    }
-}
-
-extension ClipboardDefaultAction {
-    /// A paste names the app it lands in, in the footer pill and the ⌘K menu alike.
-    func title(pastingInto target: PasteTarget?) -> String {
-        guard let target, self != .copy else { return title }
-        return "\(title) to \(target.name)"
     }
 }
 

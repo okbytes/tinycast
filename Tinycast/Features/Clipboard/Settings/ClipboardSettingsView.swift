@@ -29,14 +29,6 @@ struct ClipboardSettingsView: View {
                 } label: {
                     SettingsRowTitle(.clipboardHistory, "Keep history for")
                 }
-                Picker(selection: $settings.clipboardDefaultAction) {
-                    ForEach(ClipboardDefaultAction.allCases) { action in
-                        Text(action.title).tag(action)
-                    }
-                } label: {
-                    SettingsRowTitle(.clipboardHistory, "Default action")
-                    Text("↵ does this, and Paste takes its shortcut.")
-                }
             } header: {
                 SettingsSectionHeader(.clipboardHistory)
             }

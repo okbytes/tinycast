@@ -6,7 +6,6 @@ enum SettingsFileCoverage {
     static let mirrored: [AppSettingsKey: SettingsFileKey] = [
         .clipboardEnabled: .clipboardEnabled,
         .clipboardRetention: .clipboardRetention,
-        .clipboardDefaultAction: .clipboardDefaultAction,
         .clipboardDisabledApps: .clipboardDisabledApps,
         .capsLockOverride: .capsLockOverride,
         .rightCommandOverride: .rightCommandOverride,
@@ -15,7 +14,6 @@ enum SettingsFileCoverage {
         .searchScopes: .searchScopes,
         .launcherShowsSuggestions: .launcherShowsSuggestions,
         .windowManagementEnabled: .windowManagementEnabled,
-        .windowManagementShowInLauncher: .windowManagementShowInLauncher,
         .windowCenterWidth: .windowCenterWidth,
         .commandFolder: .commandFolder
     ]

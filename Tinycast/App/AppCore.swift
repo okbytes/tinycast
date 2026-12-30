@@ -131,7 +131,7 @@ final class AppCore {
 
             appIndex.start(settings: settings)
             clipboardCoordinator.applyEnabled()
-            applyWindowCommandsPresence()
+            applyWindowManagementEnabled()
             folderCommandCoordinator.start()
             paletteCoordinator.onBeforeShow = { [weak self] in
                 self?.clipboardManager.prepareForTinycastPasteboardMutation()
@@ -237,10 +237,7 @@ final class AppCore {
 
     private func observeFeatureSwitches() {
         track(
-            {
-                _ = $0.windowManagementEnabled
-                _ = $0.windowManagementShowInLauncher
-            }, reproject: { $0.applyWindowCommandsPresence() })
+            { _ = $0.windowManagementEnabled }, reproject: { $0.applyWindowManagementEnabled() })
         track({ _ = $0.commandFolder }, reproject: { $0.folderCommandCoordinator.applyFolder() })
         track(
             { _ = $0.clipboardEnabled }, reproject: { $0.clipboardCoordinator.applyEnabled() })
@@ -282,10 +279,9 @@ final class AppCore {
         hotKeys.retargetHyperBindings(includesShift: includesShift)
     }
 
-    private func applyWindowCommandsPresence() {
+    private func applyWindowManagementEnabled() {
         windowMover.setEnabled(settings.windowManagementEnabled)
-        let visible = settings.windowManagementEnabled && settings.windowManagementShowInLauncher
-        appIndex.setWindowCommandsVisible(visible)
+        appIndex.setWindowCommandsVisible(settings.windowManagementEnabled)
     }
 
     // MARK: - Settings file

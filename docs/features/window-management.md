@@ -301,8 +301,8 @@ optional preferences, with missing values marked unknown. To watch the diagnosti
   and `conflictOwner` iterate `WindowCommand.ID.allCases` and `register` no-ops on an unbound command.
 - **`WindowCommandCoordinator.runWindowCommand(id:)`** is the one funnel for both palette activation and the global
   hotkey, so the feature switch cannot be bypassed by either.
-- **Settings** — `windowManagementEnabled` (off), `windowManagementShowInLauncher` (on) and
-  `windowCenterWidth` (75), which sits in Center's own row.
+- **Settings** — `windowManagementEnabled` (off) and `windowCenterWidth` (75), which sits in Center's
+  own row.
 - **Per-command visibility** reuses `VisibilityStore` as-is; clearing a recorded shortcut is how a
   hotkey is disabled, so there is no separate per-command enabled flag. Each command
   row carries an alias field, dimmed while its entry is hidden from the launcher. Window commands

@@ -21,13 +21,6 @@ struct CommandFolderSection: View {
             .task { core.folderCommandCoordinator.refresh() }
         } header: {
             SettingsSectionHeader(.commandsCommandFolder)
-        } footer: {
-            Text(
-                """
-                A shell script or any executable is a command that runs it in a login shell. \
-                A .url or .link file holding one link is a command that opens it. \
-                Untick a row to keep it out of the launcher.
-                """)
         }
     }
 }

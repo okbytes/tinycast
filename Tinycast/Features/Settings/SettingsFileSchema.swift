@@ -43,8 +43,6 @@ enum SettingsFileSchema {
         case .commandFolder: return bind(settings, \.commandFolder)
         case .folderCommands: return launcher.folderCommandsBinding(for: key)
         case .windowManagementEnabled: return bind(settings, \.windowManagementEnabled)
-        case .windowManagementShowInLauncher:
-            return bind(settings, \.windowManagementShowInLauncher)
         case .windowCenterWidth:
             return bind(settings, \.windowCenterWidth) {
                 WindowPlacementEngine.centerWidthRange.contains($0) ? $0 : nil
@@ -52,7 +50,6 @@ enum SettingsFileSchema {
         case .windowCommands: return launcher.windowCommandsBinding(for: key)
         case .clipboardEnabled: return bind(settings, \.clipboardEnabled)
         case .clipboardRetention: return bind(settings, \.clipboardRetention)
-        case .clipboardDefaultAction: return bind(settings, \.clipboardDefaultAction)
         case .clipboardDisabledApps: return bind(settings, \.clipboardDisabledApps)
         case .clipboardCommands: return launcher.commandsBinding(for: key, owner: .clipboard)
         case .pinnedEmoji:
@@ -69,7 +66,6 @@ enum SettingsFileSchema {
 
 extension CapsLockOverride: SettingsFileRawValue {}
 extension ModifierOverride: SettingsFileRawValue {}
-extension ClipboardDefaultAction: SettingsFileRawValue {}
 
 extension ClipboardRetention: SettingsFileToken {
     var settingsToken: SettingsFileJSON {

@@ -6,18 +6,12 @@
   has to outrank a stored `false` in `AppSettings.init`, and off means fully off: the poller stops,
   the SQLite file closes, the launcher commands and their shortcuts go, and Tab skips the screen.
   `ClipboardCoordinator.applyEnabled()` is the single place that applies it.
-- **↵, ⌘↵ and ⌃⌘↵ trade places around one setting, and
-  `ClipboardDefaultAction.action(for:on:)` is the only place that says which chord runs what.**
-  Paste owns ↵, Copy ⌘↵ and Paste as Plain Text ⌃⌘↵; `clipboardDefaultAction` moves one to ↵ and
-  Paste takes the chord it left, so a Copy default keeps the ↵/⌘↵ swap it always had.
-  `ClipboardCoordinator.activate(_:chord:)` runs it, and ⌘1…⌘0 on a pin and a double-click go
-  through the same call, so no surface can drift from the setting; ⌥↵ pastes regardless, since
-  keeping the window open is a paste-only idea. The ⌘K menu lists the three in chord order, which
-  puts the default first with the ↵ chip.
+- **↵ copies, ⌘↵ pastes and ⌃⌘↵ pastes as plain text.** A double-click and ⌘1…⌘0 on a pin copy as
+  ↵ does; ⌥↵ pastes and keeps the window open. The ⌘K menu lists them in that order.
 - **Paste as Plain Text writes `ClipboardItem.plainText` and nothing else**: the text itself without
   the [formatting](#formatting) it was copied with, or a file entry's path without its
-  `public.file-url`. An image has none, so it gets no plain row, a
-  plain-text default pastes it as it is, and ⌃⌘↵ on it falls back to ⌘↵ as on every other screen.
+  `public.file-url`. An image has none, so it gets no plain row, and ⌃⌘↵ on it falls back to ⌘↵ as
+  on every other screen.
 - **Clipboard writes stamp a private `internalType` marker** so the poller skips Tinycast's own writes.
   If the writer and the poller ever disagree, the app re-captures its own pastes in a loop.
 - **`ClipboardStore` is the resident history and its one connection; everything it needs is a file
@@ -31,7 +25,7 @@
   | `ClipboardTextSearch.swift` | the full-text half of a search, and the results it last returned |
   | `ClipboardQuery.swift` | `from:`, `type:`, `today` and `yesterday` |
   | `ClipboardBlob.swift` | hashing, sizing and removing image files |
-  | `ClipboardPreferences.swift` | retention, the default action and its chords |
+  | `ClipboardPreferences.swift` | how long history is kept |
 
 - **A search always observes the history, even when it answers from its memo.** `search(_:filter:)` reads
   `items` before it looks in the memo; without that a view drawn from a cached answer never hears about
@@ -138,7 +132,7 @@ who turns the feature off can still erase what it kept.
 
 ## Formatting
 
-A text copy keeps the `.rtf` and `.html` beside its `.string`, so ↵ pastes bold, links and tables as
+A text copy keeps the `.rtf` and `.html` beside its `.string`, so ⌘↵ pastes bold, links and tables as
 they were copied. `Paster.write` puts all three on **one** `NSPasteboardItem`, so a rich editor and a
 plain field each take what they understand; Paste as Plain Text writes the string alone.
 

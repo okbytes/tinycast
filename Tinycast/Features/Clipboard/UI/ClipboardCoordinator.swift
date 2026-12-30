@@ -56,24 +56,6 @@ final class ClipboardCoordinator {
         clipboardStore.enforceLimits()
     }
 
-    /// ↵ runs the configured default and the other chords follow it; false when `chord` has none.
-    @discardableResult
-    func activate(_ item: ClipboardItem, chord: ClipboardChord = .return) -> Bool {
-        guard let action = settings.clipboardDefaultAction.action(for: chord, on: item) else {
-            return false
-        }
-        perform(action, on: item)
-        return true
-    }
-
-    func perform(_ action: ClipboardDefaultAction, on item: ClipboardItem) {
-        switch action {
-        case .paste: paste(item)
-        case .copy: copyToClipboard(item)
-        case .pastePlainText: pasteAsPlainText(item)
-        }
-    }
-
     func paste(_ item: ClipboardItem) {
         guard Paster.copy(item, store: clipboardStore) else { return reportUnavailable(item) }
         windowController.pasteClipboard()

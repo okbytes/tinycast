@@ -14,9 +14,6 @@ struct WindowManagementSettingsView: View {
                         anchor: .windowManagementWindowManagement, title: "Enable window management",
                         subtitle: "Moves the last window you used. Needs Accessibility.")
                 }
-                Toggle("Show in launcher", isOn: $settings.windowManagementShowInLauncher)
-                    // The switch above stays live so the feature can always be turned back on.
-                    .settingsEnabled(settings.windowManagementEnabled)
             }
             .settingsAnchor(.windowManagementWindowManagement)
 
@@ -35,8 +32,7 @@ struct WindowManagementSettingsView: View {
         ForEach(WindowCommandCatalog.grouped(), id: \.group) { section in
             Section {
                 ForEach(section.commands) { command in
-                    WindowCommandSettingsRow(
-                        command: command, showsInLauncher: settings.windowManagementShowInLauncher)
+                    WindowCommandSettingsRow(command: command)
                 }
             } header: {
                 header(for: section.group)
@@ -86,7 +82,6 @@ struct WindowManagementSettingsView: View {
 /// One command's alias, shortcut recorder and visibility checkbox, shaped like the shortcuts row.
 private struct WindowCommandSettingsRow: View {
     let command: WindowCommand
-    let showsInLauncher: Bool
     @Environment(VisibilityStore.self) private var visibility
 
     var body: some View {
@@ -101,7 +96,7 @@ private struct WindowCommandSettingsRow: View {
 
             // The ranker never sees a hidden entry, so typing here would match nothing.
             AliasField(entry: entry)
-                .settingsEnabled(showsInLauncher && isVisible)
+                .settingsEnabled(isVisible)
 
             ShortcutRecorder(action: .windowCommand(id: command.id))
 

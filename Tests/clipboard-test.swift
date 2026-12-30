@@ -43,7 +43,6 @@ struct ClipboardTests {
         filePathsAreNeverATextForm()
         fileEntriesAreFoundByNameAndFolder()
         fileKindClassification()
-        defaultActionChords()
         plainTextSkipsTheFile()
 
         print("\(passes)/\(passes + failures) passed")
@@ -667,29 +666,6 @@ struct ClipboardTests {
         expect(ClipboardFileKind.of(path: "/a/b.m4a") == .audio, "an .m4a is audio")
         expect(ClipboardFileKind.of(path: "/a/README") == .other, "a bare name is not a folder")
         expect(ClipboardFileKind.of(path: "/a/b", isDirectory: true) == .folder, "a folder is one")
-    }
-
-    /// The default takes ↵ and Paste its chord; the Paste and Copy defaults keep their old pair.
-    static func defaultActionChords() {
-        let text = ClipboardItem(text: "hello", sourceBundleID: nil)
-        let file = ClipboardItem(filePath: "/Users/me/report.pdf", sourceBundleID: nil)
-        let image = ClipboardItem(imagePath: "/tmp/shot.png", sourceBundleID: nil)
-        let expected: [ClipboardDefaultAction: [ClipboardDefaultAction]] = [
-            .paste: [.paste, .copy, .pastePlainText],
-            .copy: [.copy, .paste, .pastePlainText],
-            .pastePlainText: [.pastePlainText, .copy, .paste]
-        ]
-        for (defaultAction, actions) in expected {
-            for item in [text, file] {
-                expect(
-                    ClipboardChord.allCases.map { defaultAction.action(for: $0, on: item) } == actions,
-                    "\(defaultAction) orders ↵, ⌘↵, ⌃⌘↵ as \(actions) on a \(item.kind) entry")
-            }
-            let imageActions = ClipboardChord.allCases.map { defaultAction.action(for: $0, on: image) }
-            let paste: ClipboardDefaultAction = defaultAction == .copy ? .copy : .paste
-            expect(imageActions.first == paste, "\(defaultAction) on an image never pastes plain")
-            expect(imageActions.last == .some(nil), "and ⌃⌘↵ has nothing to run on it")
-        }
     }
 
     static func plainTextSkipsTheFile() {

@@ -33,14 +33,6 @@ final class AppSettings {
         didSet { defaults.set(clipboardDisabledApps, forKey: Key.clipboardDisabledApps.rawValue) }
     }
 
-    /// What ↵ does on a clipboard entry; Paste takes the chord the chosen action leaves free.
-    var clipboardDefaultAction: ClipboardDefaultAction {
-        didSet {
-            defaults.set(
-                clipboardDefaultAction.rawValue, forKey: Key.clipboardDefaultAction.rawValue)
-        }
-    }
-
     var launchAtLogin: Bool {
         didSet { LaunchAtLogin.set(launchAtLogin) }
     }
@@ -87,14 +79,6 @@ final class AppSettings {
         }
     }
 
-    var windowManagementShowInLauncher: Bool {
-        didSet {
-            defaults.set(
-                windowManagementShowInLauncher,
-                forKey: Key.windowManagementShowInLauncher.rawValue)
-        }
-    }
-
     /// Center's width as a percentage of the display; `WindowPlacementEngine` clamps it.
     var windowCenterWidth: Int {
         didSet { defaults.set(windowCenterWidth, forKey: Key.windowCenterWidth.rawValue) }
@@ -130,9 +114,6 @@ final class AppSettings {
                 "com.lastpass.LastPass", "com.callpod.keeper.mac",
                 "com.nordpass.macos", "in.sinew.Enpass-Desktop"
             ]
-        clipboardDefaultAction =
-            defaults.string(forKey: Key.clipboardDefaultAction.rawValue)
-            .flatMap(ClipboardDefaultAction.init) ?? .paste
         launchAtLogin = LaunchAtLogin.isEnabled
         showInMenuBar =
             defaults.object(forKey: Key.showInMenuBar.rawValue) == nil
@@ -153,9 +134,6 @@ final class AppSettings {
             defaults.object(forKey: Key.launcherShowsSuggestions.rawValue) == nil
             || defaults.bool(forKey: Key.launcherShowsSuggestions.rawValue)
         windowManagementEnabled = defaults.bool(forKey: Key.windowManagementEnabled.rawValue)
-        windowManagementShowInLauncher =
-            defaults.object(forKey: Key.windowManagementShowInLauncher.rawValue) == nil
-            || defaults.bool(forKey: Key.windowManagementShowInLauncher.rawValue)
         windowCenterWidth =
             defaults.object(forKey: Key.windowCenterWidth.rawValue) as? Int
             ?? WindowPlacementEngine.defaultCenterWidth
