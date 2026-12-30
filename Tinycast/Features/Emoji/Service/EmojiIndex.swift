@@ -60,9 +60,15 @@ final class EmojiIndex {
     private struct SearchKey: Equatable {
         let query: String
         let revision: Int
-        let frequentID: ObjectIdentifier
+        /// Held, not just identified: a freed store's address can come back as another store's.
+        let frequent: FrequentEmojiStore
         let frequentRevision: Int
         let limit: Int
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.query == rhs.query && lhs.revision == rhs.revision && lhs.frequent === rhs.frequent
+                && lhs.frequentRevision == rhs.frequentRevision && lhs.limit == rhs.limit
+        }
     }
 
     private var byGlyph: [String: EmojiEntry] = [:]
@@ -116,7 +122,7 @@ final class EmojiIndex {
         let words = unwrapped.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty, limit > 0 else { return [] }
         let key = SearchKey(
-            query: words.joined(separator: " "), revision: revision, frequentID: ObjectIdentifier(frequent),
+            query: words.joined(separator: " "), revision: revision, frequent: frequent,
             frequentRevision: frequent.revision, limit: limit)
         if let last = searchMemo.last, last.key == key { return last.results }
         if let hit = searchMemo.lastIndex(where: { $0.key == key }) {
