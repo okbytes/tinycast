@@ -14,7 +14,7 @@ The local loop: set up, build, run, regenerate. Verifying a change is [testing.m
 ## First-time setup
 
 Sign in to Xcode with the team's Apple ID (**Settings → Accounts**) so the Apple Development
-certificate is in the keychain; every build signs with it, which is what keeps Hyper working and
+certificate is in the keychain; every build signs with it, which is what keeps key overrides working and
 the Accessibility grant from resetting on each rebuild. [signing.md](signing.md) has the rest,
 including the one-time release setup.
 
@@ -41,8 +41,8 @@ Xcode, prefix with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` (t
 project settings in `project.yml`, run `xcodegen generate` and commit the result. There is no
 `Package.swift`, and `Bundle.module` must never be used.
 
-The app target builds and embeds `ClipboardTextHelper` under `Contents/Helpers`, signing it on copy.
-Build the app scheme to include it; copying only the main executable omits OCR support. The helper's
+The app target builds and embeds `ImageThumbnailHelper` under `Contents/Helpers`, signing it on copy.
+Build the app scheme to include it; without it large images fall back to a full decode. The helper's
 executable name stays fixed even when release builds override the app's product name for a channel.
 
 `TinycastKeyboardHelper` is embedded the same way, and a build step writes its LaunchDaemon plist to
@@ -69,7 +69,7 @@ Debug builds are a separate channel: **`Tinycast Dev.app`**, bundle id `com.tiny
 persisted thing is keyed by bundle id — `~/Library/Preferences/<id>.plist` (settings and hotkey
 bindings), `~/Library/Application Support/<id>/` (the onboarding marker,
 clipboard history, calculator history, launch ranking and frequent emoji),
-`~/Library/Caches/<id>/` (exchange rates, backup staging), the opt-in
+`~/Library/Caches/<id>/` (exchange rates),
 `~/.config/tinycast-dev/settings.json` (`tinycast` on stable), the `SMAppService`
 login item, and the Accessibility / Input Monitoring (TCC) grants — so a local build can neither read
 nor clobber an installed app's state, and both run side by side.
@@ -84,8 +84,8 @@ Consequences worth knowing:
   and onboarding unseen. Grant and bind once; it persists across rebuilds, because the fixed build path
   and the team identity keep the TCC grant alive.
 - Don't bind the same global hotkey in both — whichever registered first wins.
-- Each channel registers its own keyboard helper, but both seize the same built-in keyboard: give
-  the Hyper and Meh keys to one build at a time.
+- Each channel registers its own keyboard helper, but both seize the same built-in keyboard: turn
+  key overrides on in one build at a time.
 
 ## Editor
 

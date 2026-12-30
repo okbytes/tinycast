@@ -38,19 +38,16 @@ targets:
     platform: macOS
     sources:
       - path: Tinycast
-        # The helper's own sources: compiling them in would link Vision and PDFKit into the app,
-        # which is the whole thing running recognition out of process avoids.
+        # Each helper's own sources belong to its target alone.
         excludes:
-          - Features/Clipboard/Service/ClipboardTextExtractor.swift
-          - Features/Clipboard/Service/ClipboardTextHelper.swift
-          - Features/Clipboard/Service/ImageThumbnailWriter.swift
           - Features/KeyRemap/Helper
+          - Platform/Images/Helper
           - Resources/EmojiKeywords
       # A folder reference keeps the packs in their own directory, which `EmojiIndex` lists.
       - path: Tinycast/Resources/EmojiKeywords
         type: folder
     dependencies:
-      - target: ClipboardTextHelper
+      - target: ImageThumbnailHelper
         link: false
         embed: true
         codeSign: true
@@ -103,13 +100,12 @@ targets:
         Debug:
           PRODUCT_NAME: Tinycast Dev
 
-  ClipboardTextHelper:
+  # Decodes large clipboard images outside the app, so that memory leaves with the process.
+  ImageThumbnailHelper:
     type: tool
     platform: macOS
     sources:
-      - Tinycast/Features/Clipboard/Service/ClipboardTextExtractor.swift
-      - Tinycast/Features/Clipboard/Service/ClipboardTextHelper.swift
-      - Tinycast/Features/Clipboard/Service/ImageThumbnailWriter.swift
+      - Tinycast/Platform/Images/Helper
     settings:
       base:
         SKIP_INSTALL: YES

@@ -14,22 +14,8 @@ final class PaletteState {
     var mode: PaletteMode = .launcher
     /// The screens below `mode`, innermost last: a summon starts a new one, navigating pushes on.
     private(set) var backStack: [PaletteFrame] = []
-    /// Written by the field on every keystroke; `queryIsEmpty` is what the shell reads instead.
-    var query: String {
-        get {
-            access(keyPath: \.query)
-            return _query
-        }
-        set {
-            editedSelection = nil
-            withMutation(keyPath: \.query) { _query = newValue }
-            let empty = newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            if empty != queryIsEmpty { queryIsEmpty = empty }
-        }
-    }
-    @ObservationIgnored private var _query = ""
-    /// Flips only when the trimmed query crosses empty, so a view that reads it ignores keystrokes.
-    private(set) var queryIsEmpty = true
+    /// Written by the field on every keystroke, so the shell must never read it in a body.
+    var query = "" { didSet { editedSelection = nil } }
     /// Same-value writes are dropped: every landing sets 0, and the shell must not re-render for it.
     var selection: Int {
         get {

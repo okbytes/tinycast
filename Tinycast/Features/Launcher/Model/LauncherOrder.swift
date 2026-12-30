@@ -53,16 +53,15 @@ enum LauncherOrder {
     }
 
     static func ranked<Item>(
-        _ items: [Item], query: Query, sensitivity: SearchSensitivity, limit: Int,
+        _ items: [Item], query: Query, limit: Int,
         profile: (Item) -> SearchProfile, signals: (Item) -> Signals
     ) -> [Item] {
         guard !query.isEmpty else { return [] }
         let scored = items.enumerated().compactMap { position, item -> (Item, Candidate)? in
             let signals = signals(item)
-            guard
-                let facts = Facts(
-                    profile: profile(item), signals: signals, query: query, sensitivity: sensitivity)
-            else { return nil }
+            guard let facts = Facts(profile: profile(item), signals: signals, query: query) else {
+                return nil
+            }
             return (item, Candidate(facts: facts, signals: signals, position: position))
         }
         let length = query.latin.units.count
@@ -135,7 +134,7 @@ enum LauncherOrder {
         let subtitle: Int
         let term: TermHit
 
-        init?(profile: SearchProfile, signals: Signals, query: Query, sensitivity: SearchSensitivity) {
+        init?(profile: SearchProfile, signals: Signals, query: Query) {
             let latinLength = query.latin.units.count
             let typedLength = query.typed.units.count
             alias = signals.alias.map { Self.aliasHit($0, query.typed) } ?? .none
@@ -143,7 +142,7 @@ enum LauncherOrder {
             let extraAlias = alias == .none ? signals.alias : nil
 
             func passes(_ outcome: LauncherMatch.Outcome?, _ length: Int) -> Bool {
-                outcome.map { sensitivity.accepts($0, queryLength: length) } ?? false
+                outcome.map { $0.isClose(queryLength: length) } ?? false
             }
 
             var bestTitle = Self.value(titleMatch)

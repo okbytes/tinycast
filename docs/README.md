@@ -18,7 +18,7 @@ contradicts the code is a defect, so fix it in the commit that made it wrong.
 ## Features
 
 One document per feature, covering its invariants and internals. A few span more than one source
-folder — `palette.md` covers `Tinycast/Palette/`, `backup.md` covers two. Every one of them **must**
+folder — `palette.md` covers `Tinycast/Palette/`. Every one of them **must**
 open with an `## Invariants` section; read it before changing anything in that area.
 
 [palette](features/palette.md) ·
@@ -30,7 +30,7 @@ open with an `## Invariants` section; read it before changing anything in that a
 [dictionary](features/dictionary.md) ·
 [command folder](features/command-folder.md) ·
 [hotkeys](features/hotkeys.md) ·
+[key overrides](features/key-remap.md) ·
 [window management](features/window-management.md) ·
 [uninstall](features/uninstall.md) ·
-[backup](features/backup.md) ·
 [settings file](features/settings-file.md)

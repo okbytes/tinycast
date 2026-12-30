@@ -1,23 +1,5 @@
 import SwiftUI
 
-/// Delay before a closed palette pops to root; an unset key reads as `.immediately`.
-enum PopToRootTimeout: Int, CaseIterable, Identifiable, Sendable {
-    case immediately = 0
-    case afterFive = 5
-    case afterFifteen = 15
-    case afterThirty = 30
-    case afterSixty = 60
-    case afterNinety = 90
-
-    var id: Int { rawValue }
-
-    var title: String {
-        self == .immediately ? "Immediately" : "After \(rawValue) seconds"
-    }
-
-    var interval: TimeInterval { TimeInterval(rawValue) }
-}
-
 @MainActor
 @Observable
 final class AppSettings {
@@ -35,20 +17,9 @@ final class AppSettings {
         }
     }
 
-    /// How loose a fuzzy root-search hit may be and still show.
-    var rootSearchSensitivity: SearchSensitivity {
-        didSet {
-            defaults.set(rootSearchSensitivity.rawValue, forKey: Key.rootSearchSensitivity.rawValue)
-        }
-    }
-
     /// Ships on, unlike every other feature switch: a launcher is expected to keep history.
     var clipboardEnabled: Bool {
         didSet { defaults.set(clipboardEnabled, forKey: Key.clipboardEnabled.rawValue) }
-    }
-
-    var clipboardTextSearchEnabled: Bool {
-        didSet { defaults.set(clipboardTextSearchEnabled, forKey: Key.clipboardTextSearchEnabled.rawValue) }
     }
 
     var clipboardRetention: ClipboardRetention {
@@ -79,50 +50,34 @@ final class AppSettings {
         didSet { defaults.set(showInMenuBar, forKey: Key.showInMenuBar.rawValue) }
     }
 
-    /// The physical key remapped to the Hyper chord; `KeyRemapManager` reacts via its observer.
-    var hyperKey: HyperKeyPhysicalKey {
-        didSet { defaults.set(hyperKey.rawValue, forKey: Key.hyperKey.rawValue) }
+    /// What each overridden key does; `KeyRemapManager` reacts via its observer.
+    var capsLockOverride: CapsLockOverride {
+        didSet { defaults.set(capsLockOverride.rawValue, forKey: Key.capsLockOverride.rawValue) }
     }
 
-    /// Whether Hyper is ⌃⌥⇧⌘ (on) or ⌃⌥⌘ (off).
-    var hyperKeyIncludesShift: Bool {
-        didSet { defaults.set(hyperKeyIncludesShift, forKey: Key.hyperKeyIncludesShift.rawValue) }
-    }
-
-    var hyperKeyQuickPress: HyperKeyQuickPress {
+    /// Taking the role the other key holds hands that key this one's, so Hyper is never on both.
+    var rightCommandOverride: ModifierOverride {
         didSet {
-            defaults.set(hyperKeyQuickPress.rawValue, forKey: Key.hyperKeyQuickPress.rawValue)
-        }
-    }
-
-    /// The physical key remapped to the Meh chord, ⌃⌥⇧.
-    var mehKey: HyperKeyPhysicalKey {
-        didSet { defaults.set(mehKey.rawValue, forKey: Key.mehKey.rawValue) }
-    }
-
-    /// How long a closed palette keeps its state before popping back to the root launcher.
-    var popToRootTimeout: PopToRootTimeout {
-        didSet { defaults.set(popToRootTimeout.rawValue, forKey: Key.popToRootTimeout.rawValue) }
-    }
-
-    /// Whether Escape walks back through the screens the palette opened, or just closes it.
-    var escapeKeyBehavior: EscapeKeyBehavior {
-        didSet { defaults.set(escapeKeyBehavior.rawValue, forKey: Key.escapeKeyBehavior.rawValue) }
-    }
-
-    /// Which separators the calculator reads and writes; `.system` follows Language & Region.
-    var calcNumberStyle: CalcNumberStyle {
-        didSet { defaults.set(calcNumberStyle.rawValue, forKey: Key.calcNumberStyle.rawValue) }
-    }
-
-    var autoSwitchInputSourceID: String? {
-        didSet {
-            guard let autoSwitchInputSourceID else {
-                defaults.removeObject(forKey: Key.autoSwitchInputSource.rawValue)
-                return
+            defaults.set(
+                rightCommandOverride.rawValue, forKey: Key.rightCommandOverride.rawValue)
+            if rightCommandOverride.sharesRole(with: rightOptionOverride) {
+                rightOptionOverride = oldValue
             }
-            defaults.set(autoSwitchInputSourceID, forKey: Key.autoSwitchInputSource.rawValue)
         }
+    }
+
+    var rightOptionOverride: ModifierOverride {
+        didSet {
+            defaults.set(rightOptionOverride.rawValue, forKey: Key.rightOptionOverride.rawValue)
+            if rightOptionOverride.sharesRole(with: rightCommandOverride) {
+                rightCommandOverride = oldValue
+            }
+        }
+    }
+
+    /// The modifiers the Hyper key holds, `nil` while no key is Hyper.
+    var hyperIncludesShift: Bool? {
+        rightCommandOverride.hyperIncludesShift ?? rightOptionOverride.hyperIncludesShift
     }
 
     /// Off means fully off: no launcher entries, and a still-registered shortcut moves nothing.
@@ -140,14 +95,6 @@ final class AppSettings {
         }
     }
 
-    var windowHalfStart: WindowCommand.HalfSide {
-        didSet { defaults.set(windowHalfStart.rawValue, forKey: Key.windowHalfStart.rawValue) }
-    }
-
-    var windowQuarterStart: WindowCommand.QuarterCorner {
-        didSet { defaults.set(windowQuarterStart.rawValue, forKey: Key.windowQuarterStart.rawValue) }
-    }
-
     /// Center's width as a percentage of the display; `WindowPlacementEngine` clamps it.
     var windowCenterWidth: Int {
         didSet { defaults.set(windowCenterWidth, forKey: Key.windowCenterWidth.rawValue) }
@@ -156,11 +103,6 @@ final class AppSettings {
     /// A `~`-abbreviated path, or empty for `~/.config/tinycast/commands`.
     var commandFolder: String {
         didSet { defaults.set(commandFolder, forKey: Key.commandFolder.rawValue) }
-    }
-
-    /// Whether settings.json mirrors these settings; `AppCore` starts and stops the mirror.
-    var settingsFileEnabled: Bool {
-        didSet { defaults.set(settingsFileEnabled, forKey: Key.settingsFileEnabled.rawValue) }
     }
 
     /// Persisted emoji picker zoom level; `EmojiGridColumns.default` until zoomed.
@@ -174,7 +116,6 @@ final class AppSettings {
             defaults.object(forKey: Key.clipboardEnabled.rawValue) == nil
             || defaults.bool(forKey: Key.clipboardEnabled.rawValue)
         // `integer(forKey:)` returns 0 when unset, which no case matches.
-        clipboardTextSearchEnabled = defaults.bool(forKey: Key.clipboardTextSearchEnabled.rawValue)
         clipboardRetention =
             ClipboardRetention(rawValue: defaults.integer(forKey: Key.clipboardRetention.rawValue))
             ?? .threeMonths
@@ -196,54 +137,29 @@ final class AppSettings {
         showInMenuBar =
             defaults.object(forKey: Key.showInMenuBar.rawValue) == nil
             || defaults.bool(forKey: Key.showInMenuBar.rawValue)
-        hyperKey =
-            defaults.string(forKey: Key.hyperKey.rawValue).flatMap(HyperKeyPhysicalKey.init)
-            ?? .none
-        // Defaults to true, so absence must be distinguished from a stored `false`.
-        hyperKeyIncludesShift =
-            defaults.object(forKey: Key.hyperKeyIncludesShift.rawValue) == nil
-            || defaults.bool(forKey: Key.hyperKeyIncludesShift.rawValue)
-        hyperKeyQuickPress =
-            defaults.string(forKey: Key.hyperKeyQuickPress.rawValue)
-            .flatMap(HyperKeyQuickPress.init)
-            ?? .none
-        mehKey =
-            defaults.string(forKey: Key.mehKey.rawValue).flatMap(HyperKeyPhysicalKey.init) ?? .none
-        popToRootTimeout =
-            PopToRootTimeout(rawValue: defaults.integer(forKey: Key.popToRootTimeout.rawValue))
-            ?? .immediately
-        escapeKeyBehavior =
-            defaults.string(forKey: Key.escapeKeyBehavior.rawValue).flatMap(EscapeKeyBehavior.init)
-            ?? .navigateBackOrClose
-        calcNumberStyle =
-            defaults.string(forKey: Key.calcNumberStyle.rawValue).flatMap(CalcNumberStyle.init)
-            ?? .system
+        capsLockOverride =
+            defaults.string(forKey: Key.capsLockOverride.rawValue)
+            .flatMap(CapsLockOverride.init) ?? .off
+        rightCommandOverride =
+            defaults.string(forKey: Key.rightCommandOverride.rawValue)
+            .flatMap(ModifierOverride.init) ?? .off
+        rightOptionOverride =
+            defaults.string(forKey: Key.rightOptionOverride.rawValue)
+            .flatMap(ModifierOverride.init) ?? .off
         // Unset seeds the defaults; a stored empty array is a deliberately cleared list.
         searchScopes =
             defaults.stringArray(forKey: Key.searchScopes.rawValue) ?? SearchScopes.defaults
         launcherShowsSuggestions =
             defaults.object(forKey: Key.launcherShowsSuggestions.rawValue) == nil
             || defaults.bool(forKey: Key.launcherShowsSuggestions.rawValue)
-        rootSearchSensitivity =
-            defaults.string(forKey: Key.rootSearchSensitivity.rawValue)
-            .flatMap(SearchSensitivity.init) ?? .default
-        autoSwitchInputSourceID = defaults.string(forKey: Key.autoSwitchInputSource.rawValue)
         windowManagementEnabled = defaults.bool(forKey: Key.windowManagementEnabled.rawValue)
         windowManagementShowInLauncher =
             defaults.object(forKey: Key.windowManagementShowInLauncher.rawValue) == nil
             || defaults.bool(forKey: Key.windowManagementShowInLauncher.rawValue)
-        let windowDefaults = WindowPlacementEngine.Preferences.standard
-        windowHalfStart =
-            defaults.string(forKey: Key.windowHalfStart.rawValue)
-            .flatMap(WindowCommand.HalfSide.init) ?? windowDefaults.halfStart
-        windowQuarterStart =
-            defaults.string(forKey: Key.windowQuarterStart.rawValue)
-            .flatMap(WindowCommand.QuarterCorner.init) ?? windowDefaults.quarterStart
         windowCenterWidth =
             defaults.object(forKey: Key.windowCenterWidth.rawValue) as? Int
-            ?? windowDefaults.centerWidth
+            ?? WindowPlacementEngine.defaultCenterWidth
         commandFolder = defaults.string(forKey: Key.commandFolder.rawValue) ?? ""
-        settingsFileEnabled = defaults.bool(forKey: Key.settingsFileEnabled.rawValue)
         emojiGridColumns =
             EmojiGridColumns(rawValue: defaults.integer(forKey: Key.emojiGridColumns.rawValue))
             ?? .default

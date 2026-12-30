@@ -21,6 +21,9 @@ final class FolderCommandCoordinator {
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     /// When the last successful read ended; a summon inside `AppIndex.rescanInterval` keeps it.
     @ObservationIgnored private var lastReadEnded: ContinuousClock.Instant?
+    /// Whether a read has ended, found or not, so settings.json can tell missing from unread.
+    @ObservationIgnored private(set) var hasRead = false
+    @ObservationIgnored var onRead: (() -> Void)?
 
     init(
         settings: AppSettings, appIndex: AppIndex, hotKeys: HotKeyManager,
@@ -56,10 +59,12 @@ final class FolderCommandCoordinator {
         monitor.start()
         self.monitor = monitor
         commands = nil
+        refreshTask?.cancel()
+        refreshTask = nil
         refresh()
     }
 
-    /// A chosen folder is kept `~`-relative, so a backup lands it in the other Mac's home.
+    /// A chosen folder is kept `~`-relative, so settings.json lands it in another Mac's home.
     func chooseFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -83,7 +88,11 @@ final class FolderCommandCoordinator {
         refreshTask = Task {
             let folder = self.folder
             let found = await Task.detached { CommandFolderScanner.scan(folder) }.value
+            // Another folder was chosen meanwhile, and its own read replaced this one.
+            guard !Task.isCancelled else { return }
             refreshTask = nil
+            hasRead = true
+            defer { onRead?() }
             // An unreadable folder keeps the last good read, and with it every alias and binding.
             guard let found else { return }
             lastReadEnded = .now

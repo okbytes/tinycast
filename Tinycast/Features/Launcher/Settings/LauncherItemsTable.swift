@@ -13,7 +13,6 @@ struct LauncherItemsTable: NSViewRepresentable {
 
     /// Leave a little of the Form's edge inset at the first and last rows.
     static let tableOverhang: CGFloat = 10
-    static let searchDividerHeight: CGFloat = 1
     static let rowHeight: CGFloat = 45
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -35,10 +34,7 @@ struct LauncherItemsTable: NSViewRepresentable {
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
         context.coordinator.table = table
-        let container = OverhangingTableView(
-            table: table,
-            topOverhang: Self.tableOverhang + Self.searchDividerHeight,
-            bottomOverhang: Self.tableOverhang)
+        let container = OverhangingTableView(table: table, overhang: Self.tableOverhang)
         context.coordinator.container = container
         return container
     }
@@ -51,7 +47,7 @@ struct LauncherItemsTable: NSViewRepresentable {
         let rows = CGFloat(entries.count) * Self.rowHeight
         return CGSize(
             width: proposal.width ?? nsView.frame.width,
-            height: rows - 2 * Self.tableOverhang - Self.searchDividerHeight)
+            height: rows - 2 * Self.tableOverhang)
     }
 
     @MainActor
@@ -130,13 +126,11 @@ struct LauncherItemsTable: NSViewRepresentable {
 /// Hangs the table into the `Form` row's padding: negative padding doesn't move an AppKit view.
 private final class OverhangingTableView: NSView {
     private let table: NSTableView
-    private let topOverhang: CGFloat
-    private let bottomOverhang: CGFloat
+    private let overhang: CGFloat
 
-    init(table: NSTableView, topOverhang: CGFloat, bottomOverhang: CGFloat) {
+    init(table: NSTableView, overhang: CGFloat) {
         self.table = table
-        self.topOverhang = topOverhang
-        self.bottomOverhang = bottomOverhang
+        self.overhang = overhang
         super.init(frame: .zero)
         addSubview(table)
     }
@@ -148,9 +142,7 @@ private final class OverhangingTableView: NSView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        table.frame = NSRect(
-            x: bounds.minX, y: bounds.minY - topOverhang,
-            width: bounds.width, height: bounds.height + topOverhang + bottomOverhang)
+        table.frame = bounds.insetBy(dx: 0, dy: -overhang)
     }
 }
 

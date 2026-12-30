@@ -239,7 +239,7 @@ struct DockRecoveryTests {
         let display = Engine.Screen(id: 1, frame: CGRect(x: 0, y: 0, width: 1920, height: 1080), usableFrame: usable)
         precondition(Engine.pinnedLines(on: display, inset: 0).isEmpty, "a side Dock takes no bottom space")
         let lines = Engine.pinnedLines(on: display, inset: 70)
-        for (command, step) in [(WindowCommand.ID.center, 0), (.quarter, 2), (.quarter, 3)] {
+        for (command, step) in [(WindowCommand.ID.center, 0), (.half, 0), (.half, 1)] {
             var live = CGRect(x: 100, y: 100, width: 600, height: 400)
             guard let placement = Engine.placement(
                 for: Engine.Input(command: command, windowFrame: live, screens: [display], step: step))

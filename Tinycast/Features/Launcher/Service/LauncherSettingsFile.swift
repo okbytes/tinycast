@@ -1,6 +1,6 @@
 import Foundation
 
-/// Launcher items in settings.json: each app, system action and built-in command as a record.
+/// Launcher items in settings.json: each app, action and command with something set, as a record.
 @MainActor
 final class LauncherSettingsFile {
     private typealias Record = LauncherFileFormat.Record
@@ -11,7 +11,11 @@ final class LauncherSettingsFile {
         let action: HotKeyAction?
     }
 
-    private struct BundleRecords {
+    /// A section whose items come and go, so a record can wait for one that isn't here yet.
+    private struct Discovered {
+        let noun: String
+        let known: () -> Set<String>
+        let item: (String) -> Item
         var applied: Set<String> = []
         var waiting: [String: Record] = [:]
     }
@@ -20,16 +24,55 @@ final class LauncherSettingsFile {
     private let aliases: AliasStore
     private let visibility: VisibilityStore
     private let shortcuts: HotKeySettingsFile
-    private var bundleRecords: [SettingsFileKey: BundleRecords] = [:]
+    private let folderCommandIDs: () -> [String]
+    private var discovered: [SettingsFileKey: Discovered] = [:]
 
     init(
         appIndex: AppIndex, aliases: AliasStore, visibility: VisibilityStore,
-        shortcuts: HotKeySettingsFile
+        shortcuts: HotKeySettingsFile, folderCommandIDs: @escaping () -> [String]
     ) {
         self.appIndex = appIndex
         self.aliases = aliases
         self.visibility = visibility
         self.shortcuts = shortcuts
+        self.folderCommandIDs = folderCommandIDs
+    }
+
+    func appsBinding(for key: SettingsFileKey) -> SettingsFileBinding {
+        discoveredBinding(
+            for: key,
+            section: Discovered(
+                noun: "app",
+                known: { [appIndex, shortcuts] in
+                    // A bound app outside the search scopes keeps its shortcut, so it counts too.
+                    Set(appIndex.apps.lazy.filter { $0.kind == .application }.compactMap(\.bundleID))
+                        .union(shortcuts.hotKeys.boundBundleIDs)
+                },
+                item: { Item(name: $0, preferenceKey: $0, action: .app(bundleID: $0)) }))
+    }
+
+    func folderCommandsBinding(for key: SettingsFileKey) -> SettingsFileBinding {
+        discoveredBinding(
+            for: key,
+            section: Discovered(
+                noun: "command",
+                known: { [folderCommandIDs, shortcuts] in
+                    Set(folderCommandIDs()).union(shortcuts.hotKeys.boundFolderCommandIDs)
+                },
+                item: { id in
+                    Item(
+                        name: id, preferenceKey: FolderCommand.entryID(for: id),
+                        action: .folderCommand(id: id))
+                }))
+    }
+
+    func windowCommandsBinding(for key: SettingsFileKey) -> SettingsFileBinding {
+        let items = WindowCommandCatalog.all.map { command in
+            Item(
+                name: command.id.rawValue, preferenceKey: command.entryID,
+                action: .windowCommand(id: command.id))
+        }
+        return catalogBinding(for: key, items: items, noun: "window command")
     }
 
     func systemActionsBinding(for key: SettingsFileKey) -> SettingsFileBinding {
@@ -62,18 +105,17 @@ final class LauncherSettingsFile {
             })
     }
 
-    func applyInstalled() -> [SettingsFileIssue] {
+    /// Applies each record that was waiting for an item the last scan or folder read found.
+    func applyDiscovered() -> [SettingsFileIssue] {
         var issues: [SettingsFileIssue] = []
-        for (key, var held) in bundleRecords {
-            guard !held.waiting.isEmpty else { continue }
-            let known = knownBundleIDs()
-            let ready = held.waiting.filter { known.contains($0.key) }
+        for (key, section) in discovered where !section.waiting.isEmpty {
+            let known = section.known()
+            let ready = section.waiting.filter { known.contains($0.key) }
             guard !ready.isEmpty else { continue }
-            held.applied.formUnion(ready.keys)
-            for name in ready.keys { held.waiting[name] = nil }
-            bundleRecords[key] = held
-            let items = ready.keys.sorted().map { item($0) }
-            issues += apply(ready, to: items, noun: "app", key: key)
+            discovered[key]?.applied.formUnion(ready.keys)
+            discovered[key]?.waiting = section.waiting.filter { !known.contains($0.key) }
+            let items = ready.keys.sorted().map(section.item)
+            issues += apply(ready, to: items, noun: section.noun, key: key)
         }
         return issues + shortcuts.commit()
     }
@@ -101,51 +143,39 @@ final class LauncherSettingsFile {
             })
     }
 
-    func appsBinding(for key: SettingsFileKey) -> SettingsFileBinding {
-        SettingsFileBinding(
+    private func discoveredBinding(
+        for key: SettingsFileKey, section: Discovered
+    ) -> SettingsFileBinding {
+        discovered[key] = section
+        return SettingsFileBinding(
             key,
             read: { [self] in
-                let state = bundleRecords[key]
-                let known = knownBundleIDs().union(state?.applied ?? [])
-                let live = customized(known.map { item($0) })
+                let section = discovered[key] ?? section
+                let live = customized(section.known().union(section.applied).map(section.item))
                 let liveNames = Set(live.map(\.name))
-                let held = (state?.waiting ?? [:]).filter { !liveNames.contains($0.key) }
+                let held = section.waiting.filter { !liveNames.contains($0.key) }
                 let records = live + held.map { (name: $0.key, record: $0.value) }
                 return LauncherFileFormat.json(records.sorted { $0.name < $1.name })
             },
             write: { [self] json in
-                let previous = bundleRecords[key]
+                let previous = discovered[key] ?? section
                 let spelling = shortcuts.spelling
                 let read = LauncherFileFormat.records(from: json) { name in
-                    previous?.waiting[name] ?? record(of: item(name), spelling)
+                    previous.waiting[name] ?? record(of: section.item(name), spelling)
                 }
                 guard let decoded = read else { return [.invalidValue(key)] }
-                let known = knownBundleIDs().union(previous?.applied ?? [])
+                let known = section.known().union(previous.applied)
                 let present = decoded.records.filter { known.contains($0.key) }
-                bundleRecords[key] = BundleRecords(
-                    applied: Set(present.keys),
-                    waiting: decoded.records.filter { !known.contains($0.key) })
-                let live = customized(known.map { item($0) }).map(\.name)
-                let items = Set(live).union(present.keys).sorted().map { item($0) }
+                discovered[key]?.applied = Set(present.keys)
+                discovered[key]?.waiting = decoded.records.filter { !known.contains($0.key) }
+                let live = customized(known.map(section.item)).map(\.name)
+                let items = Set(live).union(present.keys).sorted().map(section.item)
                 return decoded.problems.map { .invalidEntry(key, $0) }
-                    + apply(present, to: items, noun: "app", key: key)
+                    + apply(present, to: items, noun: section.noun, key: key)
             })
     }
 
     // MARK: - Items
-
-    private func item(_ bundleID: String) -> Item {
-        Item(name: bundleID, preferenceKey: bundleID, action: .app(bundleID: bundleID))
-    }
-
-    /// What Settings lists, plus a bound app outside the search scopes, which keeps its shortcut.
-    private func knownBundleIDs() -> Set<String> {
-        var bundleIDs = Set(shortcuts.hotKeys.boundBundleIDs)
-        for entry in appIndex.apps where entry.kind == .application {
-            if let bundleID = entry.bundleID { bundleIDs.insert(bundleID) }
-        }
-        return bundleIDs
-    }
 
     private func record(of item: Item, _ spelling: HotKeySpelling) -> Record {
         Record(

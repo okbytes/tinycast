@@ -3,18 +3,13 @@ import Foundation
 /// Every key settings.json holds, in the order the file lists them; the raw value is its path.
 enum SettingsFileKey: String, CaseIterable, Sendable {
     // Spelled out, so renaming a case can never rename a key in someone's file.
+    // First, because a `hyper+…` shortcut further down reads only once Hyper has a key.
+    case capsLockOverride = "keyOverrides.capsLock"
+    case rightCommandOverride = "keyOverrides.rightCommand"
+    case rightOptionOverride = "keyOverrides.rightOption"
     case launcherShortcut = "general.launcherShortcut"
     case showInMenuBar = "general.showInMenuBar"
-    case popToRootTimeout = "general.popToRootSeconds"
-    case escapeKeyBehavior = "general.escapeKeyBehavior"
-    case autoSwitchInputSource = "general.autoSwitchInputSource"
-    case hyperKey = "hyperKey.key"
-    case hyperKeyIncludesShift = "hyperKey.includesShift"
-    case hyperKeyQuickPress = "hyperKey.quickPress"
-    case mehKey = "hyperKey.mehKey"
-    case calcNumberStyle = "calculator.numberStyle"
     case launcherShowsSuggestions = "search.showsSuggestions"
-    case rootSearchSensitivity = "search.sensitivity"
     case applicationsEnabled = "applications.enabled"
     case searchScopes = "applications.searchScopes"
     case applications = "applications.apps"
@@ -23,18 +18,17 @@ enum SettingsFileKey: String, CaseIterable, Sendable {
     case builtInCommandsEnabled = "commands.builtInEnabled"
     case builtInCommands = "commands.builtIn"
     case commandFolder = "commands.folder"
+    case folderCommands = "commands.folderCommands"
     case windowManagementEnabled = "windowManagement.enabled"
     case windowManagementShowInLauncher = "windowManagement.showInLauncher"
-    case windowHalfStart = "windowManagement.halfStart"
-    case windowQuarterStart = "windowManagement.quarterStart"
     case windowCenterWidth = "windowManagement.centerWidthPercent"
-    case windowShortcuts = "windowManagement.shortcuts"
-    case windowAliases = "windowManagement.aliases"
+    case windowCommands = "windowManagement.commands"
     case clipboardEnabled = "clipboard.enabled"
     case clipboardRetention = "clipboard.retentionDays"
     case clipboardDefaultAction = "clipboard.defaultAction"
     case clipboardDisabledApps = "clipboard.disabledApps"
     case clipboardCommands = "clipboard.commands"
+    case pinnedEmoji = "emoji.pinned"
 
     /// The top-level object the key sits in.
     var section: String { String(rawValue.prefix { $0 != "." }) }

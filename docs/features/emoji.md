@@ -94,9 +94,9 @@ The header category menu filters the same ordered section model used by renderin
 default overview shows Pinned first, then Frequently Used and the catalog categories. Frequently Used
 shows the most recently used emoji, regardless of count, in at most two rows at the current column
 count; when a use or a density change rewrites it, the selection follows its emoji. Pinned glyphs live in `emoji-pinned.json` under Application Support; their order is explicit
-user data and is also carried by the configuration backup. A new pin is appended without moving the
+user data and is also carried by settings.json. A new pin is appended without moving the
 current selection; the Actions menu or ⌥⌘↑/↓ can then move it up or down inside Pinned. Every position
-is counted over the pins the catalog can show, so a stored glyph it lacks — from a newer backup — never
+is counted over the pins the catalog can show, so a stored glyph it lacks — from a newer Mac's settings.json — never
 shifts one.
 
 The default skin tone is `EmojiSkinTone.none`. For a single modifier base, the tone goes immediately

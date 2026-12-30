@@ -16,6 +16,12 @@ struct HIDUsage: Hashable, Sendable, CustomStringConvertible {
     static let escape = HIDUsage(page: keyboardPage, usage: 0x29)
     static let space = HIDUsage(page: keyboardPage, usage: 0x2C)
     static let capsLock = HIDUsage(page: keyboardPage, usage: 0x39)
+    static let rightArrow = HIDUsage(page: keyboardPage, usage: 0x4F)
+    static let leftArrow = HIDUsage(page: keyboardPage, usage: 0x50)
+    static let downArrow = HIDUsage(page: keyboardPage, usage: 0x51)
+    static let upArrow = HIDUsage(page: keyboardPage, usage: 0x52)
+    static let rightOption = HIDUsage(page: keyboardPage, usage: 0xE6)
+    static let rightCommand = HIDUsage(page: keyboardPage, usage: 0xE7)
 
     /// Keyboard-page usages below this are error and rollover codes, never keys.
     static let firstKeyUsage: UInt16 = 0x04

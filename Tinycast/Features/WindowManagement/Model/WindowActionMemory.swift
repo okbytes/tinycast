@@ -7,7 +7,7 @@ struct WindowActionMemory<Key: Hashable> {
         /// Where we *observed* it after our last write — not what we asked for. See `decide`.
         var appliedFrame: CGRect
         var command: WindowCommand.ID
-        /// The slot it landed in; a chain continues from here, whatever Settings now says.
+        /// The slot it landed in; a chain continues from here.
         var step: Int
         /// Where it landed; a press from any other display starts a new chain.
         var screenID: Int

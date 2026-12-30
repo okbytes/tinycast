@@ -1,26 +1,28 @@
 # Key Remapping
 
-The **Hyper** and **Meh** keys turn one physical key on the built-in keyboard into a held chord —
-⌃⌥(⇧)⌘ and ⌃⌥⇧. Tinycast does it below every event tap, by taking the built-in keyboard over and
-retyping it through a virtual one, so a remap keeps working where a `CGEventTap` goes blind: Secure
-Input, a stalled main thread, a missed modifier release. External keyboards are left alone.
+Key Overrides reassign the three keys on the built-in keyboard that are worth more than what they do:
+
+| Key | Choices |
+| --- | --- |
+| **Caps Lock** | Escape when tapped; Control, Option or Command when held, with H J K L as ← ↓ ↑ → |
+| **Right Command**, **Right Option** | Hyper with Shift (⌃⌥⇧⌘), Hyper (⌃⌥⌘) or Meh (⌃⌥⇧) |
+
+Tinycast does it below every event tap, by taking the built-in keyboard over and retyping it through a
+virtual one, so an override keeps working where a `CGEventTap` goes blind: Secure Input, a stalled main
+thread, a missed modifier release. External keyboards are left alone.
 
 The virtual keyboard is pqrs's [Karabiner-DriverKit-VirtualHIDDevice][driver], the driver
 Karabiner-Elements and kanata use. It is installed separately and signed by its author, which is what
-spares Tinycast a DriverKit entitlement: the driver's commands only have to come from root.
+spares Tinycast a DriverKit entitlement: the driver's commands only have to come from root. Karabiner-Elements
+itself is not needed.
+
+| Without the driver | Why it isn't enough |
+| --- | --- |
+| `hidutil` or System Settings | Swaps one key for one key; nothing on tap, on hold or in combination |
+| `CGEventTap` | Blind under Secure Input, and macOS disables a tap that stalls |
+| Our own virtual device | Needs a CoreHID or DriverKit entitlement Apple grants case by case |
 
 [driver]: https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice
-
-## Keyboard Diagnostics
-
-Hyper and Meh can use Caps Lock or either Control, Shift, Option or Command key on the built-in
-keyboard. **Settings → General → Keyboard Diagnostics** lists the seized keyboard, the last
-decoded driver reply and why the helper last released the keyboard. No keystrokes are recorded.
-
-**Restart Remapping** requests a new driver connection. The helper releases the physical device
-and held virtual keys first. A request ID prevents the one-second health check from replaying a
-restart before the worker acknowledges it. The app bounds unanswered XPC requests and discards
-late replies from a replaced connection. External keyboards remain outside the remap.
 
 ## Invariants
 
@@ -31,8 +33,8 @@ late replies from a replaced connection. External keyboards remain outside the r
   for a second, ten seconds without a byte, or a write blocked for half a second drops the connection
   and with it the keyboard.
 - **The keyboard is held only while Tinycast holds a session.** The helper is configured over XPC, and
-  the session closing — a quit, a crash, a switch to another account, the Hyper and Meh keys both set
-  to None — releases it. A
+  the session closing — a quit, a crash, a switch to another account, every override set to
+  Off — releases it. A
   stale session closing after a newer one took over releases nothing (`HelperMailbox.closeSession`).
 - **A stalled keyboard thread kills the helper.** `HelperWatchdog` exits once the thread has not
   ticked for two seconds while the keyboard is held — armed from before the device is opened until it
@@ -51,7 +53,7 @@ late replies from a replaced connection. External keyboards remain outside the r
 | `Model/HIDUsage`, `VirtualHIDReport` | A usage page and usage; a report as the driver lays it out |
 | `Model/VirtualHIDWireFormat` | The daemon's client protocol: frames, requests, status pushes |
 | `Model/TopRowMap` | The built-in keyboard's F-key → system-action table |
-| `Model/KeyRemapEngine` | Seized input → virtual reports: chords, quick presses, the top row |
+| `Model/KeyRemapEngine` | Seized input → virtual reports: chords, Caps Lock, the top row |
 | `Model/KeyRemapConfiguration`, `KeyRemapHelperInterface` | What crosses XPC, and the shared names |
 | `Service/KeyRemapManager` | The app side: registers the helper, configures it, reports its health |
 | `Helper/` | The root LaunchDaemon, built as the `TinycastKeyboardHelper` target |
@@ -68,11 +70,12 @@ helper at all** — remapping needs a build signed by an Apple team.
 The helper is launched on demand rather than kept alive. Tinycast sends its configuration every
 second, which is also how a helper launchd restarted gets it back; the helper exits after thirty idle
 seconds, and at once when its own executable is replaced, so an updated app never talks to an old
-helper. Turning both keys off only closes the session — the registration, and the approval with it,
+helper. Turning every override off only closes the session — the registration, and the approval with it,
 stays.
 
 Everything on the keyboard path lives on one thread, `RemapWorker`'s: the seized device's
-`IOHIDQueue`, the driver socket, the engine and a 250 ms tick. Ordinary input stays on that thread.
+`IOHIDQueue`, the driver socket, the engine, a 250 ms tick and the one-shot timer that ends a Caps Lock
+tap. Ordinary input stays on that thread.
 `HelperMailbox` exchanges configuration and status with the XPC sessions on each tick.
 
 For the [⌃⌘Space fallback](hotkeys.md#overriding-a-macos-shortcut), the worker checks the current
@@ -119,8 +122,7 @@ a second login item; when Karabiner-Elements is installed, its daemon answers an
 Apple's driver translates layout-specific keys by type. With Apple's ids macOS attaches that driver,
 which marks the keyboard as having a Globe key and brings the fn layer for the arrows, Delete and
 Return; with pqrs's default ids, fn+← arrived as a plain ←. Apple keyboards also ignore a brief Caps
-Lock press, which a Quick Press tap is, so the helper overrides that delay to zero on the virtual
-keyboard, as Karabiner-Elements does. Each seize starts and ends with a keyboard reset, so nothing
+Lock press, so the helper overrides that delay to zero on the virtual keyboard, as Karabiner-Elements does. Each seize starts and ends with a keyboard reset, so nothing
 the virtual keyboard still held from an earlier one survives it.
 
 ## The engine
@@ -129,10 +131,30 @@ the virtual keyboard still held from an earlier one survives it.
 
 - A **bound key** never reaches the virtual keyboard. While held it ORs its modifiers — the left-side
   bits, which every consumer reads as fully pressed — into the keyboard report.
-- **Quick Press**: a bound key pressed with nothing else held and released within 250 ms, with nothing
-  pressed in between, lifts the chord and then taps Escape or Caps Lock. A tap never lifts a key the
-  user is physically holding.
 - Every other key, modifier, Globe and media key passes through on its own page.
+
+### Caps Lock
+
+Caps Lock is a tap until something says otherwise, and nothing goes out while it might still be one:
+
+- **Released within 250 ms with no other key pressed since**, it taps Escape. A letter that was already
+  down when it was pressed can lift in between without spoiling the tap. It never lifts an Escape the
+  user is physically holding.
+- **Held past 250 ms**, it presses its modifier, so Control-click and a held ⌘ work. `tapDeadline` is
+  when, and the worker's timer calls `settle` then; an input that arrives later than the deadline
+  settles it first, so a late timer can't turn a hold into a tap.
+- **Another key ends the wait at once.** The modifier goes out in a report of its own before the key, so
+  a fast ⌃C is never a bare c.
+- **H J K L are arrows**, by position. The modifier lifts first, so an arrow is bare; ⇧, ⌥, ⌘ and Globe
+  held as well join it (⇧ selects, ⌥ moves by words). Any other key lifts the arrows and brings the
+  modifier back.
+
+`sent` remembers what each key went out as, so a key lifts as what it was pressed as, whichever of the
+two is let go first. `releaseAll` forgets a pending tap instead of sending it: a restart must not type.
+
+Two limits follow from the order of events, not from the timer. Caps Lock then J, rolled quickly in Vim,
+is ↓ and not Escape then j; and a click inside the first 250 ms carries no modifier, because the
+trackpad is not the engine's to see.
 
 ### The top row
 
@@ -151,6 +173,6 @@ if fn moved in between.
 
 1. Install the driver package from its releases page and run its manager's `activate`, approving the
    driver extension under **Login Items & Extensions → Driver Extensions**.
-2. Choose a Hyper or Meh key in **Settings → General**, and allow the helper when asked.
+2. Choose an override in **Settings → General → Key Overrides**, and allow the helper when asked.
 3. Add the helper under **Privacy & Security → Input Monitoring** when Settings asks; the keyboard is
    taken over within a couple of seconds.

@@ -1,20 +1,6 @@
 import Foundation
 
 /// Whether the calculator follows the Mac's number format or always reads and writes English.
-enum CalcNumberStyle: String, CaseIterable, Identifiable, Sendable {
-    case system
-    case english
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .system: "System"
-        case .english: "English"
-        }
-    }
-}
-
 /// Separators the user writes; the engine only reads English. See docs/features/calculator.md.
 struct CalcNumberFormat: Equatable, Sendable {
     let decimalSeparator: Unicode.Scalar

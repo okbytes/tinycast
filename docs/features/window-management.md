@@ -1,7 +1,7 @@
 # Window Management
 
-Rectangle-style window actions — Half, Quarter, Maximize, Center and edge moves — searchable in the
-palette and bindable to global shortcuts. 8 commands, no new dependencies and no new permission: they
+Rectangle-style window actions — Half, Maximize, Center and edge moves — searchable in the
+palette and bindable to global shortcuts. 7 commands, no new dependencies and no new permission: they
 reuse the Accessibility grant clipboard paste already needs.
 
 Ships **off**. Settings › Window Management is the switch, and while it is off there are no launcher
@@ -27,7 +27,7 @@ entries and a still-registered shortcut moves nothing.
 
 | File                                             | Imports                      | Role                                                                |
 | ------------------------------------------------ | ---------------------------- | ------------------------------------------------------------------- |
-| `Model/WindowCommand.swift`          | Foundation                   | Catalog: id, name, symbol, group, `resizes`, `cycleLength(for:)`; Half's sides and Quarter's corners |
+| `Model/WindowCommand.swift`          | Foundation                   | Catalog: id, name, symbol, group, `resizes`, `cycleLength(for:)`; Half's sides |
 | `Model/WindowPlacementEngine.swift`  | Foundation + CoreGraphics    | **Pure.** Command geometry, write order and Dock recovery state                          |
 | `Model/WindowActionMemory.swift`     | Foundation + CoreGraphics    | **Pure.** Per-window cycle position                                 |
 | `Service/AXWindowAccess.swift`       | AppKit + ApplicationServices | `@MainActor`. All AX calls, including timeout setup, frame writes and observers  |
@@ -45,18 +45,16 @@ reading a clock. CoreGraphics is needed only because `CGRect`'s `Equatable` conf
 overlay rather than in Foundation.
 
 Adding a command is five edits in `WindowCommand.swift` (a case in `ID`, plus `name`, `symbol`,
-`group` and `cycleLength(for:)` arms), arms in `WindowPlacementEngine.placement` and `firstStep`, and
-bumping `commands.count == 8` and its group count in the harness. Every one of those switches is
-exhaustive, so the compiler lists them. A command with a setting of its own also needs an arm in
-`WindowManagementSettingsView.preference(for:)`, whose `default` will not flag a missing one. A
-command opening a new family needs a `Group` case, a `SettingsAnchor` for its section, an arm in
+`group` and `cycleLength(for:)` arms), an arm in `WindowPlacementEngine.placement`, and
+bumping `commands.count == 7` and its group count in the harness. Every one of those switches is
+exhaustive, so the compiler lists them. A command opening a new family needs a `Group` case, a `SettingsAnchor` for its section, an arm in
 the view's `header(for:)` and a search entry; `ID.allCases` stays in group order.
 
 ## Coordinate space
 
 **`WindowPlacementEngine` works exclusively in AX space**: global coordinates, top-left origin, +Y pointing
 _down_. `AXGeometry` is the only place that converts to and from Cocoa's bottom-left space.
-The visible consequence is that a top-left Quarter has `minY == usableFrame.minY`, which the harness asserts
+The visible consequence is that a Half has `minY == usableFrame.minY`, which the harness asserts
 specifically to stop a bottom-left convention creeping back in.
 
 The flip is anchored on the **primary** display's height — the display whose Cocoa frame origin is
@@ -80,7 +78,7 @@ explains when Tinycast can safely recover it.
 
 ## Geometry
 
-**Tiles** — Half, Quarter and Center — come from fractional bounds of `usableFrame`, with no gap
+**Tiles** — Half and Center — come from fractional bounds of `usableFrame`, with no gap
 between windows. Rects are rounded on their four **edges**, not origin + size, so two tiles sharing a
 fractional boundary (720.5 for halves of 1441) round it identically — no overlaps, no one-point seams.
 
@@ -92,9 +90,8 @@ centred, a top-aligned one stays top-aligned. A second press is a no-op, and nei
 display ever changes.
 
 **Center** is a share of the display's width at its full height, horizontally centred. The share is
-**Center width** in Settings, 75% unless changed, between 20% and 100%, and 100% is a Maximize.
-settings.json and a backup refuse a width outside that range and keep the current one;
-`clampedCenterWidth` catches anything else, such as a raw `defaults write`. Center normally anchors
+the percentage on its own row in Settings, 75% unless changed, between 20% and 100%, and 100% is a
+Maximize. settings.json refuses a width outside that range and keeps the current one; `clampedCenterWidth` catches anything else, such as a raw `defaults write`. Center normally anchors
 a constrained size on both axes. A measured Dock fit keeps its safe Y while the accepted width is
 centred horizontally.
 
@@ -103,19 +100,10 @@ edge rather than shoving the window off the far side.
 
 ## Cycling
 
-**Half and Quarter cycle; nothing else does.** `WindowCommandCatalog.cycleLength(for:)` is the whole
-rule: 2 for Half, 4 for Quarter, 1 for the rest. A step is an index into the command's own order,
-`HalfSide.cycle` (left, right) or `QuarterCorner.cycle` (top left, top right, bottom right, bottom
-left, so each step moves to a neighbouring corner rather than across the diagonal). Both commands
-resolve through that one order, so a new side or corner joins the cycle by joining the array.
-
-**Settings names where a chain starts, never where it goes next.** A press that starts a new chain
-lands on `WindowPlacementEngine.firstStep` — **Half starts on** (Left unless changed) or **Quarter
-starts at** (Top Left unless changed). A press that continues one takes the slot after the one the
-window is in, which `WindowActionMemory` records as an index. Changing the starting position between
-two presses therefore never reinterprets a chain under way: the window keeps moving from where it
-is. The two choices travel with Center's width as `WindowPlacementEngine.Preferences`, and
-`Preferences.standard` is the one place their defaults are written.
+**Half cycles; nothing else does.** `WindowCommandCatalog.cycleLength(for:)` is the whole rule: 2 for
+Half, 1 for the rest. A step is an index into `HalfSide.allCases`, left then right. A press that starts
+a new chain lands on the left; one that continues a chain takes the slot after the one the window is
+in, which `WindowActionMemory` records as an index.
 
 A press continues a chain only when the user hasn't moved the window since our last action, so
 `WindowActionMemory` answers that once. It is generic over the key so it stays Foundation-only: the
@@ -313,10 +301,8 @@ optional preferences, with missing values marked unknown. To watch the diagnosti
   and `conflictOwner` iterate `WindowCommand.ID.allCases` and `register` no-ops on an unbound command.
 - **`WindowCommandCoordinator.runWindowCommand(id:)`** is the one funnel for both palette activation and the global
   hotkey, so the feature switch cannot be bypassed by either.
-- **Settings** — `windowManagementEnabled` (off), `windowManagementShowInLauncher` (on),
-  `windowHalfStart` (`.left`), `windowQuarterStart` (`.topLeft`) and `windowCenterWidth` (75). All
-  five ride in settings backups: they grant no permission class of their own. Each of the last three
-  sits in Settings › Window Management directly under the command it tunes.
+- **Settings** — `windowManagementEnabled` (off), `windowManagementShowInLauncher` (on) and
+  `windowCenterWidth` (75), which sits in Center's own row.
 - **Per-command visibility** reuses `VisibilityStore` as-is; clearing a recorded shortcut is how a
   hotkey is disabled, so there is no separate per-command enabled flag. Each command
   row carries an alias field, dimmed while its entry is hidden from the launcher. Window commands
@@ -330,7 +316,7 @@ pointer margins, smart write ordering and a deterministic geometry sweep. `Tests
 replays the recovery state and AX writer with synthetic inputs. It covers silent clearance, stale and
 fresh baselines, multiple displays, late refits, hidden-window expiry, identity ambiguity, ownership,
 mouse vetoes, pinned and side Docks, strip and backdrop classification, capped Center and bottom
-tiles, rollback, origin drift and read retries. `window-file-test` covers settings file syntax.
+tiles, rollback, origin drift and read retries.
 Run each harness separately with `./scripts/run-tests.sh <harness-name>`.
 
 Hardware checks still require a Mac with real target windows.
@@ -338,7 +324,7 @@ Hardware checks still require a Mac with real target windows.
 1. Try a fixed-size window. It should retain its size and move only if the position is writable.
 2. Tile a window on a secondary display above the primary, then unplug that display during a pending
    repair. The old rectangle must never be written on the remaining display.
-3. Press Half and Quarter repeatedly. Check cycling, user-drag cancellation and the first step after
+3. Press Half repeatedly. Check cycling, user-drag cancellation and the first step after
    a failed write. Include a cell-based terminal.
 4. During a genuine auto-hide reservation, place two siblings identically. Hide one, move the other
    and let the reservation clear. Only the unchanged sibling should recover on return. Confirm a

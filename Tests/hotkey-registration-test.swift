@@ -169,8 +169,8 @@ struct HotKeyRegistrationTests {
         await wait { keyboard.registrations.count == 1 && keyboard.listening }
         manager.setBinding(nil, for: action)
         manager.setBinding(.modifier(.leftControl), for: other)
-        precondition(manager.remappedKeyConflict(.leftControl) != nil)
-        precondition(manager.remappedKeyConflict(.rightControl) == nil)
+        precondition(manager.tapAction(on: .leftControl) != nil)
+        precondition(manager.tapAction(on: .rightControl) == nil)
         manager.setBinding(nil, for: other)
         precondition(keyboard.registrations.isEmpty && !keyboard.listening)
         await testOverride(defaults, keyboard)

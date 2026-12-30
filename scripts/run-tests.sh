@@ -146,9 +146,10 @@ run launcher-settings-file-test \
                            Tinycast/Features/HotKeys/Model/HotKeySpelling.swift \
                            Tinycast/Features/HotKeys/Model/DoubleTapModifier.swift \
                            Tinycast/Features/HotKeys/Model/ModifierKey.swift \
-                           Tinycast/Features/HotKeys/Model/HyperKey.swift \
+                           Tinycast/Features/HotKeys/Model/KeyOverride.swift \
                            Tinycast/Platform/ASCIIKeyboardLayout.swift \
                            Tinycast/Platform/LinkDestination.swift \
+                           Tinycast/Features/CommandFolder/Model/FolderCommand.swift \
                            Tinycast/Features/SystemActions/Model/SystemAction.swift \
                            Tinycast/Features/WindowManagement/Model/WindowCommand.swift
 run folder-command-test    Tinycast/Features/CommandFolder/Model/*.swift
@@ -163,15 +164,9 @@ CLIPS="Tinycast/Features/Clipboard/Model/*.swift Tinycast/Platform/LinkDestinati
 run clipboard-test         $CLIPS
 run pin-slots-test         Tinycast/Features/Clipboard/Model/PinSlots.swift
 run clipboard-search-test  $CLIPS
-run paste-sequence-test    $CLIPS
-run clipboard-text-test    $CLIPS \
-                           Tinycast/Features/Clipboard/Service/ClipboardTextExtractor.swift \
-                           Tinycast/Features/Clipboard/Service/ClipboardTextIndexer.swift \
-                           Tinycast/Features/Clipboard/Service/ClipboardTextWorker.swift \
-                           Tinycast/Platform/ProcessExit.swift
 run image-thumbnail-test   Tinycast/Platform/Images/ImageThumbnail.swift $DERIVATIVE \
                            Tinycast/Platform/Images/ThumbnailCache.swift Tinycast/Platform/ProcessExit.swift \
-                           Tinycast/Features/Clipboard/Service/ImageThumbnailWriter.swift
+                           Tinycast/Platform/Images/Helper/ImageThumbnailWriter.swift
 run quick-look-test        Tinycast/Platform/QuickLookPolicy.swift
 run pasteboard-test        Tinycast/Features/Clipboard/UI/ClipboardEditField.swift \
                            Tinycast/Platform/PasteboardFiles.swift \
@@ -216,8 +211,7 @@ run scroll-reveal-test     Tinycast/DesignSystem/Scrolling/SelectionReveal.swift
 run keyboard-focus-test    Tinycast/DesignSystem/Interaction/KeyboardFocus.swift
 run palette-escape-test    Tinycast/Palette/PaletteMode.swift \
                            Tinycast/Palette/PaletteEscapeAction.swift \
-                           Tinycast/Palette/CommandEscapeTap.swift Tinycast/Platform/KeyEventTap.swift \
-                           Tinycast/Features/Settings/EscapeKeyBehavior.swift
+                           Tinycast/Palette/CommandEscapeTap.swift Tinycast/Platform/KeyEventTap.swift
 run palette-navigation-test Tinycast/Palette/PaletteState.swift \
                            Tinycast/Palette/PaletteFocusGuard.swift \
                            Tinycast/Palette/PaletteShortcut.swift \
@@ -234,8 +228,7 @@ run palette-tab-test       Tinycast/Palette/PaletteMode.swift \
                            Tinycast/Palette/PaletteTabAction.swift
 run command-escape-tap-test Tinycast/Palette/CommandEscapeTap.swift Tinycast/Platform/KeyEventTap.swift
 run key-remap-test         Tinycast/Features/KeyRemap/Model/*.swift \
-                           Tinycast/Features/KeyRemap/Helper/HelperMailbox.swift \
-                           Tinycast/Features/HotKeys/Model/HyperKey.swift
+                           Tinycast/Features/KeyRemap/Helper/HelperMailbox.swift
 run dictionary-test        Tinycast/Features/Dictionary/Model/DictionaryEntry.swift \
                            Tinycast/Features/Dictionary/Model/DictionaryMarkup.swift
 run hotkey-test            Tinycast/Features/HotKeys/Model/DoubleTapModifier.swift \
@@ -244,7 +237,7 @@ run hotkey-test            Tinycast/Features/HotKeys/Model/DoubleTapModifier.swi
                            Tinycast/Features/HotKeys/Model/DoubleTapDetector.swift \
                            Tinycast/Features/HotKeys/Model/HotKeyBinding.swift \
                            Tinycast/Features/HotKeys/Model/HotKeySpelling.swift \
-                           Tinycast/Features/HotKeys/Model/HyperKey.swift \
+                           Tinycast/Features/HotKeys/Model/KeyOverride.swift \
                            Tinycast/Platform/ASCIIKeyboardLayout.swift \
                            Tinycast/Features/HotKeys/Service/KeyShortcut.swift \
                            Tinycast/Features/HotKeys/Model/HotKeyAction.swift \
@@ -278,29 +271,17 @@ run window-command-test    Tinycast/Features/WindowManagement/Model/WindowComman
 run dock-recovery-test     Tinycast/Features/WindowManagement/Model/WindowCommand.swift \
                            Tinycast/Features/WindowManagement/Model/WindowPlacementEngine.swift \
                            Tinycast/Features/WindowManagement/Service/AXWindowAccess.swift
-run window-file-test       Tinycast/Features/WindowManagement/Model/WindowCommand.swift \
-                           Tinycast/Features/WindowManagement/Model/WindowManagementFileFormat.swift \
-                           Tinycast/Features/Settings/Model/SettingsFileJSON.swift
 run app-installation-test  Tinycast/Features/Launcher/Service/AppLauncher.swift
 run uninstall-test         Tinycast/Features/Uninstall/Model/UninstallTarget.swift \
                            Tinycast/Features/Uninstall/Model/UninstallSearchRoot.swift \
                            Tinycast/Features/Uninstall/Model/UninstallRules.swift \
                            Tinycast/Features/Uninstall/Model/UninstallProtection.swift \
                            Tinycast/Features/Uninstall/Model/UninstallPlan.swift
-run settings-backup-test   Tinycast/Features/Settings/AppSettingsKey.swift \
-                           Tinycast/Features/Backup/Model/SettingsBackupCoverage.swift
 run settings-file-test     Tinycast/Features/Settings/AppSettingsKey.swift \
                            Tinycast/Features/Settings/Model/*.swift \
                            Tinycast/Features/Settings/Service/SettingsFileMonitor.swift \
                            Tinycast/Features/Settings/Service/SettingsFileRepository.swift \
                            Tinycast/Platform/AppPaths.swift
-run backup-archive-test    Tinycast/Platform/AppPaths.swift \
-                           Tinycast/Features/Backup/Model/BackupArchive.swift \
-                           Tinycast/Features/Backup/Model/BackupBundle.swift \
-                           Tinycast/Features/Backup/Model/BackupCategory.swift \
-                           Tinycast/Features/Backup/Model/BackupClipboardItem.swift \
-                           Tinycast/Features/Backup/Model/BackupManifest.swift \
-                           Tinycast/Features/Backup/Service/BackupStaging.swift
 run settings-history-test  Tinycast/Features/Settings/SettingsTab.swift \
                            Tinycast/Features/Settings/SettingsHistory.swift \
                            Tinycast/Features/Settings/SettingsAnchor.swift \

@@ -24,9 +24,9 @@ Independently of the folder tree, every mature subsystem has converged on the sa
 │ Uninstall{Target,SearchRoot,Rules,Protection,Plan} ·                       │
 │ LinkDestination · FolderCommand ·                                          │
 │ DoubleTap{Modifier,Detector} · ClipboardStore ·                            │
-│ AppSettingsKey · SettingsBackupCoverage · KeyRemapEngine · TopRowMap ·     │
-│ SettingsFile{JSON,Key,Value,Format,Binding,Issue} ·                        │
-│ HotKeySpelling · WindowManagementFileFormat ·                              │
+│ AppSettingsKey · KeyRemapEngine · TopRowMap ·                              │
+│ SettingsFile{JSON,Key,Value,Format,Binding,Coverage,Issue} ·               │
+│ HotKeySpelling · LauncherFileFormat ·                                      │
 └──────────────────────────────────┬─────────────────────────────────────────┘
                                    │ consumed by
 ┌─ EFFECT ─────────────────────────▼─────────────────────────────────────────┐
@@ -82,8 +82,7 @@ the shared primitives and system shims every feature draws on. Neither may depen
 app: the stores (`AppIndex`, `ClipboardStore`,
 `VisibilityStore`, `AliasStore`, `LauncherRankingStore`, `CalculatorHistoryStore`,
 `CurrencyRateStore`, `FrequentEmojiStore`), the managers, monitors and clocks
-(`ClipboardManager`, the opt-in `ClipboardTextIndexer`, the opt-in `SettingsFileRepository`,
-`HotKeyManager`, `KeyRemapManager`, `RunningAppsMonitor`), the shared state
+(`ClipboardManager`, `SettingsFileRepository`, `HotKeyManager`, `KeyRemapManager`, `RunningAppsMonitor`), the shared state
 (`AppSettings`, `PaletteState`, `UninstallSession`), the eleven feature coordinators, and the
 window controllers.
 
@@ -101,11 +100,9 @@ fine too; deciding something with one is what the rule forbids. `showNotice`, `c
 
 New long-lived state belongs on `AppCore`, wired in `start()`. Do not create a competing singleton: this is a singleton, not a container.
 
-Clipboard text recognition runs outside the process. `AppCore` owns the indexer;
-the stateless `ClipboardTextWorker` runs one bundled `ClipboardTextHelper` per item, from
-`Contents/Helpers`, and reaps it before returning. Vision's and PDFKit's allocations therefore belong
-to a process that exits, and the helper — which has no database, clipboard or settings access — is
-handed an input path and answers with bounded text down a pipe.
+Thumbnails of large images are made outside the process, by a bundled `ImageThumbnailHelper` run once
+per image from `Contents/Helpers`, so a full-size decode never lands in the resident app. It is handed
+an input path and an output path, and has no database, clipboard or settings access.
 
 Key remapping runs in a second bundled helper, `TinycastKeyboardHelper`, which is a root LaunchDaemon
 rather than a child process: seizing the built-in keyboard and driving pqrs's virtual one both need
@@ -207,8 +204,7 @@ Tinycast/
   DesignSystem/     Theme (the token source), KeyCapChip, Tooltip, SymbolImage,
                     GlassSurface, RowHighlight, PopoverMenu, SettingsComponents, Scrolling/,
                     Interaction/
-  Platform/         system shims: Permissions, LaunchAtLogin, InputSourceSwitcher, ScreenTarget,
-                    AppDisplayName,
+  Platform/         system shims: Permissions, LaunchAtLogin, ScreenTarget, AppDisplayName,
                     NotificationToken, AppPaths, Signposts, HealthTicker, Memo, ActivationPolicy,
                     Images/
   Palette/          the palette shell: PalettePanel, PaletteWindowController, RootPaletteView
@@ -219,7 +215,7 @@ Tinycast/
   Features/
     PaletteRowIndex.swift   the flat selection index — palette-owned, so it sits at the top
     Launcher/ Calculator/ Camera/ Emoji/ Dictionary/ CommandFolder/
-    Uninstall/ SystemActions/ HotKeys/ KeyRemap/ Backup/
+    Uninstall/ SystemActions/ HotKeys/ KeyRemap/
     WindowManagement/ Onboarding/ Settings/
     Clipboard/
         Model/      pure — the harness inputs
@@ -228,8 +224,8 @@ Tinycast/
         Settings/   the feature's own panes
     Settings/       the Settings shell only: SettingsCoordinator, the root/sidebar/detail views, the chrome,
                     navigation types, SettingsTab, AppSettings, AppSettingsKey, the settings file
-                    (Model/, Service/, SettingsFileSchema), and Panes/ for the two panes no feature
-                    owns
+                    (Model/, Service/, SettingsFileSchema), and Panes/ for General, the one pane no
+                    feature owns
 Tests/              the standalone harnesses, one Swift file each
 scripts/            run-tests.sh, the two data generators, packaging, formatting, editor setup
 ```
@@ -239,8 +235,8 @@ shell rather than the feature.
 
 Every `SettingsTab` maps to one `…SettingsView`, and each is a stock `Form` with
 `.formStyle(.grouped)` — see [ui.md](ui.md#settings). A pane lives with its feature; only a pane no
-feature owns (General, Permissions) lives in `Settings/Panes/`. The three launcher-category panes —
-Applications, System Actions, Commands — are thin wrappers over the shared
+feature owns (General) lives in `Settings/Panes/`. The three launcher-category panes — Applications,
+System Actions, Commands — are thin wrappers over the shared `LauncherItemsPane` and
 `LauncherItemsSection`.
 
 `SettingsTab` and `SettingsSection` both identify by the case itself, never by an index. A selectable

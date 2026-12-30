@@ -60,10 +60,6 @@ struct ClipboardScreen: PaletteScreen {
             guard let item = item(at: selection), item.offersQuickLook else { return false }
             core.clipboardCoordinator.toggleQuickLook(item)
             return true
-        case .copyText:
-            guard let item = item(at: selection), item.offersTextExtraction else { return false }
-            core.clipboardCoordinator.copyImageText(item)
-            return true
         default: return false
         }
     }
@@ -227,21 +223,9 @@ enum ClipboardActionsMenu {
                     core.clipboardCoordinator.togglePinnedClip(item)
                 })
         }
-        if item.offersTextExtraction {
-            items.append(
-                PopoverMenuItem(
-                    title: "Copy Text", systemImage: "doc.text.viewfinder",
-                    startsSection: true, shortcut: "⇧⌘T"
-                ) {
-                    core.clipboardCoordinator.copyImageText(item)
-                })
-        }
         if item.kind == .image || item.kind == .file {
             items.append(
-                PopoverMenuItem(
-                    title: "Show in Finder", systemImage: "folder",
-                    startsSection: !item.offersTextExtraction
-                ) {
+                PopoverMenuItem(title: "Show in Finder", systemImage: "folder", startsSection: true) {
                     core.clipboardCoordinator.revealClip(item)
                 })
         }

@@ -30,14 +30,13 @@ struct WindowManagementSettingsView: View {
         .settingsScrollTarget(.windowManagement)
     }
 
-    /// One section per catalog group, each command followed by the setting that tunes it.
+    /// One section per catalog group.
     private var commands: some View {
         ForEach(WindowCommandCatalog.grouped(), id: \.group) { section in
             Section {
                 ForEach(section.commands) { command in
                     WindowCommandSettingsRow(
                         command: command, showsInLauncher: settings.windowManagementShowInLauncher)
-                    preference(for: command.id)
                 }
             } header: {
                 header(for: section.group)
@@ -51,54 +50,6 @@ struct WindowManagementSettingsView: View {
         case .sizing: SettingsSectionHeader(.windowManagementSizing)
         case .moving: SettingsSectionHeader(.windowManagementMoving)
         }
-    }
-
-    @ViewBuilder
-    private func preference(for id: WindowCommand.ID) -> some View {
-        @Bindable var settings = settings
-        switch id {
-        case .half:
-            Picker(selection: $settings.windowHalfStart) {
-                ForEach(WindowCommand.HalfSide.allCases) { Text($0.title).tag($0) }
-            } label: {
-                SettingsRowTitle(.windowManagementSizing, "Half starts on")
-                Text("Pressing Half again moves it to the other side.")
-            }
-        case .quarter:
-            Picker(selection: $settings.windowQuarterStart) {
-                ForEach(WindowCommand.QuarterCorner.allCases) { Text($0.title).tag($0) }
-            } label: {
-                SettingsRowTitle(.windowManagementSizing, "Quarter starts at")
-                Text("Pressing Quarter again moves it clockwise.")
-            }
-        case .center:
-            LabeledContent {
-                HStack(spacing: Theme.Spacing.sm) {
-                    TextField("Center width", value: centerWidth, format: .number)
-                        .labelsHidden()
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: Theme.Size.settingsNumberField)
-                    Text("%").foregroundStyle(.secondary)
-                    Stepper(
-                        "Center width", value: centerWidth,
-                        in: WindowPlacementEngine.centerWidthRange, step: 5
-                    )
-                    .labelsHidden()
-                }
-            } label: {
-                SettingsRowTitle(.windowManagementSizing, "Center width")
-                Text("Of the screen, always at full height.")
-            }
-        default:
-            EmptyView()
-        }
-    }
-
-    /// A typed value outside the range snaps to its nearest end rather than being refused.
-    private var centerWidth: Binding<Int> {
-        Binding(
-            get: { settings.windowCenterWidth },
-            set: { settings.windowCenterWidth = WindowPlacementEngine.clampedCenterWidth($0) })
     }
 
     private var options: some View {
@@ -146,6 +97,8 @@ private struct WindowCommandSettingsRow: View {
             Image(systemName: command.sfSymbol)
                 .frame(width: SettingsListMetrics.iconSize)
         } trailing: {
+            if command.id == .center { CenterWidthField() }
+
             // The ranker never sees a hidden entry, so typing here would match nothing.
             AliasField(entry: entry)
                 .settingsEnabled(showsInLauncher && isVisible)
@@ -160,5 +113,30 @@ private struct WindowCommandSettingsRow: View {
             .launcherVisibilityHelp()
             .accessibilityLabel("Show \(command.name) in launcher")
         }
+    }
+}
+
+/// Center's share of the screen's width.
+private struct CenterWidthField: View {
+    @Environment(AppSettings.self) private var settings
+
+    /// A typed value outside the range snaps to its nearest end rather than being refused.
+    private var width: Binding<Int> {
+        Binding(
+            get: { settings.windowCenterWidth },
+            set: { settings.windowCenterWidth = WindowPlacementEngine.clampedCenterWidth($0) })
+    }
+
+    var body: some View {
+        HStack(spacing: Theme.Spacing.xs) {
+            TextField("Center width", value: width, format: .number)
+                .multilineTextAlignment(.trailing)
+                .frame(width: Theme.Size.settingsNumberField)
+            Text("%").foregroundStyle(.secondary)
+            Stepper(
+                "Center width", value: width, in: WindowPlacementEngine.centerWidthRange, step: 5)
+        }
+        .labelsHidden()
+        .help("How much of the screen’s width Center takes.")
     }
 }

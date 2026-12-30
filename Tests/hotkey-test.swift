@@ -486,10 +486,7 @@ struct DoubleTapDetectorTests {
             KeyShortcut.displayedHyperChord = { chord }
             // Hyper adds left device bits; a remapped right key may retain its own bit too.
             let leftBits: UInt64 = includesShift ? 0x2B : 0x29
-            let residues: [(HyperKeyPhysicalKey, UInt64)] = [
-                (.capsLock, 0), (.rightControl, 0x2000), (.rightOption, 0x40),
-                (.rightCommand, 0x10), (.rightShift, includesShift ? 0x4 : 0)
-            ]
+            let residues: [(ModifierKey, UInt64)] = [(.rightOption, 0x40), (.rightCommand, 0x10)]
             for (physicalKey, residue) in residues {
                 let flags = NSEvent.ModifierFlags(rawValue: chord.rawValue | UInt(leftBits | residue))
                 let keys = ModifierKey.held(in: UInt64(flags.rawValue), globeDown: false)

@@ -192,15 +192,10 @@ final class HotKeyManager {
         }
     }
 
-    func remappedKeyConflict(_ key: HyperKeyPhysicalKey) -> String? {
-        guard let modifier = ModifierKey(rawValue: key.rawValue) else { return nil }
-        for (binding, action) in modifierTaps {
-            if binding == .modifier(modifier) || binding == .doubleModifier(modifier) {
-                return "\(key.title) also triggers \(displayName(of: action)). "
-                    + "That shortcut will only work on an external keyboard."
-            }
-        }
-        return nil
+    /// The action a tap of `key` runs, which an override of that key takes away.
+    func tapAction(on key: ModifierKey) -> String? {
+        modifierTaps.first { $0.key == .modifier(key) || $0.key == .doubleModifier(key) }
+            .map { displayName(of: $0.value) }
     }
 
     func recordingConflict(_ binding: HotKeyBinding, for action: HotKeyAction) -> ShortcutCaptureSession.Conflict? {

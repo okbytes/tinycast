@@ -5,10 +5,11 @@ import Observation
 /// Mirrors the stores bound to it into settings.json, and applies the file's edits back to them.
 @MainActor
 final class SettingsFileRepository {
+    /// Every problem the last read or write met; empty once one goes cleanly.
     var onIssues: (([SettingsFileIssue]) -> Void)?
 
     private typealias Values = [SettingsFileKey: SettingsFileJSON]
-    private enum Operation { case start, replace, reload, save }
+    private enum Operation { case start, reload, save }
 
     private let fileURL: URL
     private let bindings: [SettingsFileBinding]
@@ -38,10 +39,10 @@ final class SettingsFileRepository {
         saveTask?.cancel()
     }
 
-    /// Follows both sides from here on. Only an explicit replacement may skip reading the file.
-    func start(importing: Bool) {
+    /// Applies the file, or writes one where there is none, and follows both sides from here on.
+    func start() {
         baseline = observedValues()
-        synchronize(importing ? .start : .replace, values: baseline)
+        synchronize(.start, values: baseline)
         monitor.onChange = { [weak self] in
             guard let self else { return }
             synchronize(.reload, values: currentValues())
@@ -57,11 +58,37 @@ final class SettingsFileRepository {
         save()
     }
 
+    /// Applies another settings file over the current values, which are kept beside the file.
+    func replace(with data: Data) throws(SettingsFileIssue) {
+        guard try !SettingsFileFormat.parse(data).values.isEmpty else { throw .noSettings }
+        let target = try resolvedTarget() ?? fileURL
+        saveTask?.cancel()
+        saveTask = nil
+        let previous = currentValues()
+        do {
+            try save(SettingsFileFormat.render(previous), to: previousURL)
+        } catch {
+            throw .unwritable
+        }
+        // An edit still waiting to be saved would otherwise outrank the file being imported.
+        baseline = previous
+        let imported = try apply(data, keepingChangesIn: previous)
+        do {
+            try write(imported, to: target)
+        } catch {
+            throw .unwritable
+        }
+    }
+
+    var previousURL: URL {
+        fileURL.deletingLastPathComponent().appending(path: "settings.previous.json")
+    }
+
     private func synchronize(_ operation: Operation, values: Values) {
         do {
             let target = try resolvedTarget()
             var merged = values
-            if let target, operation != .replace {
+            if let target {
                 guard let data = try? Data(contentsOf: target) else { throw SettingsFileIssue.unreadable }
                 if data != lastSeen {
                     merged = try apply(data, keepingChangesIn: values)
@@ -70,17 +97,17 @@ final class SettingsFileRepository {
             }
             // An editor's rename can briefly leave the path empty.
             guard operation != .reload else { return }
-            guard !writeProtected || operation == .replace else {
-                report([.unwritable])
+            guard !writeProtected else {
+                onIssues?([.unwritable])
                 return
             }
             try write(merged, to: target ?? fileURL)
         } catch let issue as SettingsFileIssue {
             writeProtected = true
             if issue == .unreadable { lastSeen = nil }
-            report([issue])
+            onIssues?([issue])
         } catch {
-            report([.unwritable])
+            onIssues?([.unwritable])
         }
     }
 
@@ -111,7 +138,7 @@ final class SettingsFileRepository {
         let merged = currentValues()
         baseline = merged.merging(pending) { _, previous in previous }
         if !pending.isEmpty { scheduleSave() }
-        report(parsed.issues + issues)
+        onIssues?(parsed.issues + issues)
         return merged
     }
 
@@ -148,16 +175,15 @@ final class SettingsFileRepository {
 
     private func write(_ values: Values, to target: URL) throws {
         let data = SettingsFileFormat.render(values)
-        try FileManager.default.createDirectory(
-            at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: target, options: .atomic)
+        try save(data, to: target)
         lastSeen = data
         baseline = values
         writeProtected = false
     }
 
-    private func report(_ issues: [SettingsFileIssue]) {
-        guard !issues.isEmpty else { return }
-        onIssues?(issues)
+    private func save(_ data: Data, to url: URL) throws {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
     }
 }

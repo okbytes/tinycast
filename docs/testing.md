@@ -89,10 +89,8 @@ If a change touches anything in the right column, the harness on the left is man
 | `image-thumbnail-test` | Helper generation, fallback, reuse and removal of disk thumbnails |
 | `quick-look-test` | Supported clipboard preview types and exclusions |
 | `calc-test` | all of `Calculator/Model/` |
-| `clipboard-search-test` | Ordinary and OCR result ordering, opt-in lifecycle, cancellation, pins and type filters, and that a cached search still observes new copies |
-| `clipboard-text-test` | Apple Vision/PDF extraction, scheduling, retry backoff and recovery |
-| `paste-sequence-test` | `Clipboard/Model/PasteSequence.swift` — the walk's order, its end, and what starts it over |
-| `clipboard-test` | the clipboard model (`CLIPS` in `scripts/run-tests.sh`): store, item, SQL, archive, query, `ClipboardFileKind.swift`, the colour trio |
+| `clipboard-search-test` | Result ordering, pins and type filters, and that a cached search still observes new copies |
+| `clipboard-test` | the clipboard model (`CLIPS` in `scripts/run-tests.sh`): store, item, SQL, query, `ClipboardFileKind.swift`, the colour trio |
 | `pin-slots-test` | `Clipboard/Model/PinSlots.swift` — the ⌘1…⌘0 slots, by digit and by number-row key code |
 | `pasteboard-test` | `Clipboard/Service/ClipboardManager.swift` capture and `Paster.write` — what a Finder copy reads as, and what a file entry writes back |
 | `emoji-test` | `Emoji/Model/EmojiCatalog.swift`, `EmojiGridGeometry.swift`, the generated data and keyword packs |
@@ -102,8 +100,8 @@ If a change touches anything in the right column, the harness on the left is man
 | `palette-selection-test` | `Features/PaletteRowIndex.swift` |
 | `palette-placement-test` | `DesignSystem/Theme.swift`, `Palette/PalettePlacement.swift` |
 | `palette-menu-click-test` | `Palette/PalettePanel.swift` — complete click-away presses and subsequent control activation |
-| `key-remap-test` | all of `KeyRemap/Model/` — the driver's wire bytes, report packing, the top-row map and the remap engine |
-| `hotkey-test` | `HotKeys/Model/DoubleTapModifier.swift`, `DoubleTapDetector.swift`, `ModifierKey.swift`, `ModifierKeyDetector.swift`, `HotKeyBinding.swift`, `HotKeySpelling.swift`, `HyperKey.swift`, `HotKeyAction.swift`, `Service/KeyShortcut.swift`, and the command→action mapping in `Launcher/Model/CommandID.swift` |
+| `key-remap-test` | all of `KeyRemap/Model/` — the driver's wire bytes, report packing, the top-row map and the engine: chords, Caps Lock's tap, hold and arrows |
+| `hotkey-test` | `HotKeys/Model/DoubleTapModifier.swift`, `DoubleTapDetector.swift`, `ModifierKey.swift`, `ModifierKeyDetector.swift`, `HotKeyBinding.swift`, `HotKeySpelling.swift`, `KeyOverride.swift`, `HotKeyAction.swift`, `Service/KeyShortcut.swift`, and the command→action mapping in `Launcher/Model/CommandID.swift` |
 | `dictionary-test` | `Dictionary/Model/DictionaryEntry.swift`, `DictionaryMarkup.swift` — a real XHTML record and the plain-text fallback, read into page blocks |
 | `callout-test` | `DesignSystem/Theme.swift`, `HotKeys/UI/CalloutPlacement.swift` |
 | `system-action-test` | `SystemActions/Model/SystemAction.swift` |
@@ -112,11 +110,8 @@ If a change touches anything in the right column, the harness on the left is man
 | `folder-command-test` | `CommandFolder/Model/FolderCommand.swift` — which files make commands, names, links, entry ids and the sweep |
 | `icon-cache-test` | `Platform/Images/IconCache.swift` — row sizing at 1×/2×, warm reuse, stamp and style invalidation, bitmap release, fitted geometry across all 256 alpha values, and that a row icon draws identically to the 96px one |
 | `entry-icon-test` | `EntryIcon` — that each case draws, caches and prints apart from the others, and that a moved `FileIconStamp` retires the bitmap decoded before it |
-| `settings-backup-test` | `Settings/AppSettingsKey.swift`, `Backup/Model/SettingsBackupCoverage.swift` |
-| `settings-file-test` | `Settings/Model/` and `Settings/Service/` — key paths, value tokens, the printer and parser, and the repository's import, replace, save, reload and symlink handling on a scratch folder |
-| `window-file-test` | `WindowManagement/Model/WindowManagementFileFormat.swift` — command shortcuts and aliases as settings.json spells them, and bad entries |
-| `launcher-settings-file-test` | Launcher settings application — invalid records, partial edits, deferred bundles, shortcut moves and records outside search scopes; isolated preferences and in-memory scan/Carbon effects |
-| `backup-archive-test` | all of `Backup/Model/`, plus `Backup/Service/BackupStaging.swift` |
+| `settings-file-test` | `Settings/Model/` and `Settings/Service/` — key paths, value tokens, the printer and parser, and the repository's apply, import, save, reload and symlink handling, and that every stored setting is mirrored or excluded on a scratch folder |
+| `launcher-settings-file-test` | Launcher settings application — invalid records, partial edits, deferred bundles and folder commands, window commands, shortcut moves and records outside search scopes; isolated preferences and in-memory scan/Carbon effects |
 
 A harness that passed before a change passes after it. There is no "I'll fix it next commit" and no
 commenting out a case. If a change genuinely invalidates an assertion, the assertion is rewritten in the
@@ -279,11 +274,9 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
   Verify its temporary file path and pixels. Edit a pin with ⌘E, save with ⌘Return, then toggle a
   file preview with ⌘Y. Confirm that Escape restores the palette and click-away dismisses it.
 - With a test app, try a paste with access limited to another app. Check the copy remains available.
-  For a failed sequential paste, allow access and retry the same entry.
 - Check that disabling a feature frees its shortcut and hiding a row preserves it. Test a reserved
   shortcut in the recorder. With a marked IME candidate, try arrows, Tab and Escape.
-- In Keyboard Diagnostics, record the active device and last driver reply. Test Restart Remapping
-  while idle. Check both modifiers after sleep and wake and verify external typing is unaffected.
+- Check every key override after sleep and wake, and verify external typing is unaffected.
 - On an auto-hidden Dock reservation, save the Dock log with a timestamp. Compare requested and
   observed frames, including any Accessibility errors. Check that a mouse drag cancels repair.
 - Use disposable copies for uninstall checks. An unresolved save sheet should leave all files in
@@ -302,12 +295,9 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
   and it needs Accessibility granted to the running build. With the palette closed, ⌘⎋ still does
   whatever macOS does with it
 - A bare ⌫ in an empty field walks the same path Escape does
-- General ▸ Escape Key Behavior set to `Close window and pop to root`: Escape on any screen closes
-  the window, and reopening lands on the root search whatever Pop to Root Search says
-- Reopening focuses the search field with an empty query, in the same position and at the same size
+- Reopening lands on the root search with the field focused and empty, whatever screen was open, in the same position and at the same size
 - The panel opens as the full list, first row selected, and never changes size: typing, clearing,
   Tab, opening a screen and going back move only the contents
-- A pointer over the empty launcher's header fades in the four screen buttons; typing removes them
 - With a CJK IME: the placeholder clears as soon as composition starts and the composing text never
   overlaps it; cancelling composition brings the placeholder back, and the list filters only once the
   candidate is committed — check on a second summon too, where first responder never moved
@@ -322,8 +312,7 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
 - ⌘↵ on a number, unit or money card puts the answer in the search bar with the caret after it, so
   ` * 2` typed straight away extends it — from ⌘K too; a date or time card offers neither
 - With macOS set to a decimal-comma region (Italian), `2,3 + 1,5` answers `3,8`, `max(2,5; 3)`
-  answers `3`, and ↵ pastes `3,8`; General ▸ Calculator ▸ Number format `English` restores `2.3 + 1.5`
-  and re-renders past Calculator History in the chosen format
+  answers `3`, and ↵ pastes `3,8`; past Calculator History re-renders with the region
 - Section headers appear in order: Suggestions, Applications, System Actions,
   Window Management, Commands
 - With a non-ASCII input source active, ⌘K opens Actions; ↑/↓ move it, ↵ activates, Escape closes it
@@ -357,25 +346,11 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
 - ⌃⌘↵ pastes as plain text: a text entry as typed, a file entry as its path rather than the file
 - Default action ▸ Paste as Plain Text: ↵ pastes plain, ⌃⌘↵ pastes, ⌘↵ still copies; an image
   entry's ↵ still pastes the image and its ⌘K menu has no plain row
-- ⇧⌘T on an image row and on an image-file row copies the recognized text, and the ⌘K menu carries
-  the same Copy Text row
-- The "Reading text…" progress pill appears while the helper runs and is replaced by the outcome:
-  **Copied text**, or **No text found** when nothing was recognized
-- Copy Text on a vanished row reports by kind — "That file has moved or been deleted." for a
-  referenced file, "That image is no longer available." for a pruned blob
-- Copy Text works with clipboard text search off: the helper is bundled either way
-- Copying something else while "Reading text…" shows leaves that copy on the pasteboard, and the
-  pill says **Clipboard changed, text not copied**
-- A tall phone screenshot and a full-width Retina screenshot copy each line once, whole, in order
 - A copy from an excluded app (Settings ▸ Clipboard ▸ Disabled Applications) is **not** recorded
 - Password-manager copies are still not recorded
 - Off (Settings ▸ Clipboard ▸ Enable Clipboard History): nothing new is recorded, the launcher rows
   and their shortcuts are gone, the menu-bar row is gone, and Tab rings straight past the screen
 - Off then on again: existing clips come back; Clear history erases them while it is still off
-- Paste Sequentially, bound to a shortcut: copy A, B, C, and three presses paste C, B, A into
-  the field in front; a fourth says **Nothing left to paste**; a new copy or a minute's pause
-  starts over from the newest; the history's order is unchanged afterwards; holding the shortcut
-  or double-pressing it fast never pastes one entry twice
 - A text, link, image and file row each drag into another app; a click still selects, a double
   click still pastes, and a right click still opens ⌘K
 
@@ -397,7 +372,11 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
   and never hides it, even when it is already frontmost
 - Recording captures a shortcut, and the old binding does not fire while recording
 - A conflicting binding is rejected and names its current owner
-- A double-tap binding fires; Hyper Key remaps and its status dot is green
+- A double-tap binding fires
+- **Key overrides, on the built-in keyboard.** Right Command + a letter fires a ✦ shortcut. Caps Lock:
+  a tap is Escape; held, H J K L move the caret and repeat, ⇧ selects and ⌥ moves by words; with
+  Control, ⌃C typed fast in Terminal interrupts and never types a c; the light never comes on. All of
+  it again with a password field focused, which is where an event tap would go blind
 - Every binding survives quit and relaunch
 - `Enable Commands` off leaves every pane-owned command listed, searchable and firing —
   Clipboard and Emoji
@@ -432,11 +411,10 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
 - A system action's feedback is the message pill
 - Holding a bound hotkey does **not** stack dialogs
 - Lock Screen locks from a global hotkey with the palette closed, including a Hyper-key binding
-- Window commands move the window you were last in; Half flips sides and Quarter walks the corners
-  clockwise on repeat, each from the starting slot Settings names
-- A top-left Quarter lands flush with the top of the usable frame, on a secondary display too
-- Center is the Center width share of the screen at full height; changing the width applies on the
-  next press
+- Window commands move the window you were last in; Half starts on the left and flips sides
+  on repeat
+- A Half lands flush with the top of the usable frame, on a secondary display too
+- Center takes the percentage in its own row at full height; changing it applies on the next press
 - With the Dock auto-hidden, a left-Half window is full height again after a display sleep and wake
 - With the Dock auto-hidden, turn auto-hide off, so a reservation stands: a Maximize lands short
   and is not fought; turn it back on, and both that window and a window another app shortened
@@ -446,16 +424,18 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
 - A command with Settings focused places Settings, not the app behind it
 - Cycling works on Settings; HUDs are never placed
 
-### Settings and backup
+### Settings
 
 - Every pane renders and the sidebar switches without flicker
 - A feature switch takes effect in the launcher immediately; every setting survives relaunch
-- Export produces a `.tinycast`; import applies it and reports a per-category summary
-- Untick a category on export, and the import picker greys that row out rather than offering it
-- Untick a category on **import** and confirm it did not arrive, while the ticked ones did
-- An image clip round-trips and still renders; the archive can then be deleted without breaking it
-- A file whose `manifest.json` `format` was hand-edited is refused **with a message naming it**
-- Cancelling the save panel leaves nothing in `~/Library/Caches/com.tinycast.app.dev/backup-staging/`
+- In Applications, System Actions and Commands: one search covers every list in the pane, the filter
+  is as it was left after a relaunch, and unticking a row under **Shown in Launcher** leaves it in
+  place until the filter or search changes
+- A change in Settings shows up in settings.json, and an edit there shows up in Settings
+- Import another settings.json: the dialog asks first, the settings change, and
+  `settings.previous.json` holds the ones before. A JSON file that isn't Tinycast's is refused
+- A typo in the file names the setting in the HUD and under Settings File; fixing it clears both
+- Quit and relaunch with the file deleted: every setting is as it was and the file is back
 
 ### Clean install
 

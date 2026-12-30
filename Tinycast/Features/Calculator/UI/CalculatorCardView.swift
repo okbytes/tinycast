@@ -1,8 +1,7 @@
 import SwiftUI
 
 extension AppCore {
-    /// Reads both observables, so a changed setting or region re-renders every calculator surface.
-    var calcNumberFormat: CalcNumberFormat { regionNumberFormat.format(for: settings.calcNumberStyle) }
+    var calcNumberFormat: CalcNumberFormat { regionNumberFormat.current }
 }
 
 /// One-deep memo over `CalcEngine.evaluate`, keyed on rates, format, and `lastAnswer`.

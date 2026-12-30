@@ -28,20 +28,12 @@ struct WindowCommandTests {
 
     // MARK: - Fixtures
 
-    /// The reference display: origin at the AX origin, evenly divisible by halves and quarters.
+    /// The reference display: origin at the AX origin, evenly divisible by halves.
     static let mainScreen = WindowPlacementEngine.Screen(
         id: 1, frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
         usableFrame: CGRect(x: 0, y: 0, width: 1440, height: 900))
 
     static func screens(_ list: WindowPlacementEngine.Screen...) -> [WindowPlacementEngine.Screen] { list }
-
-    static func preferences(
-        half: WindowCommand.HalfSide = .left, quarter: WindowCommand.QuarterCorner = .topLeft,
-        centerWidth: Int = 75
-    ) -> WindowPlacementEngine.Preferences {
-        WindowPlacementEngine.Preferences(
-            halfStart: half, quarterStart: quarter, centerWidth: centerWidth)
-    }
 
     static func placement(
         _ command: WindowCommand.ID, on screen: WindowPlacementEngine.Screen = mainScreen,
@@ -62,18 +54,13 @@ struct WindowCommandTests {
         placement(command, on: screen, window: window, step: step, centerWidth: centerWidth)?.frame
     }
 
-    static func quarter(_ corner: WindowCommand.QuarterCorner) -> CGRect {
-        frame(.quarter, step: WindowCommand.QuarterCorner.cycle.firstIndex(of: corner)!)!
-    }
-
     static func half(_ side: WindowCommand.HalfSide) -> CGRect {
-        frame(.half, step: WindowCommand.HalfSide.cycle.firstIndex(of: side)!)!
+        frame(.half, step: WindowCommand.HalfSide.allCases.firstIndex(of: side)!)!
     }
 
     /// Simulate an app that constrains a requested frame.
     static func presses(
         _ command: WindowCommand.ID, _ count: Int, from window: CGRect,
-        preferences: WindowPlacementEngine.Preferences = .standard,
         land: (CGRect) -> CGRect = { $0 }, memory: inout WindowActionMemory<Int>
     ) -> [CGRect] {
         let clock = Date(timeIntervalSince1970: 1_000_000)
@@ -84,16 +71,13 @@ struct WindowCommandTests {
             let continued = memory.decide(
                 key: 1, command: command, currentFrame: current, currentScreenID: mainScreen.id,
                 cycleLength: length, now: clock)
-            var step =
-                continued ?? WindowPlacementEngine.firstStep(for: command, preferences: preferences)
-            var landing = land(
-                frame(command, window: current, step: step, centerWidth: preferences.centerWidth)!)
+            var step = continued ?? 0
+            var landing = land(frame(command, window: current, step: step)!)
             if continued == nil, length > 1,
                 landing.approximatelyEquals(current, tolerance: WindowActionMemory<Int>.tolerance)
             {
                 step = (step + 1) % length
-                landing = land(
-                    frame(command, window: landing, step: step, centerWidth: preferences.centerWidth)!)
+                landing = land(frame(command, window: landing, step: step)!)
             }
             memory.commit(
                 key: 1, command: command, step: step, appliedFrame: landing,
@@ -106,17 +90,14 @@ struct WindowCommandTests {
 
     static func presses(
         _ command: WindowCommand.ID, _ count: Int, from window: CGRect,
-        preferences: WindowPlacementEngine.Preferences = .standard,
         land: (CGRect) -> CGRect = { $0 }
     ) -> [CGRect] {
         var memory = WindowActionMemory<Int>()
-        return presses(
-            command, count, from: window, preferences: preferences, land: land, memory: &memory)
+        return presses(command, count, from: window, land: land, memory: &memory)
     }
 
     static func main() {
         testCatalog()
-        testConventionLock()
         testTiling()
         testNonDivisible()
         testOffOriginScreens()
@@ -137,7 +118,7 @@ struct WindowCommandTests {
 
     static func testCatalog() {
         let commands = WindowCommandCatalog.all
-        expect(commands.count == 8, "catalog contains all 8 agreed commands")
+        expect(commands.count == 7, "catalog contains all 7 agreed commands")
         expect(commands.map(\.id) == WindowCommand.ID.allCases, "catalog covers every ID once")
         expect(
             Set(commands.map { $0.name.lowercased() }).count == commands.count, "names are unique")
@@ -167,7 +148,7 @@ struct WindowCommandTests {
                 let length = WindowCommandCatalog.cycleLength(for: id)
                 return length > 1 ? (id, length) : nil
             })
-        expect(cycling == [.half: 2, .quarter: 4], "Half cycles two sides, Quarter four corners")
+        expect(cycling == [.half: 2], "only Half cycles, between two sides")
         let moveOnly = Set(commands.filter { !$0.resizes }.map(\.id))
         expect(
             moveOnly == [.moveLeft, .moveRight, .moveUp, .moveDown],
@@ -180,29 +161,8 @@ struct WindowCommandTests {
         expect(
             grouped.map(\.group) == WindowCommand.Group.allCases,
             "every group is represented, in declaration order")
-        expect(grouped.first { $0.group == .sizing }?.commands.count == 4, "four sizing commands")
+        expect(grouped.first { $0.group == .sizing }?.commands.count == 3, "three sizing commands")
         expect(grouped.first { $0.group == .moving }?.commands.count == 4, "four moving commands")
-
-        expect(
-            Set(WindowCommand.QuarterCorner.cycle) == Set(WindowCommand.QuarterCorner.allCases)
-                && WindowCommand.QuarterCorner.cycle.count == WindowCommand.QuarterCorner.allCases.count,
-            "Quarter's cycle visits every corner once")
-        expect(
-            Set(WindowCommand.HalfSide.cycle) == Set(WindowCommand.HalfSide.allCases)
-                && WindowCommand.HalfSide.cycle.count == WindowCommand.HalfSide.allCases.count,
-            "Half's cycle visits every side once")
-    }
-
-    // MARK: - Convention lock
-
-    static func testConventionLock() {
-        // AX space: +Y points down, so a top quarter starts at the usable frame's minY.
-        expect(
-            quarter(.topLeft).minY == mainScreen.usableFrame.minY,
-            "top left quarter is anchored at usableFrame.minY (AX space, +Y down)")
-        expect(
-            quarter(.bottomLeft).maxY == mainScreen.usableFrame.maxY,
-            "bottom left quarter is anchored at usableFrame.maxY")
     }
 
     // MARK: - Tiling
@@ -210,63 +170,12 @@ struct WindowCommandTests {
     static func testTiling() {
         expectRect(half(.left), CGRect(x: 0, y: 0, width: 720, height: 900), "left half")
         expectRect(half(.right), CGRect(x: 720, y: 0, width: 720, height: 900), "right half")
-        expectRect(frame(.half)!, half(.left), "Half starts on the left by default")
+        expectRect(frame(.half)!, half(.left), "Half starts on the left")
 
-        expectRect(
-            quarter(.topLeft), CGRect(x: 0, y: 0, width: 720, height: 450), "top left quarter")
-        expectRect(
-            quarter(.topRight), CGRect(x: 720, y: 0, width: 720, height: 450), "top right quarter")
-        expectRect(
-            quarter(.bottomLeft), CGRect(x: 0, y: 450, width: 720, height: 450),
-            "bottom left quarter")
-        expectRect(
-            quarter(.bottomRight), CGRect(x: 720, y: 450, width: 720, height: 450),
-            "bottom right quarter")
-        expectRect(frame(.quarter)!, quarter(.topLeft), "Quarter starts top left by default")
-
-        let quarters = WindowCommand.QuarterCorner.allCases.map(quarter)
-        expect(
-            quarters.reduce(CGRect.null) { $0.union($1) } == mainScreen.usableFrame,
-            "the four quarters union to the visible frame")
-        var overlapping = false
-        for i in quarters.indices {
-            for j in quarters.indices where j > i {
-                if !quarters[i].intersection(quarters[j]).isEmpty { overlapping = true }
-            }
-        }
-        expect(!overlapping, "quarters never overlap")
-
-        // A step is a slot in the cycle, whatever Settings says to start on.
+        // A step is a slot in the cycle.
         expectRect(frame(.half, step: 1)!, half(.right), "half step 1 is the right half")
         expectRect(frame(.half, step: 2)!, half(.left), "half step 2 wraps to the left half")
         expectRect(frame(.half, step: -1)!, half(.right), "a negative half step normalizes")
-        let corners = WindowCommand.QuarterCorner.cycle
-        for step in 0..<6 {
-            expectRect(
-                frame(.quarter, step: step)!, quarter(corners[step % corners.count]),
-                "quarter step \(step) is \(corners[step % corners.count])")
-        }
-        expect(
-            corners == [.topLeft, .topRight, .bottomRight, .bottomLeft],
-            "Quarter's cycle runs clockwise")
-
-        // The starting position names the first slot and nothing else.
-        for side in WindowCommand.HalfSide.allCases {
-            let first = WindowPlacementEngine.firstStep(for: .half, preferences: preferences(half: side))
-            expectRect(frame(.half, step: first)!, half(side), "Half starting \(side) lands \(side)")
-        }
-        for corner in WindowCommand.QuarterCorner.allCases {
-            let first = WindowPlacementEngine.firstStep(
-                for: .quarter, preferences: preferences(quarter: corner))
-            expectRect(
-                frame(.quarter, step: first)!, quarter(corner), "Quarter starting \(corner) lands there")
-        }
-        for command in WindowCommand.ID.allCases where WindowCommandCatalog.cycleLength(for: command) == 1 {
-            expect(
-                WindowPlacementEngine.firstStep(for: command, preferences: .standard) == 0,
-                "\(command.rawValue) starts at slot 0")
-        }
-
         // A step handed to a command that doesn't cycle must be ignored outright.
         for step in 0...5 {
             expectRect(
@@ -289,13 +198,6 @@ struct WindowCommandTests {
             expect(left.union(right) == screen.usableFrame, "\(width): halves cover the screen")
             expect(abs(left.width - right.width) <= 1, "\(width): halves differ by at most a point")
 
-            let corners = (0..<4).map { frame(.quarter, on: screen, step: $0)! }
-            expect(
-                corners.reduce(CGRect.null) { $0.union($1) } == screen.usableFrame,
-                "\(width)×901: quarters still cover the screen")
-            expect(corners[0].maxX == corners[1].minX, "\(width): top quarters share an edge")
-            expect(corners[1].maxY == corners[2].minY, "\(width)×901: right quarters share an edge")
-
             let centred = frame(.center, on: screen)!
             expect(
                 abs((centred.minX - screen.usableFrame.minX) - (screen.usableFrame.maxX - centred.maxX))
@@ -316,9 +218,6 @@ struct WindowCommandTests {
         expectRect(
             frame(.half, on: high, window: onHigh)!,
             CGRect(x: 1920, y: -300, width: 1280, height: 1440), "left half on an off-origin display")
-        expect(
-            frame(.quarter, on: high, window: onHigh)!.minY == -300,
-            "top left quarter honours a negative minY")
 
         // A display left of and below the primary.
         let low = WindowPlacementEngine.Screen(
@@ -340,7 +239,7 @@ struct WindowCommandTests {
             id: 4, frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
             usableFrame: CGRect(x: 0, y: 25, width: 1440, height: 800))
         expectRect(
-            frame(.quarter, on: reserved)!, CGRect(x: 0, y: 25, width: 720, height: 400),
+            frame(.half, on: reserved)!, CGRect(x: 0, y: 25, width: 720, height: 800),
             "tiles respect a reserved usable frame")
         expectRect(
             frame(.maximize, on: reserved)!, reserved.usableFrame, "maximize never covers the menu bar")
@@ -442,32 +341,13 @@ struct WindowCommandTests {
         expect(
             presses(.half, 3, from: loose) == [half(.left), half(.right), half(.left)],
             "Half goes left, then right, then left again")
-        expect(
-            presses(.half, 3, from: loose, preferences: preferences(half: .right))
-                == [half(.right), half(.left), half(.right)],
-            "Half starting on the right goes right, then left")
-        expect(
-            presses(.quarter, 5, from: loose)
-                == [
-                    quarter(.topLeft), quarter(.topRight), quarter(.bottomRight),
-                    quarter(.bottomLeft), quarter(.topLeft)
-                ],
-            "Quarter walks clockwise from the top left and wraps")
-        expect(
-            presses(.quarter, 2, from: loose, preferences: preferences(quarter: .bottomLeft))
-                == [quarter(.bottomLeft), quarter(.topLeft)],
-            "Quarter starting bottom left moves on to the top left")
-
         // With nothing remembered, a window already on its first slot moves on rather than staying.
         expect(
             presses(.half, 1, from: half(.left)) == [half(.right)],
             "Half on a window already at the left half flips it right")
         expect(
-            presses(.quarter, 1, from: quarter(.topLeft)) == [quarter(.topRight)],
-            "Quarter on a window already top left moves it on")
-        expect(
             presses(.half, 1, from: half(.right)) == [half(.left)],
-            "a window on the other half lands on the starting side")
+            "a window on the other half lands on the left")
         let nearlyLeft = CGRect(x: 1, y: 0, width: 719, height: 900)
         expect(
             presses(.half, 1, from: nearlyLeft) == [half(.right)],
@@ -487,32 +367,16 @@ struct WindowCommandTests {
                 == [snapsNarrower(half(.right))],
             "Half on a window that snapped into the left half still flips it right")
 
-        // A changed starting position never reinterprets a chain already under way.
-        var restarted = WindowActionMemory<Int>()
-        _ = presses(.quarter, 1, from: loose, memory: &restarted)
-        expect(
-            presses(
-                .quarter, 1, from: quarter(.topLeft), preferences: preferences(quarter: .topRight),
-                memory: &restarted) == [quarter(.topRight)],
-            "a new Quarter start mid-chain still moves clockwise from where the window is")
-        var flipped = WindowActionMemory<Int>()
-        _ = presses(.half, 1, from: loose, memory: &flipped)
-        expect(
-            presses(
-                .half, 1, from: half(.left), preferences: preferences(half: .right),
-                memory: &flipped) == [half(.right)],
-            "a new Half start mid-chain still flips the window")
-
         // A drag or another command between presses starts the chain over.
         var memory = WindowActionMemory<Int>()
         _ = presses(.half, 1, from: loose, memory: &memory)
         expect(
             presses(.half, 1, from: loose, memory: &memory) == [half(.left)],
             "a window dragged off its half starts again on the left")
-        _ = presses(.quarter, 1, from: loose, memory: &memory)
+        _ = presses(.maximize, 1, from: loose, memory: &memory)
         expect(
-            presses(.half, 1, from: quarter(.topLeft), memory: &memory) == [half(.left)],
-            "Half after a Quarter starts on the left")
+            presses(.half, 1, from: mainScreen.usableFrame, memory: &memory) == [half(.left)],
+            "Half after another command starts on the left")
     }
 
     // MARK: - Action memory
@@ -525,36 +389,35 @@ struct WindowCommandTests {
         // A fresh window starts its chain at step 0.
         var memory = WindowActionMemory<Int>()
         var step = memory.decide(
-            key: 1, command: .quarter, currentFrame: original, currentScreenID: 1, cycleLength: 4,
+            key: 1, command: .half, currentFrame: original, currentScreenID: 1, cycleLength: 2,
             now: clock)
         expect(step == nil, "a first press starts a new chain")
         memory.commit(
-            key: 1, command: .quarter, step: 0, appliedFrame: quarter(.topLeft), screenID: 1,
-            now: clock)
+            key: 1, command: .half, step: 0, appliedFrame: left, screenID: 1, now: clock)
 
         // Repeats advance the cycle.
-        for expected in [1, 2, 3, 0, 1] {
+        for expected in [1, 0, 1] {
             step = memory.decide(
-                key: 1, command: .quarter, currentFrame: memory.record(for: 1)!.appliedFrame,
-                currentScreenID: 1, cycleLength: 4, now: clock)
+                key: 1, command: .half, currentFrame: memory.record(for: 1)!.appliedFrame,
+                currentScreenID: 1, cycleLength: 2, now: clock)
             expect(step == expected, "the cycle advances to step \(expected)")
             memory.commit(
-                key: 1, command: .quarter, step: expected,
-                appliedFrame: frame(.quarter, step: expected)!, screenID: 1, now: clock)
+                key: 1, command: .half, step: expected,
+                appliedFrame: frame(.half, step: expected)!, screenID: 1, now: clock)
         }
 
         // A different command, screen, or window resets the cycle.
         step = memory.decide(
-            key: 1, command: .half, currentFrame: memory.record(for: 1)!.appliedFrame,
-            currentScreenID: 1, cycleLength: 2, now: clock)
+            key: 1, command: .maximize, currentFrame: memory.record(for: 1)!.appliedFrame,
+            currentScreenID: 1, cycleLength: 1, now: clock)
         expect(step == nil, "a different command restarts the cycle")
         step = memory.decide(
-            key: 1, command: .quarter, currentFrame: memory.record(for: 1)!.appliedFrame,
-            currentScreenID: 2, cycleLength: 4, now: clock)
+            key: 1, command: .half, currentFrame: memory.record(for: 1)!.appliedFrame,
+            currentScreenID: 2, cycleLength: 2, now: clock)
         expect(step == nil, "a different display restarts the cycle")
         step = memory.decide(
-            key: 99, command: .quarter, currentFrame: original, currentScreenID: 1,
-            cycleLength: 4, now: clock)
+            key: 99, command: .half, currentFrame: original, currentScreenID: 1,
+            cycleLength: 2, now: clock)
         expect(step == nil, "another window has its own chain")
 
         // A user drag resets the cycle.

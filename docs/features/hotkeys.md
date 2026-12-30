@@ -66,8 +66,7 @@ unreadable folder looks exactly like deletion ([command-folder.md](command-folde
 `{"combo":{"_0":{"carbonKeyCode":N,"carbonModifiers":N}}}` and a `.doubleTap` writes
 `{"doubleTap":{"_0":"command"}}`. `KeyShortcut` keeps a hand-written `init(from:)` — not a format seam,
 but the guarantee that every decode runs through the initializer that masks device modifier bits off.
-`SettingsBackup.HotkeyBackup` stores the same values, so the backup file carries this shape too; only
-export → import within one build is guaranteed to round-trip.
+settings.json spells chords as text instead ([settings-file.md](settings-file.md#shortcut-chords)).
 
 Every built-in command is bindable: `CommandID.hotKeyAction` answers `.command(self)` by default, and
 names the two exceptions. Open in Browser is query-driven — its input is the
@@ -81,8 +80,7 @@ no command row. `HotKeyManager` names them all through `CommandID`, so a conflic
 action exactly as its command row does.
 
 Like a window command, the chord registers regardless of the launcher row. A hidden launcher row does
-not disable its shortcut, but disabling the feature does. `SettingsBackup.HotkeyBackup` carries them as one `commands` map keyed by
-`CommandID` raw value.
+not disable its shortcut, but disabling the feature does.
 
 System actions and window commands use `hotkey.systemAction.<raw-id>` and
 `hotkey.windowCommand.<raw-id>`. `HotKeyManager` observes category and feature switches and
@@ -105,7 +103,7 @@ Repeats and the matching key-up are consumed even when the modifiers lift first.
 
 If the HID tap is unavailable, an active [keyboard helper](key-remap.md) handles ⌃⌘Space on
 the built-in keyboard ahead of the session tap. Other overrides and external keyboards require a tap. The warning
-icon opens Accessibility settings. An override stays on its exact chord when Include Shift changes.
+icon opens Accessibility settings. An override stays on its exact chord when Hyper gains or loses Shift.
 
 ## Modifier-only shortcuts
 
@@ -138,13 +136,13 @@ at `HotKeyBinding`.
 supplied monotonic timestamp), so `Tests/hotkey-test.swift` drives it without an event tap. A **tap**
 is a press that starts from no modifiers held, keeps exactly one of the four held with no `fn`
 alongside, sees no key press or mouse click, and is released within `maxHold` (250 ms — the same
-window `KeyRemapEngine` calls a quick press). A **double-tap** is a second tap of the same modifier
+window `KeyRemapEngine` gives a Caps Lock tap). A **double-tap** is a second tap of the same modifier
 starting within `maxGap` (300 ms) of the first one's release.
 
 Only _momentary_ keys may feed `hasOtherModifiers`. Caps Lock must not: `maskAlphaShift` tracks the
 **latch**, not a press, so testing it would disqualify every tap for as long as Caps Lock is on and
-silently kill the feature. Caps Lock is still ineligible as a _binding_ — that is what the Hyper Key
-is for.
+silently kill the feature. Caps Lock is still ineligible as a _binding_ — that is what its override is
+for.
 
 It **fires on the second release, not the second press**. The modifier is then already up when the
 action runs, so the palette never opens with a phantom ⌘ held and focus restoration isn't polluted —
@@ -154,8 +152,9 @@ and "double-tap and hold" is a deliberate non-event.
 while a modifier-only shortcut is bound, so users who never use the feature pay nothing. Two
 details are load-bearing:
 
-- The remapper turns its physical key into a chord on the built-in keyboard. Settings warns if
-  that key also has a single- or double-tap shortcut, which can still work on an external keyboard.
+- An override turns Right Command or Right Option into a chord on the built-in keyboard. Settings warns
+  if that key also has a single- or double-tap shortcut (`HotKeyManager.tapAction(on:)`), which can
+  still work on an external keyboard.
 - The one-second health check tests the listen-only port directly. It recreates an invalid port
   and tries to re-enable a disabled one. A failed listener surfaces an Input Monitoring warning
   in the recorder. It never prompts from the background.
@@ -163,45 +162,44 @@ details are load-bearing:
 ⇧ is bindable this way even though `KeyShortcut` rejects a bare ⇧ combo: a double-_tap_ is unambiguous
 where a bare ⇧ combo would shadow typing.
 
-## The Hyper Key
+## Hyper and Meh
 
-The Hyper key turns one physical key on the built-in keyboard — Caps Lock or either side of a modifier —
-into the ⌃⌥(⇧)⌘ chord, and the Meh key into ⌃⌥⇧. Both are done below every event tap by the root
-keyboard helper, documented in [key-remap.md](key-remap.md). The chord reaches the system as real
-modifier keys, so Carbon matches existing combo hotkeys from Hyper+key with no extra registration, and
-the recorder captures it like any other chord.
+Right Command and Right Option can each hold a chord: Hyper is ⌃⌥⌘ with or without ⇧, Meh is ⌃⌥⇧. The
+root keyboard helper does it below every event tap ([key-remap.md](key-remap.md)). The chord reaches
+the system as real modifier keys, so Carbon matches existing combo hotkeys from Hyper+key with no extra
+registration, and the recorder captures it like any other chord.
 
-Which key is chosen persists as a `HyperKeyPhysicalKey` raw value in `AppSettings` — renaming a case is
-a migration, and a removed case decodes to `.none`. The Settings pane keeps the two apart — choosing
-Meh's key for Hyper clears Meh — and when an import gives both the same key, Hyper wins.
+The choice persists as a `ModifierOverride` raw value in `AppSettings`; renaming a case is a migration,
+and an unknown one decodes to `.off`. **The two keys never hold the same role**
+(`ModifierOverride.sharesRole(with:)`): giving one the other's role hands the other what this one had,
+so Hyper always has one spelling and moving it across is one click.
 
 ### ✦ is the notation, not a preference
 
 Any combo whose modifiers are a superset of the chord renders with the Hyper set replaced by a single
 **✦** keycap — `✦G`, or `✦⇧G` when a modifier survives the subtraction. It is unconditional: there is
-no toggle, because collapsing the chord is what the feature *is*. The one condition is a Hyper key
-being configured at all — `AppCore` hands `KeyShortcut.displayedHyperChord` a `nil` chord otherwise, and a
+no toggle, because collapsing the chord is what the feature *is*. The one condition is that a key holds
+Hyper at all — `AppCore` hands `KeyShortcut.displayedHyperChord` a `nil` chord otherwise, and a
 literal ⌃⌥⌘G renders as itself. That hook is a **closure rather than a value** so reading it inside a
-view body registers the `AppSettings` dependency, and every keycap re-renders the moment a toggle moves.
+view body registers the `AppSettings` dependency, and every keycap re-renders the moment it changes.
 
-### Include Shift re-points what is already recorded
+### Changing Hyper re-points what is already recorded
 
 A `KeyShortcut` stores absolute Carbon modifiers, captured from the chord as it arrived, so a chord
-recorded under one Include Shift setting is stale under the other: it would stop collapsing to ✦ *and*
-stop firing, because Carbon is registered for ⌃⌥⌘ while the helper has started sending ⌃⌥⇧⌘. So flipping
-the toggle re-points ordinary combos — `HotKeyManager.retargetHyperBindings`, driven by the same
+recorded under Hyper is stale under Hyper with Shift: it would stop collapsing to ✦ *and* stop firing,
+because Carbon is registered for ⌃⌥⌘ while the helper has started sending ⌃⌥⇧⌘. So changing one for
+the other re-points ordinary combos — `HotKeyManager.retargetHyperBindings`, driven by the same
 `AppCore.track` observation the feature switches use, swapping the stale chord for the current one
 through `setBinding` so persistence and re-registration stay on one path. A re-point that would land on
 a chord another action already holds is skipped rather than clobbering it; that row keeps its literal
-keycaps. `retargetingHyper` is idempotent, which is what makes a settings import a no-op rather than a
-corruption. Nothing is re-pointed while the Hyper key is `.none` — and the Settings row is disabled
-there, so the toggle cannot move without a chord to mean.
+keycaps. `retargetingHyper` is idempotent, which is what makes an import that sets the same Hyper a
+no-op rather than a corruption. Nothing is re-pointed while no key holds Hyper.
 
 ## Recorder
 
 Both onboarding and Settings check Tinycast’s stored shortcuts, enabled macOS symbolic shortcuts
 and external Carbon registrations before accepting a combo. An unavailable chord loaded at
-launch or restored from a backup stays visible with a warning in the recorder.
+launch or read from settings.json stays visible with a warning in the recorder.
 
 The settings recorder (`Features/HotKeys/UI/ShortcutRecorder.swift`) is deliberately **not** a focusable
 control: the active recorder is `HotKeyManager.recordingAction` state, and keys are captured by local

@@ -1,18 +1,16 @@
 import SwiftUI
 
-/// The message pill, led by its tone's mark or a spinner. See docs/ui.md#dialogs--hud.
+/// The message pill, led by its tone's mark. See docs/ui.md#dialogs--hud.
 struct MessageHUDView: View {
-    enum Accessory {
-        case tone(DialogTone)
-        case progress
-    }
-
     let message: String
-    let accessory: Accessory
+    let tone: DialogTone
 
     var body: some View {
         HStack(spacing: Theme.Spacing.md) {
-            mark
+            Image(systemName: tone.hudSymbol)
+                .foregroundStyle(tone.tint)
+                .font(Theme.Typography.menuIcon)
+                .frame(width: Theme.Size.menuIcon, height: Theme.Size.menuIcon)
             Text(message)
                 .font(Theme.Typography.bar)
                 .foregroundStyle(Color.primary)
@@ -24,27 +22,6 @@ struct MessageHUDView: View {
         .fixedSize()
         .frame(height: Theme.Size.hudHeight)
         .glassSurface(cornerRadius: Theme.Size.hudHeight / 2)
-    }
-
-    /// One box for both marks, so swapping a spinner for its outcome cannot resize the pill.
-    private var mark: some View {
-        symbol
-            .font(Theme.Typography.menuIcon)
-            .frame(width: Theme.Size.menuIcon, height: Theme.Size.menuIcon)
-    }
-
-    @ViewBuilder
-    private var symbol: some View {
-        switch accessory {
-        case .tone(let tone):
-            Image(systemName: tone.hudSymbol)
-                .foregroundStyle(tone.tint)
-        case .progress:
-            // A `ProgressView` spinner is drawn by AppKit and ignores every tint it is given.
-            Image(systemName: "progress.indicator")
-                .foregroundStyle(Theme.Colors.progress)
-                .symbolEffect(.variableColor.iterative.dimInactiveLayers.nonReversing)
-        }
     }
 }
 

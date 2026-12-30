@@ -247,32 +247,10 @@ enum LauncherMatch {
     }
 }
 
-/// How loose a fuzzy hit may be and still show.
-enum SearchSensitivity: String, CaseIterable, Identifiable, Sendable {
-    case low
-    case medium
-    case high
-
-    static let `default`: Self = .medium
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .low: "Low"
-        case .medium: "Medium"
-        case .high: "High"
-        }
-    }
-
-    /// `queryLength` is in the units the outcome was scored against.
-    func accepts(_ outcome: LauncherMatch.Outcome, queryLength: Int) -> Bool {
-        guard case .scored(let score, let skipped) = outcome else { return true }
-        let length = queryLength - skipped
-        switch self {
-        case .low: return true
-        case .medium: return Double(score) >= 1.5 * Double(length - 2) + 4
-        case .high: return score > 2 * length
-        }
+extension LauncherMatch.Outcome {
+    /// Whether a fuzzy hit is close enough to show; `queryLength` is in the units it was scored on.
+    func isClose(queryLength: Int) -> Bool {
+        guard case .scored(let score, let skipped) = self else { return true }
+        return Double(score) >= 1.5 * Double(queryLength - skipped - 2) + 4
     }
 }

@@ -3,7 +3,6 @@ import Foundation
 struct WindowCommand: Identifiable, Hashable, Sendable {
     enum ID: String, CaseIterable, Sendable {
         case half
-        case quarter
         case maximize
         case center
         case moveLeft = "move-left"
@@ -18,44 +17,10 @@ struct WindowCommand: Identifiable, Hashable, Sendable {
         case moving
     }
 
-    /// The side Half lands on first; pressing it again flips to the other.
-    enum HalfSide: String, CaseIterable, Identifiable, Sendable {
+    /// The sides Half alternates between, in the order repeat presses visit them.
+    enum HalfSide: CaseIterable, Sendable {
         case left
         case right
-
-        var id: Self { self }
-
-        var title: String {
-            switch self {
-            case .left: return "Left"
-            case .right: return "Right"
-            }
-        }
-
-        /// Repeat-press order; a step is an index into it.
-        static let cycle: [Self] = [.left, .right]
-    }
-
-    /// The corner Quarter lands on first; pressing it again walks the others clockwise.
-    enum QuarterCorner: String, CaseIterable, Identifiable, Sendable {
-        case topLeft
-        case topRight
-        case bottomLeft
-        case bottomRight
-
-        var id: Self { self }
-
-        var title: String {
-            switch self {
-            case .topLeft: return "Top Left"
-            case .topRight: return "Top Right"
-            case .bottomLeft: return "Bottom Left"
-            case .bottomRight: return "Bottom Right"
-            }
-        }
-
-        /// Clockwise, so each step moves to an adjacent corner, never across the diagonal.
-        static let cycle: [Self] = [.topLeft, .topRight, .bottomRight, .bottomLeft]
     }
 
     let id: ID
@@ -93,8 +58,7 @@ enum WindowCommandCatalog {
     /// Slots a repeat press walks through; 1 for a command that lands in the same place again.
     static func cycleLength(for id: WindowCommand.ID) -> Int {
         switch id {
-        case .half: return WindowCommand.HalfSide.cycle.count
-        case .quarter: return WindowCommand.QuarterCorner.cycle.count
+        case .half: return WindowCommand.HalfSide.allCases.count
         case .maximize, .center, .moveLeft, .moveRight, .moveUp, .moveDown: return 1
         }
     }
@@ -105,7 +69,6 @@ enum WindowCommandCatalog {
     private static func name(for id: WindowCommand.ID) -> String {
         switch id {
         case .half: return "Half"
-        case .quarter: return "Quarter"
         case .maximize: return "Maximize"
         case .center: return "Center"
         case .moveLeft: return "Move Left"
@@ -118,7 +81,6 @@ enum WindowCommandCatalog {
     private static func symbol(for id: WindowCommand.ID) -> String {
         switch id {
         case .half: return "rectangle.split.2x1"
-        case .quarter: return "rectangle.split.2x2"
         case .maximize: return "arrow.up.left.and.arrow.down.right"
         case .center: return "rectangle.center.inset.filled"
         case .moveLeft: return "arrow.left"
@@ -130,7 +92,7 @@ enum WindowCommandCatalog {
 
     private static func group(for id: WindowCommand.ID) -> WindowCommand.Group {
         switch id {
-        case .half, .quarter, .maximize, .center:
+        case .half, .maximize, .center:
             return .sizing
         case .moveLeft, .moveRight, .moveUp, .moveDown:
             return .moving

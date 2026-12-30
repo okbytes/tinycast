@@ -57,8 +57,8 @@ struct SettingsHistoryTests {
         history.select(.general)
         expect(!history.canGoBack, "re-selecting the current pane pushes nothing")
 
-        history.select(.backup)
-        history.select(.backup)
+        history.select(.applications)
+        history.select(.applications)
         history.goBack()
         expect(history.current == .general, "and one Back still reaches the pane before it")
     }
@@ -88,8 +88,8 @@ struct SettingsHistoryTests {
         history.goBack()
         history.goBack()
 
-        history.select(.backup)
-        expect(history.current == .backup, "selecting after going back moves there")
+        history.select(.applications)
+        expect(history.current == .applications, "selecting after going back moves there")
         expect(!history.canGoForward, "and drops the branch we had backed out of")
 
         history.goBack()
@@ -103,9 +103,9 @@ struct SettingsHistoryTests {
         history.goForward()
         expect(history.current == .general, "Forward with nothing ahead is a no-op")
 
-        history.select(.backup)
+        history.select(.applications)
         history.goForward()
-        expect(history.current == .backup, "Forward at the tip is a no-op too")
+        expect(history.current == .applications, "Forward at the tip is a no-op too")
     }
 
     // MARK: - Sidebar taxonomy
@@ -189,12 +189,12 @@ struct SettingsHistoryTests {
         navigation.select(.clipboard)
         expect(navigation.scrollRequest == nil, "and a plain pane selection asks for no scroll")
 
-        navigation.select(.general, revealing: .section(.generalHyperKey))
+        navigation.select(.general, revealing: .section(.generalKeyOverrides))
         let first = navigation.scrollRequest
-        expect(first?.target == .section(.generalHyperKey), "a result records what it wants revealed")
+        expect(first?.target == .section(.generalKeyOverrides), "a result records what it wants revealed")
         expect(navigation.tab == .general, "and navigates to that section's pane")
 
-        navigation.select(.general, revealing: .section(.generalHyperKey))
+        navigation.select(.general, revealing: .section(.generalKeyOverrides))
         expect(navigation.scrollRequest != first, "asking twice is two distinct requests")
 
         // A stale request must not clear the one that replaced it.
@@ -211,7 +211,7 @@ struct SettingsHistoryTests {
         navigation.beginFlash(.row(.clipboardHistory, "Keep history for"))
         expect(navigation.flashing == .row(.clipboardHistory, "Keep history for"), "the revealed row is lit")
 
-        navigation.endFlash(.section(.generalHyperKey))
+        navigation.endFlash(.section(.generalKeyOverrides))
         expect(navigation.flashing != nil, "another target can't put it out")
         navigation.endFlash(.row(.clipboardHistory, "Keep history for"))
         expect(navigation.flashing == nil, "its own owner can")

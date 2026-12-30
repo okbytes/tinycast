@@ -18,6 +18,8 @@ struct LauncherSettingsFileTest {
         testWaitingRecords()
         testDeletedWaitingRecord()
         testMovedShortcut()
+        testWaitingFolderCommand()
+        testWindowCommands()
 
         print(failures == 0 ? "\nALL PASSED" : "\n\(failures) FAILED")
         exit(failures == 0 ? 0 : 1)
@@ -98,7 +100,7 @@ struct LauncherSettingsFileTest {
                 ])
             ).isEmpty)
         check("the new alias applies", fixture.aliases.alias(for: bundleID) == "renamed")
-        check("a scan keeps that record", fixture.file.applyInstalled().isEmpty)
+        check("a scan keeps that record", fixture.file.applyDiscovered().isEmpty)
         check("a scan does not restore the cleared shortcut", fixture.hotKeys.binding(for: action) == nil)
 
         check("deleting the retained record applies", binding.write(.object([])).isEmpty)
@@ -132,12 +134,12 @@ struct LauncherSettingsFileTest {
         check("a malformed waiting record keeps its values", binding.read()[bundleID] == saved)
 
         fixture.index.apps = [entry(bundleID, kind: .application)]
-        check("the first scan applies the waiting record", fixture.file.applyInstalled().isEmpty)
+        check("the first scan applies the waiting record", fixture.file.applyDiscovered().isEmpty)
         check("the shortcut is bound", fixture.hotKeys.binding(for: .app(bundleID: bundleID)) == chord)
         check("the alias is applied", fixture.aliases.alias(for: bundleID) == "later")
         check("the app is hidden", !fixture.visibility.isItemVisible(key: bundleID))
         fixture.aliases.setAlias("edited in app", for: bundleID)
-        check("a second scan has nothing to apply", fixture.file.applyInstalled().isEmpty)
+        check("a second scan has nothing to apply", fixture.file.applyDiscovered().isEmpty)
         check(
             "a second scan does not replay the file", fixture.aliases.alias(for: bundleID) == "edited in app")
 
@@ -160,7 +162,7 @@ struct LauncherSettingsFileTest {
             ).isEmpty)
         check("deleting a waiting record applies", binding.write(.object([])).isEmpty)
         fixture.index.apps = [entry(bundleID, kind: .application)]
-        check("a deleted waiting record is not applied", fixture.file.applyInstalled().isEmpty)
+        check("a deleted waiting record is not applied", fixture.file.applyDiscovered().isEmpty)
         check(
             "the app stays unbound", fixture.hotKeys.binding(for: .app(bundleID: bundleID)) == nil)
         check("the app has no stale alias", fixture.aliases.alias(for: bundleID) == nil)
@@ -178,6 +180,41 @@ struct LauncherSettingsFileTest {
         check("the launcher receives the chord", fixture.hotKeys.binding(for: .togglePalette) == chord)
         check(
             "Clipboard History releases it", fixture.hotKeys.binding(for: .command(.clipboardHistory)) == nil)
+    }
+
+    private static func testWaitingFolderCommand() {
+        let fixture = Fixture()
+        let id = "gemini.url"
+        let binding = fixture.file.folderCommandsBinding(for: .folderCommands)
+        check(
+            "a record for a command not in the folder yet is accepted",
+            binding.write(.object([id: .object(["shortcut": chordText.settingsJSON, "alias": "g"])])).isEmpty)
+        check(
+            "and stays in the file, unbound",
+            binding.read()[id]?["alias"] == "g" && fixture.hotKeys.binding(for: .folderCommand(id: id)) == nil)
+        fixture.index.folderCommandIDs = [id]
+        check("it applies once the folder has it", fixture.file.applyDiscovered().isEmpty)
+        check("with its shortcut", fixture.hotKeys.binding(for: .folderCommand(id: id)) == chord)
+        check(
+            "and its alias", fixture.aliases.alias(for: FolderCommand.entryID(for: id)) == "g")
+    }
+
+    private static func testWindowCommands() {
+        let fixture = Fixture()
+        let binding = fixture.file.windowCommandsBinding(for: .windowCommands)
+        check(
+            "a window command takes a whole record",
+            binding.write(
+                .object([
+                    "half": .object([
+                        "shortcut": chordText.settingsJSON, "alias": "h", "showInLauncher": false
+                    ])
+                ])
+            ).isEmpty && fixture.shortcuts.commit().isEmpty)
+        check("its shortcut", fixture.hotKeys.binding(for: .windowCommand(id: .half)) == chord)
+        check("its alias", fixture.aliases.alias(for: "window-command:half") == "h")
+        check("its place in the launcher", !fixture.visibility.isItemVisible(key: "window-command:half"))
+        check("an unknown command is reported", binding.write(.object(["quarter": .object([])])).count == 1)
     }
 
     private static func entry(_ bundleID: String, kind: AppEntry.Kind) -> AppEntry {
@@ -212,7 +249,8 @@ struct LauncherSettingsFileTest {
             visibility = VisibilityStore(defaults: defaults)
             shortcuts = HotKeySettingsFile(hotKeys: hotKeys)
             file = LauncherSettingsFile(
-                appIndex: index, aliases: aliases, visibility: visibility, shortcuts: shortcuts)
+                appIndex: index, aliases: aliases, visibility: visibility, shortcuts: shortcuts,
+                folderCommandIDs: { [index] in index.folderCommandIDs })
         }
 
         isolated deinit { defaults.removePersistentDomain(forName: suite) }
@@ -236,6 +274,7 @@ struct AppEntry: Sendable {
 @Observable
 final class AppIndex {
     var apps: [AppEntry] = []
+    var folderCommandIDs: [String] = []
 }
 
 @MainActor
@@ -244,6 +283,9 @@ final class HotKeyManager {
     private var bindings: [HotKeyAction: HotKeyBinding] = [:]
     var boundBundleIDs: [String] {
         bindings.keys.compactMap { if case .app(let id) = $0 { id } else { nil } }
+    }
+    var boundFolderCommandIDs: [String] {
+        bindings.keys.compactMap { if case .folderCommand(let id) = $0 { id } else { nil } }
     }
     func binding(for action: HotKeyAction) -> HotKeyBinding? { bindings[action] }
     func setBinding(_ binding: HotKeyBinding?, for action: HotKeyAction) { bindings[action] = binding }

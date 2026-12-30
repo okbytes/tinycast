@@ -24,13 +24,11 @@ extension SettingsTab {
     fileprivate var tint: Color {
         switch self {
         case .general: .gray
-        case .permissions: .blue
         case .applications: .indigo
         case .systemActions: .orange
         case .commands: Theme.Colors.graphite
         case .clipboard: .teal
         case .windowManagement: .purple
-        case .backup: .green
         }
     }
 }
@@ -38,7 +36,7 @@ extension SettingsTab {
 struct SettingsFeatureToggleLabel: View {
     let anchor: SettingsAnchor
     let title: String
-    let subtitle: String
+    var subtitle: String?
 
     var body: some View {
         HStack(spacing: Theme.Spacing.lg) {
@@ -46,9 +44,11 @@ struct SettingsFeatureToggleLabel: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
                 SettingsRowTitle(anchor, title)
                     .fontWeight(.semibold)
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -57,9 +57,6 @@ struct SettingsFeatureToggleLabel: View {
 /// Not `LabeledContent`: its selectable text field eats the taps a `ShortcutRecorder` needs.
 struct SettingsRow<Icon: View, Trailing: View>: View {
     let title: String
-    var subtitle: String?
-    var subtitleLineLimit = 1
-    var alignment: VerticalAlignment = .center
     var labelOpacity = 1.0
     /// Set when a search result points at this row, so its title can carry the pulse.
     var anchor: SettingsAnchor?
@@ -67,27 +64,16 @@ struct SettingsRow<Icon: View, Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        HStack(alignment: alignment, spacing: Theme.Spacing.lg) {
+        HStack(spacing: Theme.Spacing.lg) {
             icon.opacity(labelOpacity)
-            VStack(alignment: .leading, spacing: Theme.Spacing.xxs) {
-                Group {
-                    if let anchor {
-                        SettingsRowTitle(anchor, title)
-                    } else {
-                        Text(title)
-                    }
-                }
-                .lineLimit(subtitle == nil ? 2 : 1)
-                if let subtitle {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(subtitleLineLimit)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .truncationMode(.middle)
-                        .help(subtitle)
+            Group {
+                if let anchor {
+                    SettingsRowTitle(anchor, title)
+                } else {
+                    Text(title)
                 }
             }
+            .lineLimit(2)
             .opacity(labelOpacity)
             Spacer(minLength: 0)
             trailing
@@ -101,15 +87,11 @@ enum SettingsListMetrics {
 
 extension SettingsRow where Icon == EmptyView {
     init(
-        title: String, subtitle: String? = nil, subtitleLineLimit: Int = 1,
-        alignment: VerticalAlignment = .center,
-        labelOpacity: Double = 1, anchor: SettingsAnchor? = nil,
+        title: String, labelOpacity: Double = 1, anchor: SettingsAnchor? = nil,
         @ViewBuilder trailing: () -> Trailing
     ) {
         self.init(
-            title: title, subtitle: subtitle, subtitleLineLimit: subtitleLineLimit,
-            alignment: alignment, labelOpacity: labelOpacity,
-            anchor: anchor, icon: { EmptyView() },
+            title: title, labelOpacity: labelOpacity, anchor: anchor, icon: { EmptyView() },
             trailing: trailing)
     }
 }
@@ -194,7 +176,7 @@ extension View {
     }
 }
 
-/// The filter row above a long list, shaped like a search field rather than a form text field.
+/// The search field pinned over a pane's lists, shaped like the sidebar's own.
 struct SettingsFilterField: View {
     let prompt: String
     @Binding var query: String
@@ -205,10 +187,8 @@ struct SettingsFilterField: View {
         HStack(spacing: Theme.Spacing.sm) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            // `prompt:` + `labelsHidden`, or the form makes the placeholder a left-column heading.
-            TextField("", text: $query, prompt: Text(prompt))
+            TextField(prompt, text: $query)
                 .textFieldStyle(.plain)
-                .labelsHidden()
                 .focused($focused)
                 .pointerStyle(.horizontalText)
             if !query.isEmpty {
@@ -222,7 +202,10 @@ struct SettingsFilterField: View {
                 .accessibilityLabel("Clear search")
             }
         }
-        .contentShape(.rect)
+        .padding(.horizontal, Theme.Spacing.md)
+        .frame(height: Theme.Size.settingsSearchField)
+        .background(.quaternary.opacity(0.6), in: .capsule)
+        .contentShape(.capsule)
         .onTapGesture { focused = true }
     }
 }
@@ -365,7 +348,7 @@ struct AliasField: View {
             }
         }
         .onAppear { draft = aliases.alias(for: key) ?? "" }
-        // A backup import replaces the table out from under an unfocused row.
+        // An edit to settings.json replaces the alias out from under an unfocused row.
         .onChange(of: aliases.revision) { _, _ in
             if !focused { draft = aliases.alias(for: key) ?? "" }
         }

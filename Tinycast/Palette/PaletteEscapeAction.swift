@@ -9,12 +9,10 @@ enum PaletteEscapeAction: Equatable {
     case hidePalette
 
     static func resolve(
-        menuOpen: Bool, menuQuery: String, query: String, canGoBack: Bool,
-        behavior: EscapeKeyBehavior
+        menuOpen: Bool, menuQuery: String, query: String, canGoBack: Bool
     ) -> Self {
         if menuOpen { return menu(query: menuQuery) }
         if !query.isEmpty { return .clearQuery }
-        guard behavior == .navigateBackOrClose else { return .hidePalette }
         return canGoBack ? .goBack : .hidePalette
     }
 

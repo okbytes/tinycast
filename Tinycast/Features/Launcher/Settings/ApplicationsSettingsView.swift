@@ -2,19 +2,15 @@ import SwiftUI
 
 struct ApplicationsSettingsView: View {
     var body: some View {
-        Form {
-            LauncherCategorySwitchSection(
-                kind: .application, anchor: .applicationsApplications)
-
-            SearchScopesSection()
-
-            LauncherItemsSection(
-                kind: .application,
-                anchor: .applicationsApplications,
-                searchPrompt: "Search applications…")
+        LauncherItemsPane(
+            tab: .applications, kinds: [.application], prompt: "Search applications",
+            filterKey: "applications"
+        ) { items in
+            if !items.isSearching {
+                LauncherCategorySwitchSection(kind: .application, anchor: .applicationsApplications)
+                SearchScopesSection()
+            }
+            LauncherItemsSection(kind: .application, anchor: .applicationsApplications, items: items)
         }
-        .formStyle(.grouped)
-        .settingsScrollTarget(.applications)
-        .releasesFocusOnOutsideClick()
     }
 }

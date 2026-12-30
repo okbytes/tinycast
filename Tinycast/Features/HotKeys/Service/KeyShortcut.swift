@@ -55,7 +55,7 @@ struct KeyShortcut: Hashable, Sendable {
 
     // MARK: - The Hyper chord
 
-    /// ⌃⌥⌘, plus ⇧ when Include Shift is on — the one place the chord is spelled out.
+    /// ⌃⌥⌘, plus ⇧ for Hyper with Shift — the one place the chord is spelled out.
     static func hyperChord(includesShift: Bool) -> NSEvent.ModifierFlags {
         includesShift ? [.control, .option, .shift, .command] : [.control, .option, .command]
     }
@@ -77,7 +77,7 @@ struct KeyShortcut: Hashable, Sendable {
         guard let hyperChord, flags.isSuperset(of: hyperChord) else {
             return modifierSymbols(from: flags)
         }
-        return [HyperKeyPhysicalKey.hyperGlyph] + modifierSymbols(from: flags.subtracting(hyperChord))
+        return [ModifierOverride.hyperGlyph] + modifierSymbols(from: flags.subtracting(hyperChord))
     }
 
     /// Modifier symbols in fixed 🌐⌃⌥⇧⌘ order.

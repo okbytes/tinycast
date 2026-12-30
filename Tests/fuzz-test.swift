@@ -16,7 +16,7 @@ struct FuzzTest {
 
     static func main() {
         scorer()
-        sensitivity()
+        closeness()
         transliteration()
         naming()
         categories()
@@ -83,29 +83,25 @@ struct FuzzTest {
         check("…but not in a name the fold can shift", score("s", "CaféStack") == 2)
     }
 
-    // MARK: - Sensitivity
+    // MARK: - Closeness
 
-    static func passes(_ query: String, _ target: String, _ sensitivity: SearchSensitivity) -> Bool {
-        guard let outcome = outcome(query, target) else { return false }
-        return sensitivity.accepts(outcome, queryLength: SearchText(query, transliterated: true).units.count)
+    static func passes(_ query: String, _ target: String) -> Bool {
+        outcome(query, target)?.isClose(
+            queryLength: SearchText(query, transliterated: true).units.count) == true
     }
 
-    static func sensitivity() {
-        print("\n# sensitivity")
-        check("High turns away letter soup", !passes("olu", "Set Volume", .high))
-        check("…which Medium lets through", passes("olu", "Set Volume", .medium))
-        check("High turns away a mid-word hit", !passes("code", "Xcode", .high))
-        check("…which Medium lets through", passes("code", "Xcode", .medium))
-        check("…and so does the default", passes("pec", "Accessibility Inspector", .default))
-        check("High still finds initials", passes("vsc", "Visual Studio Code", .high))
-        check("High still finds a later word", passes("chrome", "Google Chrome", .high))
-        check("…and a camelCase one", passes("stack", "OrbStack", .high))
-        check("…one after a digit", passes("password", "1Password", .high))
-        check("…and one after an acronym", passes("edit", "BBEdit", .high))
-        check("one letter must start a word", !passes("s", "Clipboard History", .medium))
-        check("…and does when it does", passes("s", "Clipboard History", .low))
-        check("an exact hit passes every level", SearchSensitivity.high.accepts(.exact, queryLength: 99))
-        check("Low accepts any alignment", passes("sfr", "Safari", .low))
+    static func closeness() {
+        print("\n# closeness")
+        check("initials pass", passes("vsc", "Visual Studio Code"))
+        check("…and a later word", passes("chrome", "Google Chrome"))
+        check("…and a camelCase one", passes("stack", "OrbStack"))
+        check("…one after a digit", passes("password", "1Password"))
+        check("…and one after an acronym", passes("edit", "BBEdit"))
+        check("…and a run of letters mid-word", passes("code", "Xcode"))
+        check("…even across words", passes("pec", "Accessibility Inspector"))
+        check("one letter must start a word", !passes("s", "Clipboard History"))
+        check("…and does when it does", passes("h", "Clipboard History"))
+        check("an exact hit passes at any length", LauncherMatch.Outcome.exact.isClose(queryLength: 99))
     }
 
     // MARK: - Transliteration
@@ -115,8 +111,8 @@ struct FuzzTest {
     static func transliteration() {
         print("\n# transliteration")
         check("Han reads as spaced pinyin", latin("微信") == "wei xin", "got \(latin("微信"))")
-        check("…so its initials hit word starts", passes("wx", "微信", .high))
-        check("…and the joined reading hits too", passes("weixin", "微信", .high))
+        check("…so its initials hit word starts", passes("wx", "微信"))
+        check("…and the joined reading hits too", passes("weixin", "微信"))
         check("…and the name typed in Chinese is exact", outcome("微信", "微信") == .exact)
         check("a longer reading keeps its syllables", latin("网易云音乐") == "wang yi yun yin le")
         check("mixed script keeps the Latin word", latin("Safari浏览器") == "safari liu lan qi")
@@ -189,11 +185,9 @@ struct FuzzTest {
         }
     }
 
-    static func rank(
-        _ query: String, _ items: [Item], sensitivity: SearchSensitivity = .high
-    ) -> [String] {
+    static func rank(_ query: String, _ items: [Item]) -> [String] {
         LauncherOrder.ranked(
-            items, query: LauncherOrder.Query(query), sensitivity: sensitivity, limit: 200,
+            items, query: LauncherOrder.Query(query), limit: 200,
             profile: \.profile, signals: \.signals
         ).map(\.name)
     }
@@ -229,8 +223,8 @@ struct FuzzTest {
             "…ranked by its score, so a title prefix still wins",
             rank("dark", [appearance, Item(name: "Darkroom")]) == ["Darkroom", "Toggle System Appearance"])
         check(
-            "a mid-word alias hit stays under the sensitivity",
-            rank("term", [Item(name: "Ghostty", alias: "myterm")]).isEmpty)
+            "a mid-word alias hit still finds its entry",
+            rank("term", [Item(name: "Ghostty", alias: "myterm")]) == ["Ghostty"])
         check(
             "a term the query prefixes reaches back to shorter queries",
             first(
@@ -401,7 +395,7 @@ struct FuzzTest {
             check("'\(test.query)' — \(test.why)", ranked.first == test.first, "got \(ranked.prefix(3))")
         }
         check("an alternate title mints no pinyin", !rank("ll", index).contains("Safari"))
-        check("High keeps letter soup out", !rank("olu", index).contains("Set Volume"))
+        check("letters scattered through a name stay out", !rank("etue", index).contains("Set Volume"))
         check("a pick is learned for its query", rank("sa", picking("Slack", by: "sa")).first == "Slack")
         check("…and recalled under a shorter one", rank("s", picking("Slack", by: "sa")).first == "Slack")
         check(

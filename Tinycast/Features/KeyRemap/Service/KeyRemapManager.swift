@@ -33,17 +33,6 @@ final class KeyRemapManager: HealthCheckable {
         string: "https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice/releases")!
 
     private(set) var status: Status = .off
-    private(set) var report: KeyRemapHelperInterface.Status?
-    private var pendingRestart: UUID?
-    var isRestarting: Bool { pendingRestart != nil && status == .starting }
-
-    func restartRemapping() {
-        guard userSessionActive, !configuration.bindings.isEmpty else { return }
-        pendingRestart = UUID()
-        status = .starting
-        failedExchanges = 0
-        healthCheck()
-    }
 
     @ObservationIgnored weak var healthTicker: HealthTicker?
     @ObservationIgnored private var settings: AppSettings?
@@ -56,8 +45,8 @@ final class KeyRemapManager: HealthCheckable {
     @ObservationIgnored private var userSessionTokens: [NotificationToken] = []
     /// False while fast user switching has another account at the keyboard.
     @ObservationIgnored private var userSessionActive = true
-    /// Tracks whether Caps Lock was bound so we clear a latched Caps Lock once on enable.
-    @ObservationIgnored private var wasBindingCapsLock = false
+    /// Whether the last apply took Caps Lock over, so a latched one is cleared once, not each time.
+    @ObservationIgnored private var hadCapsLock = false
     @ObservationIgnored private let logger = Logger(subsystem: "com.tinycast.app", category: "key-remap")
 
     private let label = KeyRemapHelperInterface.label(
@@ -94,10 +83,9 @@ final class KeyRemapManager: HealthCheckable {
     /// Fires synchronously on main before the write lands, so the task re-arms, then applies.
     private func observeSettings() {
         withObservationTracking {
-            _ = settings?.hyperKey
-            _ = settings?.mehKey
-            _ = settings?.hyperKeyIncludesShift
-            _ = settings?.hyperKeyQuickPress
+            _ = settings?.capsLockOverride
+            _ = settings?.rightCommandOverride
+            _ = settings?.rightOptionOverride
             _ = systemTap?.emojiFallbackID
         } onChange: { [weak self] in
             Task { @MainActor in
@@ -129,49 +117,44 @@ final class KeyRemapManager: HealthCheckable {
 
     private var configuration: KeyRemapConfiguration {
         guard let settings else { return .off }
-        var bindings: [KeyRemapConfiguration.Binding] = []
-        if let usage = settings.hyperKey.hidUsage {
-            bindings.append(
-                .init(
-                    usage: usage,
-                    modifiers: KeyRemapConfiguration.hyperModifiers(
-                        includesShift: settings.hyperKeyIncludesShift),
-                    quickPress: Self.quickPress(settings.hyperKeyQuickPress, for: settings.hyperKey)))
-        }
-        if let usage = settings.mehKey.hidUsage, settings.mehKey != settings.hyperKey {
-            bindings.append(
-                .init(usage: usage, modifiers: KeyRemapConfiguration.mehModifiers, quickPress: .none))
-        }
-        // Read per tick, so flipping it in System Settings reaches the helper within a second.
-        let standard = UserDefaults.standard.bool(forKey: "com.apple.keyboard.fnState")
+        let overrides: [(HIDUsage, ModifierOverride)] = [
+            (.rightCommand, settings.rightCommandOverride), (.rightOption, settings.rightOptionOverride)
+        ]
         return KeyRemapConfiguration(
-            bindings: bindings, restartID: pendingRestart, emojiShortcutID: systemTap?.emojiFallbackID,
-            functionKeysAreStandard: standard)
+            bindings: overrides.compactMap { usage, override in
+                Self.modifiers(of: override).map { .init(usage: usage.usage, modifiers: $0) }
+            },
+            capsLockModifiers: Self.modifiers(of: settings.capsLockOverride),
+            emojiShortcutID: systemTap?.emojiFallbackID,
+            // Read per tick, so flipping it in System Settings reaches the helper within a second.
+            functionKeysAreStandard: UserDefaults.standard.bool(forKey: "com.apple.keyboard.fnState"))
     }
 
-    /// "Original key" is offered only for Caps Lock, but settings.json can pair it with any key.
-    private static func quickPress(_ choice: HyperKeyQuickPress, for key: HyperKeyPhysicalKey)
-        -> KeyRemapConfiguration.QuickPress
-    {
-        switch choice {
-        case .none: .none
-        case .escape: .escape
-        case .originalKey: key == .capsLock ? .capsLock : .none
+    private static func modifiers(of override: ModifierOverride) -> UInt8? {
+        if let includesShift = override.hyperIncludesShift {
+            return KeyRemapConfiguration.hyperModifiers(includesShift: includesShift)
+        }
+        return override == .meh ? KeyRemapConfiguration.mehModifiers : nil
+    }
+
+    private static func modifiers(of override: CapsLockOverride) -> UInt8? {
+        switch override {
+        case .off: nil
+        case .control: KeyRemapConfiguration.ModifierBit.leftControl
+        case .option: KeyRemapConfiguration.ModifierBit.leftOption
+        case .command: KeyRemapConfiguration.ModifierBit.leftCommand
         }
     }
 
-    /// Turning both keys off only closes the session; the helper then releases and exits by itself.
+    /// Turning every override off only closes the session; the helper then releases and exits.
     private func apply() {
-        let bindsCapsLock = settings?.hyperKey == .capsLock || settings?.mehKey == .capsLock
-        if userSessionActive, bindsCapsLock, !wasBindingCapsLock {
-            Self.clearCapsLockLatch()
-        }
-        wasBindingCapsLock = userSessionActive && bindsCapsLock
-        guard userSessionActive, !configuration.bindings.isEmpty else {
+        let configuration = configuration
+        let hasCapsLock = userSessionActive && configuration.capsLockModifiers != nil
+        if hasCapsLock, !hadCapsLock { Self.clearCapsLockLatch() }
+        hadCapsLock = hasCapsLock
+        guard userSessionActive, !configuration.isOff else {
             healthTicker?.unsubscribe(self)
             closeSession()
-            report = nil
-            pendingRestart = nil
             status = .off
             return
         }
@@ -203,7 +186,7 @@ final class KeyRemapManager: HealthCheckable {
     /// One-second watchdog while a key is bound: registers, connects, re-sends, refreshes status.
     func healthCheck() {
         let configuration = configuration
-        guard userSessionActive, !configuration.bindings.isEmpty else { return }
+        guard userSessionActive, !configuration.isOff else { return }
         guard FileManager.default.isExecutableFile(atPath: KeyRemapHelperInterface.driverDaemonPath)
         else {
             closeSession()
@@ -291,13 +274,7 @@ final class KeyRemapManager: HealthCheckable {
         awaitingSince = nil
         switch result {
         case .success(let helperStatus):
-            if let pendingRestart, helperStatus.restartID != pendingRestart {
-                exchangeFailed()
-                return
-            }
             failedExchanges = 0
-            pendingRestart = nil
-            if report != helperStatus { report = helperStatus }
             status = Self.status(from: helperStatus)
         case .failure(let error):
             logger.error("helper exchange failed: \(error.localizedDescription)")

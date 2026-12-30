@@ -43,15 +43,8 @@ enum WindowPlacementEngine {
         }
     }
 
-    /// The three commands the user tunes in Settings; `standard` is also every setting's default.
-    struct Preferences: Equatable, Sendable {
-        var halfStart: WindowCommand.HalfSide
-        var quarterStart: WindowCommand.QuarterCorner
-        /// Center's width, as a percentage of the display.
-        var centerWidth: Int
-
-        static let standard = Preferences(halfStart: .left, quarterStart: .topLeft, centerWidth: 75)
-    }
+    /// Center's width until Settings changes it, as a percentage of the display.
+    static let defaultCenterWidth = 75
 
     /// The widths Center offers, in percent; the file is held to the same range.
     static let centerWidthRange = 20...100
@@ -67,7 +60,7 @@ enum WindowPlacementEngine {
 
         init(
             command: WindowCommand.ID, windowFrame: CGRect, screens: [Screen], step: Int = 0,
-            centerWidth: Int = Preferences.standard.centerWidth
+            centerWidth: Int = defaultCenterWidth
         ) {
             self.command = command
             self.windowFrame = windowFrame
@@ -99,10 +92,7 @@ enum WindowPlacementEngine {
 
         switch input.command {
         case .half:
-            return tilePlacement(WindowCommand.HalfSide.cycle[step].fractions, on: host)
-
-        case .quarter:
-            return tilePlacement(WindowCommand.QuarterCorner.cycle[step].fractions, on: host)
+            return tilePlacement(WindowCommand.HalfSide.allCases[step].fractions, on: host)
 
         case .maximize:
             return Placement(
@@ -121,16 +111,6 @@ enum WindowPlacementEngine {
             return Placement(
                 frame: pushed(current, in: canvas, command: input.command), screenID: host.id,
                 anchor: .topLeading, resizes: false)
-        }
-    }
-
-    /// The slot a press that starts a new chain lands on: the starting position Settings names.
-    static func firstStep(for command: WindowCommand.ID, preferences: Preferences) -> Int {
-        switch command {
-        case .half: return WindowCommand.HalfSide.cycle.firstIndex(of: preferences.halfStart) ?? 0
-        case .quarter:
-            return WindowCommand.QuarterCorner.cycle.firstIndex(of: preferences.quarterStart) ?? 0
-        case .maximize, .center, .moveLeft, .moveRight, .moveUp, .moveDown: return 0
         }
     }
 
@@ -186,7 +166,7 @@ enum WindowPlacementEngine {
         rounded(visible)
     }
 
-    /// settings.json and backups refuse a width outside the range; this catches a defaults write.
+    /// settings.json refuses a width outside the range; this catches a defaults write.
     static func clampedCenterWidth(_ percent: Int) -> Int {
         min(max(percent, centerWidthRange.lowerBound), centerWidthRange.upperBound)
     }
@@ -383,25 +363,6 @@ extension WindowCommand.HalfSide {
             WindowPlacementEngine.Fractions(
                 x0: 0.5, x1: 1, y0: 0, y1: 1,
                 anchor: WindowPlacementEngine.Anchor(horizontal: .max, vertical: .min))
-        }
-    }
-}
-
-extension WindowCommand.QuarterCorner {
-    fileprivate var fractions: WindowPlacementEngine.Fractions {
-        typealias Anchor = WindowPlacementEngine.Anchor
-        return switch self {
-        case .topLeft:
-            WindowPlacementEngine.Fractions(x0: 0, x1: 0.5, y0: 0, y1: 0.5, anchor: .topLeading)
-        case .topRight:
-            WindowPlacementEngine.Fractions(
-                x0: 0.5, x1: 1, y0: 0, y1: 0.5, anchor: Anchor(horizontal: .max, vertical: .min))
-        case .bottomLeft:
-            WindowPlacementEngine.Fractions(
-                x0: 0, x1: 0.5, y0: 0.5, y1: 1, anchor: Anchor(horizontal: .min, vertical: .max))
-        case .bottomRight:
-            WindowPlacementEngine.Fractions(
-                x0: 0.5, x1: 1, y0: 0.5, y1: 1, anchor: Anchor(horizontal: .max, vertical: .max))
         }
     }
 }

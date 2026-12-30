@@ -8,24 +8,20 @@ struct KeyRemapConfiguration: Codable, Equatable, Sendable {
         var usage: UInt16
         /// HID modifier bits, Left Control at bit 0 through Right Command at bit 7.
         var modifiers: UInt8
-        var quickPress: QuickPress
     }
 
-    /// What a lone press shorter than `KeyRemapEngine.quickPressWindow` sends after the chord.
-    enum QuickPress: String, Codable, Sendable {
-        case none
-        case escape
-        case capsLock
-    }
-
-    var bindings: [Binding]
-    var restartID: UUID?
+    var bindings: [Binding] = []
+    /// What Caps Lock holds once it is no tap; nil leaves the key as macOS has it.
+    var capsLockModifiers: UInt8?
     var emojiShortcutID: UUID?
     /// macOS's "Use F1, F2, etc. keys as standard function keys": flips the top row's fn layer.
-    var functionKeysAreStandard: Bool
+    var functionKeysAreStandard = false
 
-    static let off = KeyRemapConfiguration(bindings: [], functionKeysAreStandard: false)
+    static let off = KeyRemapConfiguration()
 
+    var isOff: Bool { bindings.isEmpty && capsLockModifiers == nil }
+
+    /// The left-side bits, which every consumer reads as fully pressed.
     enum ModifierBit {
         static let leftControl: UInt8 = 0x01
         static let leftShift: UInt8 = 0x02
@@ -33,7 +29,7 @@ struct KeyRemapConfiguration: Codable, Equatable, Sendable {
         static let leftCommand: UInt8 = 0x08
     }
 
-    /// ⌃⌥⌘, plus ⇧ when asked; the left-side bits, which every consumer reads as fully pressed.
+    /// ⌃⌥⌘, plus ⇧ when asked.
     static func hyperModifiers(includesShift: Bool) -> UInt8 {
         ModifierBit.leftControl | ModifierBit.leftOption | ModifierBit.leftCommand
             | (includesShift ? ModifierBit.leftShift : 0)
@@ -41,7 +37,7 @@ struct KeyRemapConfiguration: Codable, Equatable, Sendable {
 
     static let mehModifiers = ModifierBit.leftControl | ModifierBit.leftOption | ModifierBit.leftShift
 
-    func binding(for usage: UInt16) -> Binding? {
-        bindings.first { $0.usage == usage }
+    func modifiers(for usage: UInt16) -> UInt8? {
+        bindings.first { $0.usage == usage }?.modifiers
     }
 }

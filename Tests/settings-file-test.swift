@@ -44,18 +44,11 @@ struct SettingsFileTest {
         }
         check("each section's keys are declared together", reopened.isEmpty)
         check(
-            "sections follow the Settings sidebar",
+            "Key Overrides leads, so a hyper chord below it reads; the rest follow the sidebar",
             SettingsFileKey.sections == [
-                "general", "hyperKey", "calculator", "search", "applications",
-                "systemActions", "commands",
-                "windowManagement", "clipboard"
+                "keyOverrides", "general", "search", "applications", "systemActions", "commands",
+                "windowManagement", "clipboard", "emoji"
             ])
-
-        // A file that could switch one of these on would grant what only the app may ask for.
-        let grantPaths = ["clipboard.textSearchEnabled"]
-        check(
-            "no capability grant has a settings.json key",
-            grantPaths.allSatisfy { SettingsFileKey(rawValue: $0) == nil })
 
         testCoverage()
     }
@@ -82,12 +75,6 @@ struct SettingsFileTest {
 
         let overlappingExternal = external.keys.filter { uniqueFileKeys.contains($0) }
         check("no SettingsFileKey is both mirrored and externally sourced", overlappingExternal.isEmpty)
-
-        for key: AppSettingsKey in [.clipboardTextSearchEnabled, .settingsFileEnabled] {
-            check(
-                "\(key.rawValue) stays out of settings.json",
-                excluded[key] != nil && mirrored[key] == nil)
-        }
 
         let emptyReasons = excluded.filter { _, reason in
             let trimmed = reason.trimmingCharacters(in: .whitespaces)
@@ -145,22 +132,23 @@ struct SettingsFileTest {
 
     private static func testFormat() {
         let values: [SettingsFileKey: SettingsFileJSON] = [
-            .windowShortcuts: .object([]),
-            .autoSwitchInputSource: .null,
+            .windowCommands: .object([]),
+            .launcherShortcut: .null,
             .searchScopes: .array(["/Applications", "~/Applications"]),
             .showInMenuBar: true,
-            .escapeKeyBehavior: "say \"hi\"\\ / é\n\t\u{01}",
+            .launcherShowsSuggestions: "say \"hi\"\\ / é\n\t\u{01}",
             .clipboardDisabledApps: .array([]),
-            .popToRootTimeout: 5,
+            .clipboardRetention: 5,
             .windowCenterWidth: .number(-1.5)
         ]
         let golden = """
             {
               "general": {
-                "showInMenuBar": true,
-                "popToRootSeconds": 5,
-                "escapeKeyBehavior": "say \\"hi\\"\\\\ / é\\n\\t\\u0001",
-                "autoSwitchInputSource": null
+                "launcherShortcut": null,
+                "showInMenuBar": true
+              },
+              "search": {
+                "showsSuggestions": "say \\"hi\\"\\\\ / é\\n\\t\\u0001"
               },
               "applications": {
                 "searchScopes": [
@@ -170,9 +158,10 @@ struct SettingsFileTest {
               },
               "windowManagement": {
                 "centerWidthPercent": -1.5,
-                "shortcuts": {}
+                "commands": {}
               },
               "clipboard": {
+                "retentionDays": 5,
                 "disabledApps": []
               }
             }
@@ -224,7 +213,7 @@ struct SettingsFileTest {
     @Observable
     final class Fixture {
         var shows = true
-        var seconds = 0
+        var width = 0
         var name: String?
         var scopes = ["/Applications"]
     }
@@ -232,10 +221,10 @@ struct SettingsFileTest {
     private static func bindings(_ fixture: Fixture) -> [SettingsFileBinding] {
         [
             SettingsFileBinding(.showInMenuBar, fixture, \.shows),
-            SettingsFileBinding(.popToRootTimeout, fixture, \.seconds) {
+            SettingsFileBinding(.windowCenterWidth, fixture, \.width) {
                 (0...90).contains($0) ? $0 : nil
             },
-            SettingsFileBinding(.autoSwitchInputSource, fixture, \.name),
+            SettingsFileBinding(.launcherShortcut, fixture, \.name),
             SettingsFileBinding(.searchScopes, fixture, \.scopes)
         ]
     }
@@ -246,49 +235,49 @@ struct SettingsFileTest {
         let url = folder.appending(path: "tinycast/settings.json")
 
         let first = Fixture()
-        first.seconds = 15
-        SettingsFileRepository(fileURL: url, bindings: bindings(first)).start(importing: true)
+        first.width = 15
+        SettingsFileRepository(fileURL: url, bindings: bindings(first)).start()
         check(
             "a missing file is written from the current settings, folder and all",
-            contents(of: url).contains(#""popToRootSeconds": 15"#))
+            contents(of: url).contains(#""centerWidthPercent": 15"#))
 
-        let edited = #"{"general": {"showInMenuBar": false, "popToRootSeconds": 30}}"#
+        let edited = #"{"general": {"showInMenuBar": false}, "windowManagement": {"centerWidthPercent": 30}}"#
         try write(edited, to: url)
         let fixture = Fixture()
         fixture.scopes = ["/Custom"]
         let synced = SettingsFileRepository(fileURL: url, bindings: bindings(fixture))
         var reported: [[SettingsFileIssue]] = []
         synced.onIssues = { reported.append($0) }
-        synced.start(importing: true)
-        check("an import sets what the file names", !fixture.shows && fixture.seconds == 30)
+        synced.start()
+        check("an import sets what the file names", !fixture.shows && fixture.width == 30)
         check("a key the file leaves out keeps its value", fixture.scopes == ["/Custom"])
         check("an import leaves the file as it was written", contents(of: url) == edited)
-        check("a clean import reports nothing", reported.isEmpty)
+        check("a clean read reports no issues", reported == [[]])
 
-        try write(#"{"general": {"showInMenuBar": false, "popToRootSeconds": 999}}"#, to: url)
-        await settle { !reported.isEmpty }
-        check("a rejected value keeps the current one", fixture.seconds == 30)
-        check("a rejected value is reported", reported.last == [.invalidValue(.popToRootTimeout)])
+        try write(#"{"general": {"showInMenuBar": false}, "windowManagement": {"centerWidthPercent": 999}}"#, to: url)
+        await settle { reported.last?.isEmpty == false }
+        check("a rejected value keeps the current one", fixture.width == 30)
+        check("a rejected value is reported", reported.last == [.invalidValue(.windowCenterWidth)])
 
-        try write(#"{"general": {"showInMenuBar": true, "popToRootSeconds": "45"}}"#, to: url)
+        try write(#"{"general": {"showInMenuBar": true}, "windowManagement": {"centerWidthPercent": "45"}}"#, to: url)
         await settle { fixture.shows }
-        check("a wrong-type value leaves a valid sibling applicable", fixture.shows && fixture.seconds == 30)
+        check("a wrong-type value leaves a valid sibling applicable", fixture.shows && fixture.width == 30)
 
-        try write(#"{"general": {"popToRootSeconds": 45}}"#, to: url)
-        await settle { fixture.seconds == 45 }
-        check("an edit made elsewhere applies", fixture.seconds == 45)
+        try write(#"{"windowManagement": {"centerWidthPercent": 45}}"#, to: url)
+        await settle { fixture.width == 45 }
+        check("an edit made elsewhere applies", fixture.width == 45)
         check("a key removed from the file keeps its value", fixture.shows)
 
-        fixture.seconds = 60
-        await settle(within: .seconds(2)) { contents(of: url).contains(#""popToRootSeconds": 60"#) }
-        check("a change is saved", contents(of: url).contains(#""popToRootSeconds": 60"#))
+        fixture.width = 60
+        await settle(within: .seconds(2)) { contents(of: url).contains(#""centerWidthPercent": 60"#) }
+        check("a change is saved", contents(of: url).contains(#""centerWidthPercent": 60"#))
         check("with every other key written back", contents(of: url).contains(#""searchScopes""#))
         let issuesBeforeEcho = reported.count
         try await Task.sleep(for: .milliseconds(400))
         check(
             "the monitor's echo of a save is not taken for an edit",
             reported.count == issuesBeforeEcho)
-        check("and changes nothing", fixture.seconds == 60 && fixture.shows)
+        check("and changes nothing", fixture.width == 60 && fixture.shows)
 
         fixture.name = "ABC"
         // Long enough for the change to schedule its save, well short of the save's own delay.
@@ -316,7 +305,7 @@ struct SettingsFileTest {
         }
         var reported: [[SettingsFileIssue]] = []
         repository.onIssues = { reported.append($0) }
-        repository.start(importing: true)
+        repository.start()
         check("commit runs once every key has applied", shownAtCommit == false)
         check("and what it reports joins the file's issues", reported == [[moved]])
     }
@@ -325,13 +314,44 @@ struct SettingsFileTest {
         let folder = scratchFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appending(path: "settings.json")
-        try write(#"{"general": {"popToRootSeconds": 30}}"#, to: url)
+        try write(#"{"windowManagement": {"centerWidthPercent": 30}}"#, to: url)
         let fixture = Fixture()
-        SettingsFileRepository(fileURL: url, bindings: bindings(fixture)).start(importing: false)
-        check("replacing takes nothing from the file", fixture.seconds == 0)
+        let repository = SettingsFileRepository(fileURL: url, bindings: bindings(fixture))
+        var reported: [[SettingsFileIssue]] = []
+        repository.onIssues = { reported.append($0) }
+        repository.start()
+        fixture.scopes = ["/Mine"]
+        // Not yet saved, and named by the import, which has to win.
+        fixture.width = 40
+        let imported = #"{"windowManagement": {"centerWidthPercent": 60}, "general": {"gone": 1}}"#
+        try repository.replace(with: Data(imported.utf8))
+        check("an import outranks a change still waiting to be saved", fixture.width == 60)
+        check("what it leaves out stays", fixture.scopes == ["/Mine"])
+        check("what it can't use is reported", reported.contains([.unknownSetting("general.gone")]))
+        let saved = try SettingsFileFormat.parse(Data(contentsOf: url))
         check(
-            "and writes the current settings over it",
-            contents(of: url).contains(#""popToRootSeconds": 0"#))
+            "the file ends up whole, without the stray key",
+            saved.issues.isEmpty && saved.values[.windowCenterWidth] == 60
+                && saved.values[.searchScopes] == .array(["/Mine"]))
+        let previous = try SettingsFileFormat.parse(Data(contentsOf: repository.previousURL))
+        check(
+            "the settings it replaced are kept beside it, the unsaved change included",
+            previous.values[.windowCenterWidth] == 40 && previous.values[.searchScopes] == .array(["/Mine"]))
+
+        for (text, issue) in [
+            ("{", nil), ("[]", .notAnObject(nil)), ("{}", .noSettings),
+            (#"{"name": "package", "general": {"x": 1}}"#, .noSettings)
+        ] as [(String, SettingsFileIssue?)] {
+            do throws(SettingsFileIssue) {
+                try repository.replace(with: Data(text.utf8))
+                check("\(text) is refused", false)
+            } catch {
+                check("\(text) is refused", issue == nil || error == issue)
+            }
+        }
+        check("and a refused file changes nothing", fixture.width == 60)
+        let kept = try SettingsFileFormat.parse(Data(contentsOf: repository.previousURL))
+        check("not even the copy kept", kept == previous)
     }
 
     private static func testUnreadable() async throws {
@@ -344,9 +364,9 @@ struct SettingsFileTest {
         let repository = SettingsFileRepository(fileURL: url, bindings: bindings(fixture))
         var reported: [[SettingsFileIssue]] = []
         repository.onIssues = { reported.append($0) }
-        repository.start(importing: true)
+        repository.start()
         check("a file that can't be read is reported", reported == [[.unreadable]])
-        fixture.seconds = 30
+        fixture.width = 30
         try await Task.sleep(for: .milliseconds(50))
         repository.flush()
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
@@ -360,8 +380,8 @@ struct SettingsFileTest {
         let synced = SettingsFileRepository(fileURL: link, bindings: bindings(second))
         var issues: [SettingsFileIssue] = []
         synced.onIssues = { issues += $0 }
-        synced.start(importing: true)
-        second.seconds = 15
+        synced.start()
+        second.width = 15
         try await Task.sleep(for: .milliseconds(50))
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: target.path)
         synced.flush()
@@ -374,8 +394,8 @@ struct SettingsFileTest {
         let dangling = SettingsFileRepository(fileURL: link, bindings: bindings(third))
         var broken: [SettingsFileIssue] = []
         dangling.onIssues = { broken += $0 }
-        dangling.start(importing: true)
-        third.seconds = 60
+        dangling.start()
+        third.width = 60
         try await Task.sleep(for: .milliseconds(50))
         dangling.flush()
         check("a dangling link is reported", broken.contains(.unreadable))
@@ -389,30 +409,30 @@ struct SettingsFileTest {
         let url = folder.appending(path: "settings.json")
         let fixture = Fixture()
         let repository = SettingsFileRepository(fileURL: url, bindings: bindings(fixture))
-        repository.start(importing: true)
+        repository.start()
         fixture.shows = false
         try await Task.sleep(for: .milliseconds(50))
-        try write(#"{"general":{"showInMenuBar":true,"popToRootSeconds":30}}"#, to: url)
+        try write(#"{"general":{"showInMenuBar":true},"windowManagement":{"centerWidthPercent":30}}"#, to: url)
         repository.flush()
-        check("flush keeps the edited toggle and imports a sibling", !fixture.shows && fixture.seconds == 30)
+        check("flush keeps the edited toggle and imports a sibling", !fixture.shows && fixture.width == 30)
         let saved = try SettingsFileFormat.parse(Data(contentsOf: url))
-        check("flush saves both edits", saved.values[.showInMenuBar] == false && saved.values[.popToRootTimeout] == 30)
+        check("flush saves both edits", saved.values[.showInMenuBar] == false && saved.values[.windowCenterWidth] == 30)
 
-        fixture.seconds = 45
-        try write(#"{"general":{"showInMenuBar":true,"popToRootSeconds":30}}"#, to: url)
-        await settle { contents(of: url).contains(#""popToRootSeconds": 45"#) }
-        check("a monitor reload preserves a pending edit", fixture.shows && fixture.seconds == 45)
+        fixture.width = 45
+        try write(#"{"general":{"showInMenuBar":true},"windowManagement":{"centerWidthPercent":30}}"#, to: url)
+        await settle { contents(of: url).contains(#""centerWidthPercent": 45"#) }
+        check("a monitor reload preserves a pending edit", fixture.shows && fixture.width == 45)
         let monitored = try SettingsFileFormat.parse(Data(contentsOf: url))
-        check("the merged result reaches disk", monitored.values[.popToRootTimeout] == 45)
+        check("the merged result reaches disk", monitored.values[.windowCenterWidth] == 45)
 
         try write("{", to: url)
-        fixture.seconds = 60
+        fixture.width = 60
         repository.flush()
         check("an invalid external edit remains intact", contents(of: url) == "{")
-        try write(#"{"general":{"showInMenuBar":false,"popToRootSeconds":45}}"#, to: url)
-        await settle(within: .seconds(2)) { contents(of: url).contains(#""popToRootSeconds": 60"#) }
-        check("a readable file resumes sync with the pending edit", !fixture.shows && fixture.seconds == 60)
-        check("the recovered file receives the pending edit", contents(of: url).contains(#""popToRootSeconds": 60"#))
+        try write(#"{"general":{"showInMenuBar":false},"windowManagement":{"centerWidthPercent":45}}"#, to: url)
+        await settle(within: .seconds(2)) { contents(of: url).contains(#""centerWidthPercent": 60"#) }
+        check("a readable file resumes sync with the pending edit", !fixture.shows && fixture.width == 60)
+        check("the recovered file receives the pending edit", contents(of: url).contains(#""centerWidthPercent": 60"#))
         withExtendedLifetime(repository) {}
     }
 
@@ -429,15 +449,17 @@ struct SettingsFileTest {
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
 
         let fixture = Fixture()
-        fixture.seconds = 15
-        SettingsFileRepository(fileURL: link, bindings: bindings(fixture)).start(importing: false)
+        let repository = SettingsFileRepository(fileURL: link, bindings: bindings(fixture))
+        repository.start()
+        fixture.width = 15
+        repository.flush()
         let attributes = try FileManager.default.attributesOfItem(atPath: link.path)
         check(
             "a symlinked file stays a symlink",
             attributes[.type] as? FileAttributeType == .typeSymbolicLink)
         check(
             "and the write lands in its target",
-            contents(of: target).contains(#""popToRootSeconds": 15"#))
+            contents(of: target).contains(#""centerWidthPercent": 15"#))
 
         try FileManager.default.removeItem(at: target)
         let monitor = SettingsFileMonitor(fileURL: link)

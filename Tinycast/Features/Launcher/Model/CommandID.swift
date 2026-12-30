@@ -4,7 +4,6 @@ import Foundation
 enum CommandID: String, CaseIterable, Sendable {
     case calculatorHistory = "command:calculator-history"
     case clipboardHistory = "command:clipboard-history"
-    case pasteSequentially = "command:paste-sequentially"
     case searchEmoji = "command:search-emoji"
     case openCamera = "command:open-camera"
     case openInBrowser = "command:open-in-browser"
@@ -15,7 +14,6 @@ enum CommandID: String, CaseIterable, Sendable {
         switch self {
         case .calculatorHistory: return "Calculator History"
         case .clipboardHistory: return "Clipboard History"
-        case .pasteSequentially: return "Paste Sequentially"
         case .searchEmoji: return "Search Emoji & Symbols"
         case .openCamera: return "Open Camera"
         case .openInBrowser: return "Open in Browser"
@@ -28,7 +26,6 @@ enum CommandID: String, CaseIterable, Sendable {
         switch self {
         case .calculatorHistory: return "plus.forwardslash.minus"
         case .clipboardHistory: return "doc.on.clipboard"
-        case .pasteSequentially: return "list.bullet.clipboard"
         case .searchEmoji: return "face.smiling"
         case .openCamera: return "camera"
         case .openInBrowser: return "globe"

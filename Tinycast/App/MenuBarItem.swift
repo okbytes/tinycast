@@ -17,9 +17,12 @@ struct MenuBarMenu: View {
         Button("Open \(appName)") {
             AppCore.shared.paletteCoordinator.showPalette(mode: .launcher)
         }
+        Button(PaletteMode.emoji.title) {
+            AppCore.shared.paletteCoordinator.showPalette(mode: .emoji)
+        }
         // Read through Observation, so switching the feature off takes the row with it.
         if AppCore.shared.settings.clipboardEnabled {
-            Button("Clipboard History") {
+            Button(PaletteMode.clipboard.title) {
                 AppCore.shared.paletteCoordinator.showPalette(mode: .clipboard)
             }
         }

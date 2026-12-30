@@ -5,10 +5,10 @@ import UniformTypeIdentifiers
 nonisolated enum ImageThumbnailWriter {
     // Full-size decode memory leaves with this process.
     static func run(_ arguments: [String]) -> Bool {
-        guard arguments.count == 5 else { return false }
-        let source = URL(fileURLWithPath: arguments[2])
-        let copy = URL(fileURLWithPath: arguments[3])
-        guard let edge = Int(arguments[4]), (1...1080).contains(edge),
+        guard arguments.count == 4 else { return false }
+        let source = URL(fileURLWithPath: arguments[1])
+        let copy = URL(fileURLWithPath: arguments[2])
+        guard let edge = Int(arguments[3]), (1...1080).contains(edge),
             let image = CGImageSourceCreateWithURL(source as CFURL, nil),
             let decoded = CGImageSourceCreateThumbnailAtIndex(
                 image, 0,

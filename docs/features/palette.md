@@ -45,14 +45,10 @@ The command palette is a borderless floating `NSPanel` hosting SwiftUI; see
                                             · records previousApp (the paste / focus target)
                                             · resolves PasteTarget once per summon
                                             · resolves the screen anchor once per summon
-                                            · captures the input source to restore, once per summon
                                             · positions, lays out off-screen, orders front
                                                               ↓
                                                     RootPaletteView.body
                                             · focuses the search field
-                                                              ↓
-                                            PalettePanel.makeFirstResponder
-                                            · applies the configured source to the field editor
 ```
 
 Everything resolved "once per summon" is resolved there deliberately, not per render. `AppCore` holds
@@ -83,9 +79,7 @@ If refocusing selects the entire unchanged query, restore the field editor’s p
 on the next turn. Leave marked text and explicit answer rewrites alone.
 `prepare` is one of four motions over the screen — see [Navigation](#navigation).
 
-Hiding schedules Pop to Root Search, and `PaletteWindowController.popToRoot` is its only path: the
-palette returns to the launcher, at once or after `popToRootTimeout`, unless a re-summon inside that
-window consumes the pending reset first.
+Hiding returns the palette to the launcher, so every summon starts at the root with an empty query.
 
 Each `PaletteMode` maps to one type conforming to `PaletteScreen`, and the protocol is what keeps the
 selection invariant honest: a screen exposes `rows` as its single source of visible order, and the
@@ -162,10 +156,6 @@ leaves: a pushed screen pops, and a root hides the palette. A bare backspace in 
 the same step **but never closes**: on a root screen summoned by its own hotkey it falls to the root
 search, which is the step Escape would have taken had that screen been reached by typing its name.
 ⌘⎋ skips the whole stack for that same root search from any depth.
-
-`EscapeKeyBehavior` (General settings) can trade the walk back for the old behavior: under
-`closeAndPopToRoot` an empty field closes the window and resets it immediately, whatever Pop to Root
-Search says. Clearing the query is still the first press either way.
 
 The header draws a back chevron on **every** screen but the launcher: leaving is what the icon
 slot means once you are off the root, and a slot that changed shape with provenance would read
@@ -244,8 +234,7 @@ the commit alone, which is the whole composition too late.
 
 `trackComposition()` re-reads the editor rather than assuming, and `windowDidBecomeKey` calls it as
 well as `makeFirstResponder`: a key transition can commit or drop marked text without posting
-anything, and a re-summon inside the Pop to Root window skips `prepare(mode:)` and never moves first
-responder, so neither of the other two paths would fire.
+anything, and never moves first responder, so neither of the other two paths would fire.
 
 ## The panel settles the pointer itself
 
@@ -475,8 +464,8 @@ Tinycast’s own window it records the current editor and pastes directly only i
 is still visible, editable and first responder.
 
 `Paster.pasteContents` posts ⌘V only to the recorded process. Activating paste waits up to
-350 ms for focus, with a short settling delay. Keep Open and Paste Sequentially require the
-target to stay frontmost. A changed clipboard count, target replacement, focus loss, Secure
+350 ms for focus, with a short settling delay. Keep Open requires the target
+to stay frontmost. A changed clipboard count, target replacement, focus loss, Secure
 Input or missing permission cancels the post. Tinycast leaves the item available to paste
 manually unless another copy has already replaced it. On macOS 27.3 or later the permission
 check names the target app, since an overall grant can cover only selected apps.

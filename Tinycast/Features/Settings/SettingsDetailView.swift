@@ -14,8 +14,6 @@ struct SettingsDetailView: View {
             case .commands: CommandsSettingsView()
             case .windowManagement: WindowManagementSettingsView()
             case .clipboard: ClipboardSettingsView()
-            case .permissions: PermissionsSettingsView()
-            case .backup: BackupSettingsView()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

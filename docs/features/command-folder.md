@@ -71,8 +71,8 @@ icon, name, alias, shortcut recorder and the checkbox that hides a row from laun
 shortcut keeps working. `HotKeyAction.folderCommand(id:)` persists under
 `hotkey.folderCommand.<file name>` with a `boundFolderCommandIDs` index, the per-item case
 [hotkeys.md](hotkeys.md) describes for shortcuts. `commandFolder`, the chosen path kept
-`~`-relative, rides in settings backups and in the settings file as `commands.folder`; the files
-themselves are not carried.
+`~`-relative, rides in settings.json as `commands.folder`, and each command's shortcut, alias and
+visibility as a record in `commands.folderCommands`; the files themselves are not carried.
 
 ## Testing
 

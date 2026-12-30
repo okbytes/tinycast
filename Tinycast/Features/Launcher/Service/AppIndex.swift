@@ -211,7 +211,6 @@ final class AppIndex {
         let entriesRevision: Int
         let rankingRevision: Int
         let aliasRevision: Int
-        let sensitivity: SearchSensitivity
     }
 
     private struct ResultsKey: Equatable {
@@ -575,19 +574,17 @@ final class AppIndex {
         }
     }
 
-    private var sensitivity: SearchSensitivity { settings?.rootSearchSensitivity ?? .default }
-
     private func matchKey(_ query: String, limit: Int) -> MatchKey {
         MatchKey(
             query: query, limit: limit, entriesRevision: entriesRevision,
             rankingRevision: ranking.revision,
-            aliasRevision: aliases.revision, sensitivity: sensitivity)
+            aliasRevision: aliases.revision)
     }
 
     private func rank(_ q: String, limit: Int, usage: LauncherRankingStore.Snapshot) -> [AppEntry] {
         Signposts.interval("AppIndex.rank") {
             LauncherOrder.ranked(
-                apps, query: LauncherOrder.Query(q), sensitivity: sensitivity, limit: limit,
+                apps, query: LauncherOrder.Query(q), limit: limit,
                 profile: \.search, signals: { self.signals(for: $0, usage: usage) })
         }
     }

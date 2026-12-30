@@ -17,7 +17,7 @@ in (see Currency below).
   rewrites a query before anything else sees it, and `CalcNumberFormat.localized` rewrites an answer
   only at presentation — the card, the actions header, a history row, the pasteboard. No grammar,
   tokenizer rule or formatter learns about locales, and `CalculatorHistoryStore` stores canonical
-  text, so history re-renders in whatever format is chosen later.
+  text, so history re-renders when the region changes.
 - **`CalcEngine.evaluate` never fetches** — it takes a finished `CurrencyRates?`, nil meaning no
   snapshot has landed yet. `CurrencyRateStore` owns the fetch and the cacheless `.ephemeral` session,
   and `CurrencyFeed` — pure, so the harness covers it — turns the payloads into that snapshot.
@@ -638,8 +638,8 @@ typed back reads as local time, and `CalcQuantity` clears it on a boolean.
 
 ## Number format
 
-General ▸ Calculator ▸ Number format is `System` by default, reading the decimal and grouping
-separators from Language & Region, or `English`, which is the canonical syntax itself. A decimal
+The calculator reads and writes numbers with the decimal and grouping separators from Language & Region.
+There is no setting of its own. A decimal
 separator other than `.` or `,` (the Arabic `٫`) falls back to English, and so does any grouping
 separator outside `. , ' ’` and the no-break spaces — an ordinary space is never grouping, so
 `1hr 30` and `5 feet 3 inches` keep their meaning. `RegionNumberFormatMonitor` re-reads on

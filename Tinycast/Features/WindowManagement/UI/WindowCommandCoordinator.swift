@@ -16,11 +16,7 @@ final class WindowCommandCoordinator {
     /// The one funnel for palette and hotkey alike. See docs/features/window-management.md#wiring.
     func runWindowCommand(id: WindowCommand.ID) {
         guard settings.windowManagementEnabled else { return }
-        windowMover.perform(
-            id, target: handOffTarget(),
-            preferences: WindowPlacementEngine.Preferences(
-                halfStart: settings.windowHalfStart, quarterStart: settings.windowQuarterStart,
-                centerWidth: settings.windowCenterWidth))
+        windowMover.perform(id, target: handOffTarget(), centerWidth: settings.windowCenterWidth)
     }
 
     /// The window to place, read before the palette hides and hands focus back to it.

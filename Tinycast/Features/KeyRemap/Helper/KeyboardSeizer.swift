@@ -10,7 +10,6 @@ final class KeyboardSeizer {
     private(set) var lastFailure: IOReturn?
     /// Built-in keyboards the last scan found, so "none to hold" reads apart from "refused".
     private(set) var builtInCount = 0
-    private(set) var keyboardNames: [String] = []
     /// Set from the removal callout and acted on by the worker's tick, outside any IOKit callout.
     private var removalPending = false
 
@@ -54,8 +53,6 @@ final class KeyboardSeizer {
             IOHIDDeviceRegisterRemovalCallback(device, removalCallback, context)
             IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetCurrent(), CFRunLoopMode.defaultMode.rawValue)
             held.append((device, queue))
-            let name = IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String
-            keyboardNames.append(name ?? "Built-in keyboard")
             topRow = topRow ?? Self.topRowMap(below: service)
             lastFailure = nil
         }
@@ -74,7 +71,6 @@ final class KeyboardSeizer {
             IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
         }
         held = []
-        keyboardNames = []
         logger.info("released the built-in keyboard")
     }
 

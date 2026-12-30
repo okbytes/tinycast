@@ -180,7 +180,6 @@ Source: `Palette/PalettePanel.swift`, `Palette/RootPaletteView.swift`.
 - **The results layer fills the whole panel.** The header and bottom bar attach via `.safeAreaInset(edge: .top/.bottom)` as transparent overlays that float _over_ the list. The list underlaps them and dissolves at the edges.
 - **Header** (`headerHeight 44`, `Palette/PaletteHeader.swift`): a back chevron _or_ mode glyph, then the plain `TextField` (no border/background). Every sub-screen shows the back chevron; the launcher shows a magnifying glass. The search icon aligns horizontally with row content, and the query with the row titles.
 - **One size, always.** The palette opens as the full list at `panelWidth` × `panelHeight` and stays there: typing, arrowing, switching screens and going back change only the contents, and long content scrolls. `panelHeight` is the shortest that keeps seven results, three whole emoji rows and a useful clipboard image, so check those before lowering it. `pageRows` follows it.
-- **A pointer over the empty launcher's header brings the other screens** (`Palette/ModeShortcuts.swift`): one round button each, fading in together. At rest, with a query typed, and to the keyboard, the header stays bare.
 - **Footer** (`bottomBarHeight 48`, `Palette/PaletteFooter.swift`): the primary action (label + `↵`) and the Actions toggle (`⌘K`) on the right, no background. On the left, a screen's `caption(at:)` names what the rows cannot: the selected emoji, the app being uninstalled.
 - **`BarButton`** is the shared bar control: bare label at rest, a `rowHover` capsule on hover, `barButtonHeight 28`. It carries the footer's two buttons and the header's filter, so those hover identically, and holds its fill while its menu is open. Hover state lives inside it, so sweeping one never re-renders the palette body.
 
@@ -429,8 +428,7 @@ system-drawn and a pane reads exactly as macOS System Settings does.
 - **A group is a `Section`**, with `header:` for its name and `footer:` for the caption that used to
   ride under the last row.
 - **A pane scans as section → setting → control, so its words are rationed.** A subtitle is a short
-  phrase, and only where the title leaves out a consequence or a limit ("Shortcuts still work when
-  hidden."); a footer carries a caveat, such as privacy or cost, never a restatement of its header. A
+  phrase, and only where the title leaves out a consequence or a limit ("Needs Accessibility."); a footer carries a caveat, such as privacy or cost, never a restatement of its header. A
   fact every list would repeat lives once, in a tooltip — `launcherVisibilityHelp()` on each launcher
   checkbox.
 - **Settings is one SwiftUI `NavigationSplitView`** (`SettingsRootView`), hosted with
@@ -455,8 +453,8 @@ system-drawn and a pane reads exactly as macOS System Settings does.
 - `SettingsComponents.swift` holds only what more than one pane needs: **`SettingsRow`**,
   **`SettingsTabIcon`** (a pane's tile: a white glyph on the pane's own colour, as System Settings draws
   one, in the sidebar, its search results and beside the switch that turns the pane on),
-  **`SettingsFeatureToggleLabel`** (the icon, title and subtitle of a feature's master switch),
-  **`SettingsFilterField`** (the filter row above a long list) and **`launcherVisibilityHelp()`**.
+  **`SettingsFeatureToggleLabel`** (the icon, title and, where one is needed, subtitle of a feature's master switch),
+  **`SettingsFilterField`** (a pane's own search) and **`launcherVisibilityHelp()`**.
   `ModalActionButtonStyle.swift` keeps every borderless surface's actions on one
   implementation — dialogs and the camera footer. `Onboarding/OnboardingCard.swift` keeps the older hand-drawn card,
   which that window still uses.
@@ -472,7 +470,7 @@ system-drawn and a pane reads exactly as macOS System Settings does.
   ⌘F focuses the field, Escape clears it.
 - **`SettingsSearchCatalog` is hand-written, and that is the only option.** A `Form` cannot be asked
   what rows it holds, so a new row is searchable only once it is listed there — with its anchor, its
-  title and the keywords the title doesn't contain ("caps lock" for Hyper Key).
+  title and the keywords the title doesn't contain ("hyper" for Right Command).
   Matching reuses `FuzzyMatch` (`Launcher/Model/FuzzyMatch.swift`), multi-term:
   every term must hit the title, the breadcrumb or a keyword, a title hit outranks the rest, and a
   pane outranks its own rows so a bare "clipboard" lands on the pane. `Tests/settings-history-test.swift`
@@ -511,8 +509,15 @@ system-drawn and a pane reads exactly as macOS System Settings does.
   a cancelled reveal returns *without* ending the pulse, since cancellation means a later jump owns
   the light now; and `scrollRequest` is released only once the pulse is over, because it keys the
   pane's `.task(id:)` and clearing it early cancels the very task doing the revealing.
-- **The sidebar's field is the system's, not `SettingsFilterField`.** That one is borderless because
-  it lives inside a `Form` row; the sidebar's is `.searchable`, which AppKit seats as a split-item
+- **A pane of launcher items has one search and one filter, over every list in it** (`LauncherItemsPane`).
+  They sit in a `.safeAreaBar(edge: .top)`, so they stay put and the `Form` blurs out under them.
+  Typing hides the pane's own controls and its empty lists, so matches start at the top; the filter
+  (All, Shown in Launcher, Alias or Hotkey) is remembered per pane, and the search is not. **What
+  matches is worked out when the query, the filter or the items change, never when a row does**:
+  unticking a row under Shown in Launcher, or clearing the alias you are editing, must not pull the
+  row out from under the pointer.
+- **The sidebar's field is the system's, not `SettingsFilterField`.** That one is drawn, because a
+  window takes only one toolbar search; the sidebar's is `.searchable`, which AppKit seats as a split-item
   accessory with a soft scroll edge — the list blurs out under it, as in System Settings.
 - **The sidebar's groups have no titles**, as in System Settings: the gap says enough, and the pane names
   already say what they hold.
@@ -536,9 +541,8 @@ system-drawn and a pane reads exactly as macOS System Settings does.
   SwiftUI `LauncherItemRow`, so a reused row's controls update in place. A hosted row inherits nothing
   from the pane, so the table injects the stores the row reads, and moves Tab on to the next row's
   alias field itself; rows are a fixed 45 pt to match the native Form rows. A negative `.padding`
-  doesn't move an AppKit view, so the table hangs 11 pt into the Form row's padding at the top
-  (including the search divider) and 10 pt at the bottom, matching native row origins without
-  adding space after the last row.
+  doesn't move an AppKit view, so the table hangs 10 pt into the Form row's padding at both ends,
+  matching native row origins without adding space after the last row.
   `SettingsListMetrics` keeps row icons at one size, and `SettingsScopeRow` renders folder and
   application scope icons consistently across pages.
   A long list whose rows hold no AppKit control can stay a `LazyVStack`.

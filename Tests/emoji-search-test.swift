@@ -37,7 +37,7 @@ struct EmojiSearchTests {
         pinned.toggle("C")
         expect(pinned.glyphs == ["A", "B"], "toggling an existing pin removes it")
         pinned.replace(["B", "B", "D", ""])
-        expect(pinned.glyphs == ["B", "D"], "backup replacement preserves sanitized order")
+        expect(pinned.glyphs == ["B", "D"], "a list from settings.json keeps its order, without duplicates")
         expect(
             PinnedEmojiStore(fileURL: pinnedURL).glyphs == ["B", "D"],
             "pin order survives a store reload")
@@ -188,7 +188,12 @@ struct EmojiSearchTests {
 
         let ranking = EmojiIndex()
         await ranking.load("A|alpha|ob|0|\nB|beta|ob|0|alpha")
-        let rankingFrequency = FrequentEmojiStore(
+        func store(_ name: String, _ records: [FrequentEmoji]) throws -> FrequentEmojiStore {
+            let url = directory.appendingPathComponent(name)
+            try JSONEncoder().encode(records).write(to: url)
+            return FrequentEmojiStore(fileURL: url)
+        }
+        var rankingFrequency = FrequentEmojiStore(
             fileURL: directory.appendingPathComponent("ranking-frequency.json"))
         rankingFrequency.record("B")
         expect(
@@ -198,7 +203,7 @@ struct EmojiSearchTests {
         await ranking.load("A|alpha|ob|0|red\nB|beta|ob|0|red")
         let first = Date(timeIntervalSince1970: 100)
         let second = Date(timeIntervalSince1970: 200)
-        rankingFrequency.replace([
+        rankingFrequency = try store("ranking-frequency.json", [
             FrequentEmoji(glyph: "A", count: 2, lastUsed: first),
             FrequentEmoji(glyph: "B", count: 1, lastUsed: second)
         ])
@@ -212,19 +217,15 @@ struct EmojiSearchTests {
             FrequentEmojiStore(fileURL: directory.appendingPathComponent("ranking-frequency.json"))
                 .records.map(\.glyph) == ["A", "B"],
             "history order survives a reload")
-        rankingFrequency.replace([
+        rankingFrequency = try store("tied-frequency.json", [
             FrequentEmoji(glyph: "A", count: 2, lastUsed: first),
             FrequentEmoji(glyph: "B", count: 2, lastUsed: second)
         ])
         expect(
             ranking.search("red", frequent: rankingFrequency).first?.glyph == "B",
-            "recency breaks equal-count ties and replacement invalidates the memo")
-        rankingFrequency.replace([])
-        expect(
-            ranking.search("red", frequent: rankingFrequency).first?.glyph == "A",
-            "clearing usage restores catalog order")
+            "recency breaks equal-count ties")
 
-        let otherFrequency = FrequentEmojiStore(
+        var otherFrequency = FrequentEmojiStore(
             fileURL: directory.appendingPathComponent("other-frequency.json"))
         otherFrequency.record("B")
         expect(
@@ -234,19 +235,19 @@ struct EmojiSearchTests {
             ranking.search("red", frequent: frequent).first?.glyph == "A",
             "stores with equal revisions cannot share a cached ranking")
 
-        otherFrequency.replace([
+        otherFrequency = try store("repeated-frequency.json", [
             FrequentEmoji(glyph: "B", count: 2, lastUsed: second),
             FrequentEmoji(glyph: "B", count: 1, lastUsed: first)
         ])
         expect(
             ranking.search("red", frequent: otherFrequency).first?.glyph == "B",
-            "duplicate imported glyphs do not crash search")
+            "a glyph repeated in the file does not crash search")
         expect(
             otherFrequency.records.map(\.glyph) == ["B"] && otherFrequency.records.first?.count == 2,
-            "an import keeps only the newest tally of a repeated glyph")
+            "only the newest tally of a repeated glyph is kept")
 
-        let history = FrequentEmojiStore(fileURL: directory.appendingPathComponent("history.json"))
-        history.replace(
+        let history = try store(
+            "history.json",
             (0..<300).map {
                 FrequentEmoji(
                     glyph: String($0), count: 100, lastUsed: Date(timeIntervalSince1970: Double($0)))

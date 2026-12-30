@@ -110,55 +110,47 @@ enum SettingsSearchCatalog {
     static let entries: [SettingsSearchEntry] =
         general + applications + systemActions + commands
         + clipboard + windowManagement
-        + permissions + backup
 
     private static let general: [SettingsSearchEntry] = [
         .init(pane: .general, keywords: ["preferences", "settings"]),
         .init(
-            .generalGlobalShortcuts, "App Launcher",
-            keywords: ["hotkey", "shortcut", "summon", "palette"]),
+            .generalLauncher, "App Launcher",
+            keywords: ["hotkey", "global shortcut", "summon", "palette"]),
         .init(
-            .generalGeneral, "Launch at login",
+            .generalLauncher, "Launch at login",
             keywords: ["startup", "login item", "start", "boot"]),
         .init(
-            .generalGeneral, "Show in menu bar",
+            .generalLauncher, "Show in menu bar",
             keywords: ["menubar", "status item", "icon", "hide"]),
-        .init(
-            .generalGeneral, "Pop to Root Search",
-            keywords: ["reset", "timeout", "back"]),
-        .init(
-            .generalGeneral, "Escape Key Behavior",
-            keywords: ["escape", "esc", "back", "close", "navigate"]),
-        .init(
-            .generalGeneral, "Auto-switch input source",
-            keywords: ["keyboard", "layout", "language", "abc"]),
-        .init(
-            .generalHyperKey, "Hyper Key",
-            keywords: ["modifier", "remap", "caps lock", "capslock"]),
-        .init(
-            .generalHyperKey, "Quick Press",
-            keywords: ["tap", "escape", "single press"]),
-        .init(
-            .generalHyperKey, "Include Shift (⇧)",
-            keywords: ["modifier", "chord"]),
-        .init(
-            .generalHyperKey, "Keyboard Diagnostics",
-            keywords: ["karabiner", "driver", "restart remapping", "hyper", "meh", "keyboard helper"]),
-        .init(
-            .generalHyperKey, "Meh Key",
-            keywords: ["modifier", "remap", "chord", "control option shift"]),
-        .init(
-            .generalCalculator, "Number format",
-            keywords: ["decimal", "comma", "separator", "locale", "region", "thousands"]),
         .init(
             .generalSearch, "Show suggestions",
             keywords: ["frequent", "recent", "recommended", "empty", "root search"]),
         .init(
-            .generalSearch, "Search sensitivity",
-            keywords: ["fuzzy", "strict", "loose", "matching", "typo", "root search"]),
-        .init(
             .generalSearch, "Learned ranking",
-            keywords: ["reset", "history", "order", "privacy"])
+            keywords: ["clear", "reset", "history", "order", "privacy"]),
+        .init(
+            .generalKeyOverrides, "Caps Lock",
+            keywords: ["remap", "capslock", "escape", "control", "vim", "arrows", "hjkl", "karabiner"]),
+        .init(
+            .generalKeyOverrides, "Right Command",
+            keywords: ["remap", "hyper key", "meh key", "modifier", "chord"]),
+        .init(
+            .generalKeyOverrides, "Right Option",
+            keywords: ["remap", "hyper key", "meh key", "modifier", "chord"]),
+        .init(
+            group: .generalPermissions, "Permissions",
+            keywords: ["privacy", "tcc", "access", "grant"]),
+        .init(
+            .generalPermissions, "Accessibility",
+            keywords: ["paste", "keystrokes", "privacy", "grant", "system & app protection override",
+                "device control and data access", "window management"]),
+        .init(
+            .generalPermissions, "Full Disk Access",
+            keywords: ["uninstall", "protected files", "privacy", "leftovers"]),
+        .init(
+            .generalSettingsFile, "Settings file",
+            keywords: ["settings.json", "config", "dotfiles", "import", "export", "backup", "restore",
+                "migrate", "sync"])
     ]
 
     private static let applications: [SettingsSearchEntry] = [
@@ -202,22 +194,13 @@ enum SettingsSearchCatalog {
     private static let windowManagement: [SettingsSearchEntry] = [
         .init(
             pane: .windowManagement,
-            keywords: ["tile", "halves", "quarters", "maximize", "snap"]),
+            keywords: ["tile", "halves", "maximize", "snap"]),
         .init(
             .windowManagementWindowManagement, "Enable window management",
             keywords: ["tile", "accessibility"]),
         .init(
             group: .windowManagementSizing, "Window commands",
-            keywords: ["shortcut", "alias", "half", "quarter", "maximize", "center"]),
-        .init(
-            .windowManagementSizing, "Half starts on",
-            keywords: ["left", "right", "side", "cycle", "repeat", "flip", "halves"]),
-        .init(
-            .windowManagementSizing, "Quarter starts at",
-            keywords: ["corner", "top left", "cycle", "repeat", "clockwise", "quarters"]),
-        .init(
-            .windowManagementSizing, "Center width",
-            keywords: ["percent", "percentage", "centre", "wide", "three fourths"]),
+            keywords: ["shortcut", "alias", "half", "maximize", "center width", "percentage"]),
         .init(
             group: .windowManagementMoving, "Moving",
             keywords: ["move", "left", "right", "up", "down", "edge", "shortcut", "alias"]),
@@ -240,9 +223,6 @@ enum SettingsSearchCatalog {
             .clipboardHistory, "Keep history for",
             keywords: ["retention", "delete", "privacy", "expire"]),
         .init(
-            .clipboardHistory, "Search text in images and PDFs",
-            keywords: ["OCR", "recognize", "scan", "screenshot", "background", "idle"]),
-        .init(
             .clipboardHistory, "Default action",
             keywords: ["enter", "return", "paste", "copy", "primary"]),
         .init(
@@ -251,33 +231,5 @@ enum SettingsSearchCatalog {
         .init(
             .clipboardDisabledApplications, "Clear history",
             keywords: ["delete", "erase", "wipe"])
-    ]
-
-    private static let permissions: [SettingsSearchEntry] = [
-        .init(
-            pane: .permissions,
-            keywords: ["privacy", "tcc", "access", "grant"]),
-        .init(
-            .permissionsAccessibility, "Accessibility",
-            keywords: ["paste", "keystrokes", "privacy", "grant", "system & app protection override",
-                "device control and data access", "window management"]),
-        .init(
-            .permissionsFullDiskAccess, "Full Disk Access",
-            keywords: ["uninstall", "protected files", "privacy", "leftovers"])
-    ]
-
-    private static let backup: [SettingsSearchEntry] = [
-        .init(
-            pane: .backup,
-            keywords: ["export", "import", "restore", "migrate"]),
-        .init(
-            .backupExport, "Export Backup",
-            keywords: ["save", "tinycast file", "archive"]),
-        .init(
-            .backupImport, "Backup File",
-            keywords: ["restore", "choose", "tinycast file"]),
-        .init(
-            .backupSettingsFile, "Sync settings file",
-            keywords: ["settings.json", "config", "json", "dotfiles", ".config", "edit"])
     ]
 }

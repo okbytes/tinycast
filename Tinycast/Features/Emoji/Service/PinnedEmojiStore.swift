@@ -28,7 +28,7 @@ final class PinnedEmojiStore {
         didChange()
     }
 
-    /// Restores authored pins from a backup, preserving order while dropping invalid duplicates.
+    /// Takes the list settings.json holds, keeping its order while dropping duplicates.
     func replace(_ imported: [String]) {
         glyphs = Self.normalized(imported)
         didChange()

@@ -4,8 +4,8 @@ import Darwin
 @main
 struct ImageThumbnailTests {
     static func main() async throws {
-        if CommandLine.arguments.count == 5, CommandLine.arguments[1] == "thumbnail" {
-            if URL(fileURLWithPath: CommandLine.arguments[2]).lastPathComponent == "hang.png" {
+        if CommandLine.arguments.count == 4 {
+            if URL(fileURLWithPath: CommandLine.arguments[1]).lastPathComponent == "hang.png" {
                 signal(SIGTERM, SIG_IGN)
                 try? await Task.sleep(for: .seconds(30))
                 exit(0)

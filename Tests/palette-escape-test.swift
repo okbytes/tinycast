@@ -26,14 +26,12 @@ struct PaletteEscapeTests {
         }
     }
 
-    /// The shipped default, so a case only spells out what it is actually about.
+    /// Defaults to the root search, so a case only spells out what it is actually about.
     static func resolve(
-        menuOpen: Bool = false, menuQuery: String = "", query: String = "", canGoBack: Bool = false,
-        behavior: EscapeKeyBehavior = .navigateBackOrClose
+        menuOpen: Bool = false, menuQuery: String = "", query: String = "", canGoBack: Bool = false
     ) -> PaletteEscapeAction {
         PaletteEscapeAction.resolve(
-            menuOpen: menuOpen, menuQuery: menuQuery, query: query, canGoBack: canGoBack,
-            behavior: behavior)
+            menuOpen: menuOpen, menuQuery: menuQuery, query: query, canGoBack: canGoBack)
     }
 
     static func main() {
@@ -74,20 +72,6 @@ struct PaletteEscapeTests {
             resolve(query: "notes", canGoBack: true),
             .clearQuery,
             "a typed query still clears before the back step it would otherwise skip")
-
-        // Close and pop to root: one press ends the session, whatever it was opened over.
-        expect(
-            resolve(canGoBack: true, behavior: .closeAndPopToRoot),
-            .hidePalette,
-            "close-and-pop-to-root hides even where a back step exists")
-        expect(
-            resolve(query: "notes", behavior: .closeAndPopToRoot),
-            .clearQuery,
-            "clearing the query is the first press under either behavior")
-        expect(
-            resolve(menuOpen: true, canGoBack: true, behavior: .closeAndPopToRoot),
-            .closeMenu,
-            "a menu outranks the behavior setting beneath it")
 
         expect(
             resolve(menuOpen: true),

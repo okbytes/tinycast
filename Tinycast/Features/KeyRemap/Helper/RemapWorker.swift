@@ -15,8 +15,8 @@ final class RemapWorker {
     private var engine: KeyRemapEngine?
     private var configuration = KeyRemapConfiguration.off
     private var generation: UInt64 = 0
-    private var lastRelease: KeyRemapHelperInterface.ReleaseReason?
-    private var restartID: UUID?
+    /// Fires as a lone Caps Lock stops being a tap, sooner than the tick could tell.
+    private var tapTimer: CFRunLoopTimer?
     private var lastSeizeAttempt: TimeInterval = -.infinity
     private var idleSince: TimeInterval?
     private var lastAccessCheck: TimeInterval = -.infinity
@@ -34,10 +34,16 @@ final class RemapWorker {
     }
 
     func run() -> Never {
-        seizer.onInput = { [unowned self] input in
-            guard let reports = engine?.handle(input, sendEmoji: mailbox.sendEmojiShortcut) else { return }
-            post(reports)
+        seizer.onInput = { [unowned self] in handle($0) }
+        let tapTimer = CFRunLoopTimerCreateWithHandler(
+            kCFAllocatorDefault, .greatestFiniteMagnitude, .greatestFiniteMagnitude, 0, 0
+        ) { [unowned self] _ in
+            if let reports = engine?.settle(at: ProcessInfo.processInfo.systemUptime) { post(reports) }
+            // The two clocks can differ by a rounding, and a fire that came early must come again.
+            scheduleTapTimer()
         }
+        CFRunLoopAddTimer(CFRunLoopGetCurrent(), tapTimer, .defaultMode)
+        self.tapTimer = tapTimer
         let timer = CFRunLoopTimerCreateWithHandler(
             kCFAllocatorDefault, CFAbsoluteTimeGetCurrent(), Self.tickInterval, 0, 0
         ) { [unowned self] _ in tick() }
@@ -46,20 +52,27 @@ final class RemapWorker {
         while true { CFRunLoopRun() }
     }
 
+    private func handle(_ input: KeyRemapEngine.Input) {
+        guard let reports = engine?.handle(input, sendEmoji: mailbox.sendEmojiShortcut) else { return }
+        post(reports)
+        scheduleTapTimer()
+    }
+
+    private func scheduleTapTimer() {
+        guard let deadline = engine?.tapDeadline else { return }
+        let remaining = deadline - ProcessInfo.processInfo.systemUptime
+        CFRunLoopTimerSetNextFireDate(tapTimer, CFAbsoluteTimeGetCurrent() + remaining)
+    }
+
     private func tick() {
         let now = ProcessInfo.processInfo.systemUptime
         mailbox.lastTick.store(clock_gettime_nsec_np(CLOCK_UPTIME_RAW), ordering: .relaxed)
         client.tick(at: now)
-        if seizer.takeRemoval() { releaseKeyboard(.deviceRemoved) }
+        if seizer.takeRemoval() { releaseKeyboard("it was disconnected") }
         var needsReconcile = client.takeChange()
         if let update = mailbox.desired(after: generation) {
             generation = update.generation
             configuration = update.configuration
-            if let request = update.restartID {
-                restartID = request
-                releaseKeyboard(.restarted)
-                client.reconnect()
-            }
             needsReconcile = true
         }
         if needsReconcile || (wantsKeyboard && !seizer.isSeized) { reconcile() }
@@ -94,21 +107,13 @@ final class RemapWorker {
 
     /// Only hold the keyboard while every report can reach the virtual one; otherwise it is dead.
     private var wantsKeyboard: Bool {
-        !configuration.bindings.isEmpty && client.isKeyboardReady
+        !configuration.isOff && client.isKeyboardReady
     }
 
     private func reconcile() {
         defer { publishStatus() }
         guard wantsKeyboard else {
-            if configuration.bindings.isEmpty {
-                releaseKeyboard(.sessionEnded)
-            } else if client.timedOut {
-                releaseKeyboard(.timedOut)
-            } else if !client.isConnected {
-                releaseKeyboard(.disconnected)
-            } else {
-                releaseKeyboard(.notReady)
-            }
+            releaseKeyboard(configuration.isOff ? "nothing is overridden" : "the driver isn't ready")
             return
         }
         if seizer.isSeized {
@@ -124,16 +129,15 @@ final class RemapWorker {
         mailbox.isSeized.store(true, ordering: .relaxed)
         client.reset()
         guard let topRow = seizer.seize() else { return }
-        VirtualKeyboardTuning.disableCapsLockDelay()
         engine = KeyRemapEngine(configuration: configuration, topRow: topRow)
     }
 
     /// Hands the physical keyboard back first, then lifts whatever the virtual one still holds.
-    private func releaseKeyboard(_ reason: KeyRemapHelperInterface.ReleaseReason) {
+    private func releaseKeyboard(_ reason: String) {
         guard seizer.isSeized || engine != nil else { return }
+        logger.info("releasing the keyboard: \(reason, privacy: .public)")
         mailbox.isSeized.store(true, ordering: .relaxed)
         seizer.release()
-        lastRelease = reason
         if let reports = engine?.releaseAll() { post(reports) }
         client.reset()
         engine = nil
@@ -147,10 +151,10 @@ final class RemapWorker {
     private func exitIfIdleOrReplaced(at now: TimeInterval) {
         if Self.executableIdentity() != launchedExecutable {
             logger.info("the helper was replaced; exiting so launchd starts the new one")
-            releaseKeyboard(.replaced)
+            releaseKeyboard("the helper was replaced")
             exit(EXIT_SUCCESS)
         }
-        guard configuration.bindings.isEmpty, !seizer.isSeized else {
+        guard configuration.isOff, !seizer.isSeized else {
             idleSince = nil
             return
         }
@@ -174,10 +178,6 @@ final class RemapWorker {
     private func publishStatus() {
         mailbox.publish(
             KeyRemapHelperInterface.Status(
-                keyboardNames: seizer.keyboardNames,
-                lastDriverReply: client.lastDriverReply,
-                lastRelease: lastRelease,
-                restartID: restartID,
                 driverInstalled: VirtualHIDClient.isDriverInstalled,
                 daemonReachable: client.isConnected,
                 driverActivated: client.statuses[.driverActivated] == true,

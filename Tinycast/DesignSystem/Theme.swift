@@ -57,8 +57,6 @@ enum Theme {
         /// Fraction of visible height above the palette's top edge; it grows downward.
         static let paletteTopMarginFraction: CGFloat = 0.18
         static let headerHeight: CGFloat = 44
-        /// A round button at the end of the header, concentric with the panel's corner.
-        static let modeButton: CGFloat = 36
         /// Room above the search row, constant so typing never shifts the bar.
         static let headerPadding: CGFloat = 8
         static let bottomBarHeight: CGFloat = 48
@@ -126,6 +124,9 @@ enum Theme {
         static let settingsRowIcon: CGFloat = 20
         /// A Settings number field, wide enough for three digits.
         static let settingsNumberField: CGFloat = 44
+        static let settingsSearchField: CGFloat = 28
+        /// Where a grouped `Form` starts its cards, for what sits above one.
+        static let settingsFormInset: CGFloat = 20
         /// A pane's coloured tile: in the sidebar, and beside the switch that turns the pane on.
         static let settingsSidebarTile: CGFloat = 21
         static let settingsFeatureTile: CGFloat = 32
@@ -192,7 +193,6 @@ enum Theme {
         static let searchFieldSize: CGFloat = 22
         static let searchField = Font.system(size: searchFieldSize, weight: .regular)
         static let headerIcon = Font.system(size: 19, weight: .medium)
-        static let modeIcon = Font.system(size: 15, weight: .medium)
         static let rowTitle = Font.body
         static let rowTrailing = Font.callout
         static let sectionHeader = Font.subheadline.weight(.medium)
@@ -280,7 +280,5 @@ enum Theme {
         static let destructiveActionLabel = destructive.mix(with: .primary, by: 0.40)
         /// Success tint: the leading glyph of a `.success` dialog.
         static let success = Color.green
-        /// Progress tint: the message pill's spinner while the work behind it is still running.
-        static let progress = Color.blue
     }
 }

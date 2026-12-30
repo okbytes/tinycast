@@ -10,6 +10,7 @@ enum SettingsFileIssue: Error, Equatable, Sendable {
     case invalidValue(SettingsFileKey)
     /// One record or entry inside a list or map, described for the person who wrote it.
     case invalidEntry(SettingsFileKey, String)
+    case noSettings
     case unreadable
     case unwritable
 
@@ -21,6 +22,7 @@ enum SettingsFileIssue: Error, Equatable, Sendable {
         case .unknownSetting(let path): "unknown setting “\(path)”"
         case .invalidValue(let key): "“\(key.rawValue)” has a value Tinycast can't use"
         case .invalidEntry(let key, let detail): "“\(key.rawValue)”: \(detail)"
+        case .noSettings: "holds no Tinycast settings"
         case .unreadable: "couldn't be read"
         case .unwritable: "couldn't be saved"
         }

@@ -34,12 +34,4 @@ final class AliasStore {
         revision &+= 1
         defaults.set(aliases, forKey: defaultsKey)
     }
-
-    /// Replace the whole table at once (used when importing a settings backup).
-    func replace(_ new: [String: String]) {
-        // An import obeys the same rule as typing: blank means none, or it lands unclearable.
-        aliases = new.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        revision &+= 1
-        defaults.set(aliases, forKey: defaultsKey)
-    }
 }

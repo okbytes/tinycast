@@ -11,13 +11,9 @@ final class ClipboardStore {
     /// Newest-first with pins in place, every pin resident. docs/features/clipboard.md
     private(set) var items: [ClipboardItem] = [] {
         didSet {
-            textSearch.refresh(from: items)
-            invalidateSearch(preservingMatches: true)
-            onItemsChanged?()
+            invalidateSearch()
         }
     }
-    @ObservationIgnored var onItemsChanged: (() -> Void)?
-    @ObservationIgnored var onSearchResultsChanged: ((String, [ClipboardItem], [ClipboardItem]) -> Void)?
     /// A sentence to show the reader when SQLite refuses; whatever it refused did not happen.
     @ObservationIgnored var onPersistenceFailure: ((String) -> Void)? {
         didSet {
@@ -30,14 +26,10 @@ final class ClipboardStore {
     @ObservationIgnored private var undeliveredNotice: String?
     /// Every copy retries a failing write, so the reader hears of it once until one succeeds.
     @ObservationIgnored private var hasReportedCaptureFailure = false
-    /// Rotated whenever the history is replaced, so a helper's late answer lands on nothing.
-    @ObservationIgnored private(set) var extractionGeneration = UUID()
+    /// Rotated whenever the history is replaced, so an image still being written lands on nothing.
     @ObservationIgnored private(set) var captureGeneration = UUID()
-    /// The only thing a view observes for search freshness; `items` cannot speak for OCR.
+    /// Observed beside `items`, which cannot speak for a match past the resident window.
     private var searchRevision = 0
-    @ObservationIgnored private(set) var textSearchEnabled = false
-    @ObservationIgnored private var textSearchActive = true
-    @ObservationIgnored private let textSearch = ClipboardTextSearch()
 
     var maxAge: TimeInterval = ClipboardRetention.threeMonths.maxAge
     /// What unpinned images and formatting may hold on disk before the oldest of them go.
@@ -49,7 +41,7 @@ final class ClipboardStore {
     /// Names the app behind a bundle ID for `from:`; wired at launch, being nothing SQLite knows.
     @ObservationIgnored var appName: (String) -> String? = { _ in nil } {
         didSet {
-            invalidateSearch(preservingMatches: true)
+            invalidateSearch()
             searchRevision += 1
         }
     }
@@ -73,7 +65,6 @@ final class ClipboardStore {
     private static let busyTimeout: Int32 = 250
     private static let logger = Logger(subsystem: "com.tinycast.app", category: "clipboard")
 
-    /// Internal, not private: a backup names both to stream the table and adopt its blobs.
     let imagesDir: URL
     let dbURL: URL
     @ObservationIgnored private var db: OpaquePointer?
@@ -147,8 +138,6 @@ final class ClipboardStore {
 
     /// Every accessor is statement-guarded, so a closed store answers as an empty history.
     func close() {
-        setTextSearchEnabled(false)
-        extractionGeneration = UUID()
         captureGeneration = UUID()
         closeDatabase()
         items = []
@@ -169,7 +158,6 @@ final class ClipboardStore {
 
     func load() {
         invalidateSearch()
-        extractionGeneration = UUID()
         storageBound = nil
         guard let stmt = loadStmt else { return }
         sqlite3_bind_int64(stmt, 1, windowFloor())
@@ -274,16 +262,6 @@ final class ClipboardStore {
         else { return deleteBlob(item) }
     }
 
-    /// Bulk-insert from an import: original timestamps, external image paths, deduped.
-    @discardableResult
-    func importEntries(_ entries: [ClipboardItem]) -> Int {
-        // Oldest first so newest ends up with the highest rowid (load orders by rowid DESC).
-        let inserted = ClipboardArchive.importItems(
-            inDatabaseAt: dbURL, entries.sorted { $0.createdAt < $1.createdAt })
-        load()
-        return inserted
-    }
-
     /// Move an item to the top; pasting or copying it from the palette re-recencies it.
     func promote(_ item: ClipboardItem) {
         // A pinned row holds its place, so re-recencying it would rewrite for no change.
@@ -326,7 +304,6 @@ final class ClipboardStore {
 
     func remove(_ item: ClipboardItem) {
         guard db == nil || deleteRow(item.id) else { return report("Couldn’t delete that entry.") }
-        textSearch.removeAll { $0.id == item.id }
         items.removeAll { $0.id == item.id }
         deleteBlob(item)
     }
@@ -343,100 +320,12 @@ final class ClipboardStore {
             blobs = deleted
         }
         invalidateSearch()
-        extractionGeneration = UUID()
         captureGeneration = UUID()
         Self.removeBlobs(blobs)
         // Every pinned row is resident however old, so the window stays whole without a reload.
         items = items.filter(\.isPinned)
         // This session's copies are gone, but the saved ones sit in a file that never opened.
         if db == nil { report("Couldn’t clear the saved clipboard history.", SQLITE_CANTOPEN) }
-    }
-
-    @discardableResult
-    func setTextSearchEnabled(_ enabled: Bool) -> Bool {
-        guard enabled != textSearchEnabled else { return true }
-        if enabled {
-            guard let db, sqlite3_exec(db, ClipboardSQL.extractionSchema, nil, nil, nil) == SQLITE_OK else {
-                return false
-            }
-            sqlite3_exec(db, "DELETE FROM item_text_failures", nil, nil, nil)
-            sqlite3_exec(db, "DELETE FROM item_text WHERE text = ''", nil, nil, nil)
-        }
-        textSearchEnabled = enabled
-        extractionGeneration = UUID()
-        invalidateSearch()
-        searchRevision += 1
-        return true
-    }
-
-    func nextExtractionItem(now: Date = Date()) -> ClipboardItem? {
-        guard textSearchEnabled else { return nil }
-        guard
-            let stmt = prepare(
-                """
-                SELECT id, kind, text, image_path, created_at, source_app, pinned_at
-                FROM items WHERE kind IN ('image', 'file')
-                  AND id NOT IN (SELECT item_id FROM item_text)
-                  AND id NOT IN (SELECT item_id FROM item_text_failures
-                    WHERE attempts >= 3 OR retry_at > ?1)
-                ORDER BY rowid DESC LIMIT 1
-                """)
-        else { return nil }
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_double(stmt, 1, now.timeIntervalSince1970)
-        return sqlite3_step(stmt) == SQLITE_ROW ? ClipboardSQL.row(stmt) : nil
-    }
-
-    var nextExtractionRetry: Date? {
-        guard textSearchEnabled,
-            let stmt = prepare(
-                "SELECT MIN(retry_at) FROM item_text_failures WHERE attempts < 3")
-        else { return nil }
-        defer { sqlite3_finalize(stmt) }
-        guard sqlite3_step(stmt) == SQLITE_ROW, sqlite3_column_type(stmt, 0) != SQLITE_NULL else {
-            return nil
-        }
-        return Date(timeIntervalSince1970: sqlite3_column_double(stmt, 0))
-    }
-
-    func recordExtractionFailure(for item: ClipboardItem, generation: UUID, retryAt: Date) {
-        guard textSearchEnabled, generation == extractionGeneration,
-            let stmt = prepare(
-                """
-                INSERT INTO item_text_failures(item_id, attempts, retry_at)
-                SELECT id, 1, ?2 FROM items WHERE id = ?1
-                ON CONFLICT(item_id) DO UPDATE SET attempts = attempts + 1, retry_at = excluded.retry_at
-                """)
-        else { return }
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_text(stmt, 1, item.id.uuidString, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_double(stmt, 2, retryAt.timeIntervalSince1970)
-        sqlite3_step(stmt)
-    }
-
-    /// Selects the row rather than naming it, so an item deleted mid-recognition stays deleted.
-    @discardableResult
-    func setExtractedText(_ text: String, for item: ClipboardItem, generation: UUID) -> Bool {
-        guard textSearchEnabled, generation == extractionGeneration,
-            let stmt = prepare(
-                """
-                INSERT OR IGNORE INTO item_text(item_id, text)
-                SELECT id, ?2 FROM items WHERE id = ?1 AND kind IN ('image', 'file')
-                """)
-        else { return false }
-        sqlite3_bind_text(stmt, 1, item.id.uuidString, -1, SQLITE_TRANSIENT)
-        sqlite3_bind_text(stmt, 2, text, -1, SQLITE_TRANSIENT)
-        let stored = sqlite3_step(stmt) == SQLITE_DONE && sqlite3_changes(db) > 0
-        sqlite3_finalize(stmt)
-        guard stored else { return false }
-        if let stmt = prepare("DELETE FROM item_text_failures WHERE item_id = ?1") {
-            sqlite3_bind_text(stmt, 1, item.id.uuidString, -1, SQLITE_TRANSIENT)
-            sqlite3_step(stmt)
-            sqlite3_finalize(stmt)
-        }
-        invalidateSearch(preservingMatches: true)
-        searchRevision += 1
-        return true
     }
 
     func ownsImage(of item: ClipboardItem) -> Bool {
@@ -465,8 +354,7 @@ final class ClipboardStore {
             return searchCache.result
         }
         let parsed = ClipboardQuery(q)
-        let search = resolve(parsed, typed: q, filter: filter)
-        updateTextSearch(search)
+        let search = resolve(parsed, filter: filter)
         // Filtering after the split leaves a matching pin in the Pinned section, in pin order.
         let result = search.map { $0.filter.apply(to: unfiltered($0)) } ?? []
         searchCache = (q, filter, parsed.days.isEmpty ? nil : startOfToday, result)
@@ -479,14 +367,12 @@ final class ClipboardStore {
     }
 
     /// Nil when the menu and the query ask for different types, which nothing can satisfy.
-    private func resolve(
-        _ query: ClipboardQuery, typed: String, filter: ClipboardFilter
-    ) -> ClipboardSearch? {
+    private func resolve(_ query: ClipboardQuery, filter: ClipboardFilter) -> ClipboardSearch? {
         guard let type = query.type(within: filter) else { return nil }
         let (now, calendar) = clock()
         let narrowing = query.narrowing(
             now: now, calendar: calendar, knownSources: knownSources, appName: { self.appName($0) })
-        return ClipboardSearch(typed: typed, text: query.text, filter: type, narrowing: narrowing)
+        return ClipboardSearch(text: query.text, filter: type, narrowing: narrowing)
     }
 
     /// Every app that history was copied from, those past the memory window included.
@@ -520,24 +406,11 @@ final class ClipboardStore {
     }
 
     private func unfiltered(_ search: ClipboardSearch) -> [ClipboardItem] {
-        let (filter, narrowing) = (search.filter, search.narrowing)
-        guard !search.text.isEmpty else { return narrowing.apply(to: orderedItems) }
+        guard !search.text.isEmpty else { return search.narrowing.apply(to: orderedItems) }
         // Pins are matched in memory: all resident, and the LIMIT would otherwise drop one.
-        let ordinary = narrowing.apply(
+        return search.narrowing.apply(
             to: pinnedItems.filter { $0.matches(search.text) }
                 + runSearch(search).filter { !$0.isPinned })
-        guard !textSearch.matches.isEmpty else { return ordinary }
-        let ordinaryIDs = Set(ordinary.map(\.id))
-        let additional = narrowing.apply(
-            to: textSearch.matches.filter { !ordinaryIDs.contains($0.id) })
-        let pins = (ordinary + additional).filter(\.isPinned)
-            .sorted { ($0.pinnedAt ?? .distantFuture) < ($1.pinnedAt ?? .distantFuture) }
-        let unpinned = ordinary.filter { !$0.isPinned }
-        // OCR-only rows fill what is left of the budget the FTS `LIMIT` gives ordinary ones.
-        let remaining = max(0, ClipboardSearch.limit - filter.apply(to: unpinned).count)
-        // `Array(…)` spelled out: left open, `prefix` resolves as `Sequence` and the chain fails.
-        let extra = Array(filter.apply(to: additional.filter { !$0.isPinned }).prefix(remaining))
-        return pins + unpinned + extra
     }
 
     private func runSearch(_ search: ClipboardSearch) -> [ClipboardItem] {
@@ -582,33 +455,9 @@ final class ClipboardStore {
         return stmt
     }
 
-    private func invalidateSearch(preservingMatches: Bool = false) {
+    private func invalidateSearch() {
         searchCache = nil
         orderedCache = nil
-        if preservingMatches { textSearch.markStale() } else { textSearch.reset() }
-    }
-
-    func setTextSearchActive(_ active: Bool) {
-        guard textSearchActive != active else { return }
-        textSearchActive = active
-        guard textSearchEnabled else { return }
-        invalidateSearch()
-        searchRevision += 1
-    }
-
-    private func updateTextSearch(_ search: ClipboardSearch?) {
-        guard let search, textSearchEnabled, textSearchActive, search.reachesRecognizedText else {
-            return textSearch.reset()
-        }
-        textSearch.run(search, in: dbURL, among: items) { [weak self] in
-            guard let self else { return }
-            let previous = searchCache
-            searchCache = nil
-            searchRevision += 1
-            guard let previous, previous.query == search.typed else { return }
-            let current = self.search(previous.query, filter: previous.filter)
-            onSearchResultsChanged?(previous.query, previous.result, current)
-        }
     }
 
     // MARK: - Private
@@ -851,7 +700,7 @@ final class ClipboardStore {
             hasReportedCaptureFailure = false
             storageBound = bytes
             if hasExpired || !evicted.isEmpty {
-                invalidateSearch(preservingMatches: true)
+                invalidateSearch()
                 searchRevision += 1
             }
             Self.removeBlobs(blobs)
@@ -859,7 +708,6 @@ final class ClipboardStore {
         let isGone = { (item: ClipboardItem) in
             !item.isPinned && (item.createdAt < cutoff || evicted.contains(item.id))
         }
-        textSearch.removeAll(where: isGone)
         // Any row, not just the oldest: an import puts expired clips ahead of newer ones.
         if !evicted.isEmpty || (hasExpired && items.contains(where: isGone)) {
             items.removeAll(where: isGone)
@@ -930,7 +778,7 @@ final class ClipboardStore {
         return status == SQLITE_DONE ? paths : nil
     }
 
-    /// Off the main actor for the hundreds a retention cut strands, and on a queue adoption awaits.
+    /// Off the main actor for the hundreds a retention cut strands, and in the order they were queued.
     private static func removeBlobs(_ paths: [String]) {
         guard !paths.isEmpty else { return }
         ImageDerivative.queue.async {

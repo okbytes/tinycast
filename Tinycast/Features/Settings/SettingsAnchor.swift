@@ -8,11 +8,11 @@ struct SettingsAnchor: Hashable, Sendable {
 
 // Named `<pane><Section>` throughout, so the constant for a section is always guessable from it.
 extension SettingsAnchor {
-    static let generalGlobalShortcuts = Self(tab: .general, title: "Global Shortcuts")
+    static let generalLauncher = Self(tab: .general, title: "Launcher")
     static let generalSearch = Self(tab: .general, title: "Search")
-    static let generalHyperKey = Self(tab: .general, title: "Hyper Key")
-    static let generalCalculator = Self(tab: .general, title: "Calculator")
-    static let generalGeneral = Self(tab: .general, title: "Behavior")
+    static let generalKeyOverrides = Self(tab: .general, title: "Key Overrides")
+    static let generalPermissions = Self(tab: .general, title: "Permissions")
+    static let generalSettingsFile = Self(tab: .general, title: "Settings File")
 
     static let applicationsSearchScopes = Self(tab: .applications, title: "Search Scopes")
     static let applicationsApplications = Self(tab: .applications, title: "Applications")
@@ -34,13 +34,6 @@ extension SettingsAnchor {
     static let clipboardHistory = Self(tab: .clipboard, title: "History")
     static let clipboardDisabledApplications = Self(
         tab: .clipboard, title: "Disabled Applications")
-
-    static let permissionsAccessibility = Self(tab: .permissions, title: "Accessibility")
-    static let permissionsFullDiskAccess = Self(tab: .permissions, title: "Full Disk Access")
-
-    static let backupExport = Self(tab: .backup, title: "Export")
-    static let backupImport = Self(tab: .backup, title: "Import")
-    static let backupSettingsFile = Self(tab: .backup, title: "Settings File")
 }
 
 /// Where a search result lands: a whole section, or one row inside it.

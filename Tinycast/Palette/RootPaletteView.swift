@@ -115,7 +115,7 @@ struct RootPaletteView: View {
         content
             // Every show bumps focusToken so the search field refocuses.
             .onChange(of: vm.focusToken) { searchFocused = true }
-            // A preserved screen re-summons as it was left, so a menu must end with the palette.
+            // The view outlives a summon, so a menu must end with the palette.
             .modifier(PaletteHideObserver { if menuOpen { closeMenus() } })
             // Observed in its own modifier, so a keystroke never re-evaluates this body.
             .modifier(QueryObserver(onChange: queryChanged))
@@ -204,8 +204,7 @@ struct RootPaletteView: View {
                 if vm.isComposing, !menuOpen { return .ignored }
                 switch PaletteEscapeAction.resolve(
                     menuOpen: menuOpen, menuQuery: vm.menuQuery, query: vm.query,
-                    canGoBack: vm.canGoBack,
-                    behavior: settings.escapeKeyBehavior)
+                    canGoBack: vm.canGoBack)
                 {
                 case .clearMenuQuery, .closeMenu:
                     escapeMenu()
@@ -215,10 +214,6 @@ struct RootPaletteView: View {
                     goBack()
                 case .hidePalette:
                     core.paletteCoordinator.hidePalette()
-                    // This behavior promises a root search on reopen, whatever the delay says.
-                    if settings.escapeKeyBehavior == .closeAndPopToRoot {
-                        core.paletteCoordinator.popToRootNow()
-                    }
                 }
                 return .handled
             }
@@ -291,16 +286,8 @@ struct RootPaletteView: View {
             headerGutter(width: Theme.Spacing.md * 2)
         }
         .frame(height: Theme.Size.headerHeight)
-        .modeShortcuts(vm.mode == .launcher && vm.queryIsEmpty ? shortcutModes : []) {
-            core.paletteCoordinator.navigate(to: $0)
-        }
         .padding(.top, Theme.Size.headerPadding)
         .frame(maxWidth: .infinity)
-    }
-
-    private var shortcutModes: [PaletteMode] {
-        [.clipboard, .emoji, .calculatorHistory, .dictionary]
-            .filter { $0 != .clipboard || settings.clipboardEnabled }
     }
 
     private var searchField: some View {

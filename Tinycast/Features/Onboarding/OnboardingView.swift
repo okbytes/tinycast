@@ -6,7 +6,6 @@ import SwiftUI
 struct OnboardingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var step = 0
-    @State private var model = OnboardingModel()
     @Environment(AppCore.self) private var core
     @Environment(AppSettings.self) private var settings
     @Environment(HotKeyManager.self) private var hotKeys
@@ -15,7 +14,7 @@ struct OnboardingView: View {
     private var accessibilityTrusted: Bool { appControl != .notGranted }
     private let refreshTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    private static let lastStep = 3
+    private static let lastStep = 2
     static let width: CGFloat = 520
     /// Only until the first layout measures the real one, which is what the window then takes.
     static let initialSize = CGSize(width: width, height: 352)
@@ -91,7 +90,6 @@ struct OnboardingView: View {
         switch step {
         case 0: "Welcome to Tinycast"
         case 1: "Enable Pasting"
-        case 2: "Import a Backup"
         default: "You're all set"
         }
     }
@@ -100,7 +98,6 @@ struct OnboardingView: View {
         switch step {
         case 0: "Set a shortcut to summon the launcher from anywhere."
         case 1: "Let Tinycast paste items back into the app you were using."
-        case 2: "Bring your settings and shortcuts from another Tinycast."
         default: readyMessage
         }
     }
@@ -108,7 +105,6 @@ struct OnboardingView: View {
     private var heroSymbol: String {
         switch step {
         case 1: "accessibility"
-        case 2: "square.and.arrow.down"
         default: "checkmark"
         }
     }
@@ -116,7 +112,6 @@ struct OnboardingView: View {
     private var heroTint: Color {
         switch step {
         case 1: .blue
-        case 2: .orange
         default: .green
         }
     }
@@ -135,7 +130,6 @@ struct OnboardingView: View {
         switch step {
         case 0: shortcutStep
         case 1: accessibilityStep
-        case 2: backupStep
         default: doneStep
         }
     }
@@ -177,32 +171,8 @@ struct OnboardingView: View {
                     statusBadge
                 }
             }
-            caption("Optional — you can enable this later in Settings › Permissions.")
+            caption("Optional — you can enable this later in Settings › General.")
         }
-    }
-
-    private var backupStep: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-            OnboardingCard {
-                OnboardingRow(
-                    title: "Backup File",
-                    subtitle: model.fileSubtitle,
-                    systemImage: "doc.badge.gearshape", tint: .orange
-                ) {
-                    Button("Choose…") { model.chooseFile() }.controlSize(.small)
-                }
-            }
-            if let manifest = model.manifest {
-                BackupCategorySelection(selection: $model.selection, available: manifest.available)
-                    .padding(.horizontal, Theme.Spacing.xs)
-            }
-            if let status = model.status {
-                importStatus(status)
-            } else {
-                caption("Optional — export one from Settings › Backup on your other Mac, or import later.")
-            }
-        }
-        .onDisappear { model.discardStaging() }
     }
 
     private var doneStep: some View {
@@ -234,63 +204,31 @@ struct OnboardingView: View {
                     .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if showsSkip {
+                if step == 1 && !accessibilityTrusted {
                     Button("Skip") { advance() }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
                 }
-                if step == 2 && model.importing {
-                    Button {
-                    } label: {
-                        HStack(spacing: Theme.Spacing.sm) {
-                            ProgressView().controlSize(.small)
-                            Text("Importing…")
-                        }
-                    }
+                Button(primaryTitle, action: primaryAction)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .disabled(true)
-                } else {
-                    Button(primaryTitle, action: primaryAction)
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .disabled(primaryDisabled)
-                        .keyboardShortcut(.defaultAction)
-                }
+                    .keyboardShortcut(.defaultAction)
             }
         }
-    }
-
-    private var showsSkip: Bool {
-        (step == 1 && !accessibilityTrusted) || (step == 2 && !model.didImport)
     }
 
     private var primaryTitle: String {
         switch step {
         case 0: "Continue"
         case 1: accessibilityTrusted ? "Continue" : "Grant Access"
-        case 2:
-            if model.didImport {
-                "Continue"
-            } else if model.importing {
-                "Importing…"
-            } else {
-                "Import"
-            }
         default: "Get Started"
         }
-    }
-
-    private var primaryDisabled: Bool {
-        step == 2 && !model.didImport && !model.canImport
     }
 
     private func primaryAction() {
         switch step {
         case 1 where !accessibilityTrusted:
             Permissions.openAccessibilitySettings()
-        case 2 where !model.didImport:
-            model.run(core: core)
         case Self.lastStep:
             core.onboardingCoordinator.finishOnboarding()
         default:
@@ -309,25 +247,6 @@ struct OnboardingView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .padding(.horizontal, Theme.Spacing.xs)
-    }
-
-    @ViewBuilder
-    private func importStatus(_ status: OnboardingModel.ImportStatus) -> some View {
-        switch status {
-        case .success(let message):
-            statusLine(message, systemImage: "checkmark.circle.fill", tint: .green)
-        case .failure(let message):
-            statusLine(message, systemImage: "exclamationmark.triangle.fill", tint: .orange)
-        }
-    }
-
-    private func statusLine(_ message: String, systemImage: String, tint: Color) -> some View {
-        HStack(alignment: .top, spacing: Theme.Spacing.sm) {
-            Image(systemName: systemImage).foregroundStyle(tint)
-            Text(message).font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, Theme.Spacing.xs)
     }
 
     private var statusBadge: some View {
@@ -355,72 +274,4 @@ struct OnboardingView: View {
         }
         return NSApp.applicationIconImage
     }()
-}
-
-/// The import step's state and async calls, off the view so the body stays declarative.
-@MainActor
-@Observable
-final class OnboardingModel {
-    enum ImportStatus {
-        case success(String)
-        case failure(String)
-    }
-
-    var file: URL?
-    var manifest: BackupManifest?
-    var selection: Set<BackupCategory> = []
-    var importing = false
-    var status: ImportStatus?
-    /// The opened file's extracted tree, held until it is applied or the step is left.
-    private var staging: BackupStaging?
-
-    var canImport: Bool { staging != nil && !selection.isEmpty && !importing }
-    var didImport: Bool {
-        if case .success = status { return true }
-        return false
-    }
-
-    var fileSubtitle: String {
-        guard let name = file?.lastPathComponent else {
-            return "A .tinycast file exported from Tinycast."
-        }
-        return manifest == nil ? "\(name) — couldn't be read" : name
-    }
-
-    func chooseFile() {
-        guard let url = BackupActions.chooseBackupFile() else { return }
-        discardStaging()
-        file = url
-        status = nil
-        Task {
-            do {
-                let (opened, manifest) = try await BackupActions.openBackup(at: url)
-                staging = opened
-                self.manifest = manifest
-                selection = manifest.categories
-            } catch {
-                status = .failure(error.localizedDescription)
-            }
-        }
-    }
-
-    func run(core: AppCore) {
-        guard canImport, let staging else { return }
-        importing = true
-        status = nil
-        Task {
-            defer { importing = false }
-            let summary = await BackupActions.applyBackup(selection, from: staging, to: core)
-            // The stores adopt staged files during apply, so the tree goes either way.
-            discardStaging()
-            status = .success(BackupActions.summaryText(summary))
-        }
-    }
-
-    /// The extracted tree can run to gigabytes, so leaving the step must not strand it.
-    func discardStaging() {
-        staging?.discard()
-        staging = nil
-        manifest = nil
-    }
 }

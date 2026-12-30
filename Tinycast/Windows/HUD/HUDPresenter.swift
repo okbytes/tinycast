@@ -17,8 +17,7 @@ final class HUDPresenter {
         self.screen = screen
     }
 
-    /// Progress has no dwell, so it waits to be replaced.
-    func show(_ view: some View, dwells: Bool = true) {
+    func show(_ view: some View) {
         let panel = panel ?? make()
         let host = NSHostingView(rootView: view)
         // Never size from `host.frame` after attaching: AppKit resets it to the content rect.
@@ -33,7 +32,7 @@ final class HUDPresenter {
         } else {
             panel.fadeIn(duration: Theme.Duration.enter) { panel.orderFrontRegardless() }
         }
-        if dwells { scheduleDismissal() } else { dismissal?.cancel() }
+        scheduleDismissal()
     }
 
     private func scheduleDismissal() {

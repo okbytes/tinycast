@@ -9,7 +9,6 @@ final class AppCore {
     let launcherRanking: LauncherRankingStore
     let appIndex: AppIndex
     let clipboardStore = ClipboardStore()
-    @ObservationIgnored private var clipboardTextIndexer: ClipboardTextIndexer?
     let clipboardManager: ClipboardManager
     let hotKeys = HotKeyManager()
     let keyRemap = KeyRemapManager()
@@ -17,12 +16,13 @@ final class AppCore {
     @ObservationIgnored private let dockSampler: AXScreens.Sampler
     let windowMover: WindowMover
     let dockReservationMonitor = DockReservationMonitor()
-    let inputSourceSwitcher = InputSourceSwitcher()
     let settings: AppSettings
-    /// Mirrors settings into settings.json; nil while the Backup pane's switch is off.
+    /// Mirrors settings into settings.json, from the first scan on.
     @ObservationIgnored private var settingsFile: SettingsFileRepository?
-    /// The file's launcher items, kept to apply a waiting record once its app is installed.
+    /// The file's launcher items, kept to apply a waiting record once its item turns up.
     @ObservationIgnored private var launcherSettingsFile: LauncherSettingsFile?
+    private(set) var settingsFileIssues: [SettingsFileIssue] = []
+    @ObservationIgnored private var hasScannedApps = false
     @ObservationIgnored private var appearanceObservation: NSKeyValueObservation?
     @ObservationIgnored private let iconStyle = IconStyleMonitor()
     let visibility = VisibilityStore()
@@ -146,7 +146,9 @@ final class AppCore {
             hotKeys.modifierTapMonitor.healthTicker = healthTicker
             hotKeys.systemTap.healthTicker = healthTicker
 
-            hotKeys.onTogglePalette = { [weak self] in self?.paletteCoordinator.togglePalette() }
+            hotKeys.onTogglePalette = { [weak self] in
+                self?.paletteCoordinator.togglePalette(mode: .launcher)
+            }
             hotKeys.onOpenApp = { [weak self] bundleID in
                 guard let self else { return }
                 if let url = appIndex.installedApplication(bundleID: bundleID) {
@@ -171,13 +173,10 @@ final class AppCore {
                 appIndex.removeUninstalledAliases()
                 hotKeys.removeAppBindings { appIndex.installedApplication(bundleID: $0) == nil }
                 paletteCoordinator.prewarm()
-                // After the first scan, so the file's apps have entries to match.
-                if settings.settingsFileEnabled, settingsFile == nil {
-                    startSettingsFile(importing: true)
-                } else if let launcherSettingsFile {
-                    reportSettingsFileIssues(launcherSettingsFile.applyInstalled())
-                }
+                hasScannedApps = true
+                launcherItemsDidLoad()
             }
+            folderCommandCoordinator.onRead = { [weak self] in self?.launcherItemsDidLoad() }
             hotKeys.displayName = { [weak self] action in self?.hotKeyDisplayName(for: action) }
             hotKeys.allowsAction = { [weak self] action in
                 guard let self, visibility.allowsHotKey(action) else { return false }
@@ -189,8 +188,7 @@ final class AppCore {
                 }
             }
             KeyShortcut.displayedHyperChord = { [settings] in
-                guard settings.hyperKey != .none else { return nil }
-                return KeyShortcut.hyperChord(includesShift: settings.hyperKeyIncludesShift)
+                settings.hyperIncludesShift.map(KeyShortcut.hyperChord(includesShift:))
             }
             SystemActionRunner.onAsyncFailure = { [weak self] id, failure in
                 self?.systemActionCoordinator.presentSystemActionFailure(id: id, failure: failure)
@@ -214,7 +212,7 @@ final class AppCore {
     func handleReopen() {
         if settingsCoordinator.focusExisting() { return }
         if onboardingCoordinator.focusExisting() { return }
-        paletteCoordinator.showPalette(mode: .launcher, restoreAnyMode: true)
+        paletteCoordinator.showPalette(mode: .launcher)
     }
 
     /// The store-backed half of the conflict message; `HotKeyManager` names the catalogs itself.
@@ -229,38 +227,10 @@ final class AppCore {
         }
     }
 
-    /// Idempotent: both switches are tracked, and either one flipping re-runs the whole decision.
-    func applyClipboardTextSearch() {
-        guard settings.clipboardEnabled, settings.clipboardTextSearchEnabled else {
-            clipboardStore.onItemsChanged = nil
-            clipboardStore.onSearchResultsChanged = nil
-            clipboardStore.setTextSearchEnabled(false)
-            clipboardTextIndexer?.stop()
-            return
-        }
-        guard clipboardStore.setTextSearchEnabled(true) else {
-            showMessage("Couldn't enable text recognition for clipboard history.", tone: .danger)
-            return
-        }
-        clipboardStore.setTextSearchActive(palette.isVisible)
-        // Kept across a disable: the indexer reschedules itself once a cancelled run winds down.
-        let indexer =
-            clipboardTextIndexer
-            ?? ClipboardTextIndexer(store: clipboardStore, canRun: { ClipboardTextIndexer.isSystemIdle })
-        clipboardTextIndexer = indexer
-        clipboardStore.onItemsChanged = { [weak indexer] in indexer?.schedule() }
-        clipboardStore.onSearchResultsChanged = { [weak self] query, previous, current in
-            self?.clipboardCoordinator.followSearchResults(query: query, previous: previous, current: current)
-        }
-        indexer.start()
-    }
-
     func prepareForTermination() {
         settingsFile?.flush()
         launcherRanking.flushForTermination()
-        clipboardTextIndexer?.stop()
         keyRemap.prepareForTermination()
-        inputSourceSwitcher.endSession()
     }
 
     // MARK: - Feature switches
@@ -274,10 +244,8 @@ final class AppCore {
         track({ _ = $0.commandFolder }, reproject: { $0.folderCommandCoordinator.applyFolder() })
         track(
             { _ = $0.clipboardEnabled }, reproject: { $0.clipboardCoordinator.applyEnabled() })
-        track(
-            { _ = $0.clipboardTextSearchEnabled }, reproject: { $0.applyClipboardTextSearch() })
         // Not a feature switch, but the same re-projection: a combo has the chord's ⇧ bit baked in.
-        track({ _ = $0.hyperKeyIncludesShift }, reproject: { $0.applyHyperChord() })
+        track({ _ = $0.hyperIncludesShift }, reproject: { $0.applyHyperChord() })
         // Settings panes did these on change; settings.json can change them with no pane open.
         track(
             { _ = $0.clipboardRetention },
@@ -310,8 +278,8 @@ final class AppCore {
 
     /// Without a Hyper key the chord means nothing, so a literal ⌃⌥⌘ combo is left as recorded.
     private func applyHyperChord() {
-        guard settings.hyperKey != .none else { return }
-        hotKeys.retargetHyperBindings(includesShift: settings.hyperKeyIncludesShift)
+        guard let includesShift = settings.hyperIncludesShift else { return }
+        hotKeys.retargetHyperBindings(includesShift: includesShift)
     }
 
     private func applyWindowCommandsPresence() {
@@ -322,35 +290,45 @@ final class AppCore {
 
     // MARK: - Settings file
 
-    /// Mirrors settings into settings.json from now on; `importing` applies the file's own first.
-    func startSettingsFile(importing: Bool) {
+    /// The file waits for both first reads, so its apps and folder commands have entries to match.
+    private func launcherItemsDidLoad() {
+        if let launcherSettingsFile {
+            let issues = launcherSettingsFile.applyDiscovered()
+            if !issues.isEmpty { settingsFileDidReport(issues) }
+        } else if hasScannedApps, folderCommandCoordinator.hasRead {
+            startSettingsFile()
+        }
+    }
+
+    private func startSettingsFile() {
         guard settingsFile == nil else { return }
         let shortcuts = HotKeySettingsFile(hotKeys: hotKeys)
         let launcher = LauncherSettingsFile(
-            appIndex: appIndex, aliases: aliases, visibility: visibility, shortcuts: shortcuts)
+            appIndex: appIndex, aliases: aliases, visibility: visibility, shortcuts: shortcuts,
+            folderCommandIDs: { [folderCommandCoordinator] in
+                folderCommandCoordinator.entries.compactMap { FolderCommand.id(fromEntryID: $0.id) }
+            })
         let file = SettingsFileRepository(
             fileURL: AppPaths.settingsFile(),
             bindings: SettingsFileSchema.bindings(
                 settings: settings, shortcuts: shortcuts, launcher: launcher,
-                windowManagement: WindowManagementSettingsFile(
-                    aliases: aliases, shortcuts: shortcuts)),
+                pinnedEmoji: pinnedEmoji),
             commit: shortcuts.commit)
-        file.onIssues = { [weak self] issues in self?.reportSettingsFileIssues(issues) }
+        file.onIssues = { [weak self] issues in self?.settingsFileDidReport(issues) }
         settingsFile = file
         launcherSettingsFile = launcher
-        settings.settingsFileEnabled = true
-        file.start(importing: importing)
+        file.start()
     }
 
-    /// Stops the mirror; the file stays on disk as last written.
-    func stopSettingsFile() {
-        settingsFile?.flush()
-        settingsFile = nil
-        launcherSettingsFile = nil
-        settings.settingsFileEnabled = false
+    /// Replaces the settings with another file's; what that file leaves out stays as it is.
+    func importSettings(from url: URL) throws(SettingsFileIssue) {
+        guard let data = try? Data(contentsOf: url) else { throw .unreadable }
+        startSettingsFile()
+        try settingsFile?.replace(with: data)
     }
 
-    private func reportSettingsFileIssues(_ issues: [SettingsFileIssue]) {
+    private func settingsFileDidReport(_ issues: [SettingsFileIssue]) {
+        settingsFileIssues = issues
         guard let summary = SettingsFileIssue.summary(issues) else { return }
         showMessage(summary, tone: .danger)
     }
@@ -398,10 +376,5 @@ final class AppCore {
     /// The transient success/info pill, so `messageHUD` stays single-owned alongside `dialogs`.
     func showMessage(_ message: String, tone: DialogTone = .success) {
         messageHUD.show(message: message, tone: tone)
-    }
-
-    /// The same pill with a spinner, for work the reader started and cannot otherwise see running.
-    func showProgress(_ message: String) {
-        messageHUD.showProgress(message: message)
     }
 }

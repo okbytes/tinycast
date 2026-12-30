@@ -160,11 +160,10 @@ final class WindowMover {
     /// Runs `command` against `target`'s focused window, returning whether anything changed.
     @discardableResult
     func perform(
-        _ command: WindowCommand.ID, target: WindowTarget?,
-        preferences: WindowPlacementEngine.Preferences
+        _ command: WindowCommand.ID, target: WindowTarget?, centerWidth: Int
     ) -> Bool {
         guard let focused = focusedWindow(of: target) else { return false }
-        return place(focused, command: command, preferences: preferences)
+        return place(focused, command: command, centerWidth: centerWidth)
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -205,8 +204,7 @@ final class WindowMover {
 
     /// The one decide → resolve → write → commit sequence every geometry press runs through.
     private func place(
-        _ focused: FocusedWindow, command: WindowCommand.ID,
-        preferences: WindowPlacementEngine.Preferences
+        _ focused: FocusedWindow, command: WindowCommand.ID, centerWidth: Int
     ) -> Bool {
         let surface = focused.surface
         let snapshot = AXScreens.Snapshot()
@@ -224,10 +222,9 @@ final class WindowMover {
         let continued = memory.decide(
             key: focused.key, command: command, currentFrame: current, currentScreenID: host.id,
             cycleLength: cycleLength, now: now)
-        let first = WindowPlacementEngine.firstStep(for: command, preferences: preferences)
         var input = WindowPlacementEngine.Input(
-            command: command, windowFrame: current, screens: screens, step: continued ?? first,
-            centerWidth: preferences.centerWidth)
+            command: command, windowFrame: current, screens: screens, step: continued ?? 0,
+            centerWidth: centerWidth)
         guard var placement = WindowPlacementEngine.placement(for: input) else { return false }
 
         // Checked before any write, so an unpositionable window is left untouched.

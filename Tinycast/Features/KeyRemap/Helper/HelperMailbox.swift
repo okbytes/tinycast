@@ -9,7 +9,6 @@ final class HelperMailbox: Sendable {
         var desired = KeyRemapConfiguration.off
         var generation: UInt64 = 0
         var status = KeyRemapHelperInterface.Status()
-        var lastRestartID: UUID?
         var emojiHandlers: [UInt64: @Sendable (UUID) -> Bool] = [:]
     }
 
@@ -64,7 +63,6 @@ final class HelperMailbox: Sendable {
     struct Update {
         let configuration: KeyRemapConfiguration
         let generation: UInt64
-        let restartID: UUID?
     }
 
     func desired(after generation: UInt64) -> Update? {
@@ -73,12 +71,7 @@ final class HelperMailbox: Sendable {
             var configuration = state.desired
             // A recorder change must not reset held modifiers in the remapping engine.
             configuration.emojiShortcutID = nil
-            let request = configuration.restartID
-            configuration.restartID = nil
-            // A heartbeat repeats the request until the worker acknowledges it.
-            let restart = request != state.lastRestartID ? request : nil
-            if let restart { state.lastRestartID = restart }
-            return Update(configuration: configuration, generation: state.generation, restartID: restart)
+            return Update(configuration: configuration, generation: state.generation)
         }
     }
 

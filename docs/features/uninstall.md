@@ -217,7 +217,7 @@ checkable while the five `Containers` rows beside them are locked. Note that _li
 not the test: both container roots enumerate fine and still refuse the trash. Re-measure before
 adding an entry.
 
-**Full Disk Access** is advisory. The scan and Settings → Permissions check whether the process
+**Full Disk Access** is advisory. The scan and Settings → General check whether the process
 can open `/Library/Application Support/com.apple.TCC/TCC.db` read-only, closing it immediately
 without reading any records. A per-folder grant can still leave a row locked. No uninstall step
 prompts for Full Disk Access.

@@ -4,6 +4,8 @@ import ImageIO
 import Synchronization
 
 enum ImageThumbnail {
+    static let helper = Bundle.main.bundleURL.appendingPathComponent(
+        "Contents/Helpers/ImageThumbnailHelper")
     private static let cache = ThumbnailCache(
         rowBytes: 8 * 1024 * 1024, previewBytes: 8 * 1024 * 1024)
 
@@ -78,7 +80,7 @@ enum ImageThumbnail {
     ) async -> Bool {
         let process = Process()
         process.executableURL = helper
-        process.arguments = ["thumbnail", url.path, copy.url.path, String(copy.edge)]
+        process.arguments = [url.path, copy.url.path, String(copy.edge)]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice

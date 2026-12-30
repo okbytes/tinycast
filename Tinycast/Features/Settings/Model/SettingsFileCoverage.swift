@@ -8,22 +8,14 @@ enum SettingsFileCoverage {
         .clipboardRetention: .clipboardRetention,
         .clipboardDefaultAction: .clipboardDefaultAction,
         .clipboardDisabledApps: .clipboardDisabledApps,
-        .hyperKey: .hyperKey,
-        .hyperKeyIncludesShift: .hyperKeyIncludesShift,
-        .hyperKeyQuickPress: .hyperKeyQuickPress,
-        .mehKey: .mehKey,
+        .capsLockOverride: .capsLockOverride,
+        .rightCommandOverride: .rightCommandOverride,
+        .rightOptionOverride: .rightOptionOverride,
         .showInMenuBar: .showInMenuBar,
-        .popToRootTimeout: .popToRootTimeout,
-        .escapeKeyBehavior: .escapeKeyBehavior,
-        .calcNumberStyle: .calcNumberStyle,
         .searchScopes: .searchScopes,
         .launcherShowsSuggestions: .launcherShowsSuggestions,
-        .rootSearchSensitivity: .rootSearchSensitivity,
-        .autoSwitchInputSource: .autoSwitchInputSource,
         .windowManagementEnabled: .windowManagementEnabled,
         .windowManagementShowInLauncher: .windowManagementShowInLauncher,
-        .windowHalfStart: .windowHalfStart,
-        .windowQuarterStart: .windowQuarterStart,
         .windowCenterWidth: .windowCenterWidth,
         .commandFolder: .commandFolder
     ]
@@ -37,17 +29,14 @@ enum SettingsFileCoverage {
         .systemActions: "Per-action aliases, visibility, and shortcuts in launcher stores.",
         .builtInCommandsEnabled: "Bound in VisibilityStore, not AppSettings.",
         .builtInCommands: "Per-command aliases, visibility, and shortcuts in launcher stores.",
-        .windowShortcuts: "Window-command shortcuts in HotKeyManager.",
-        .windowAliases: "Window-command aliases in AliasStore.",
-        .clipboardCommands: "Clipboard command aliases, visibility, and shortcuts in launcher stores."
+        .folderCommands: "Per-command aliases, visibility, and shortcuts in launcher stores.",
+        .windowCommands: "Per-command aliases, visibility, and shortcuts in launcher stores.",
+        .clipboardCommands: "Per-command aliases, visibility, and shortcuts in launcher stores.",
+        .pinnedEmoji: "Kept in PinnedEmojiStore, not AppSettings."
     ]
 
     /// Keys kept out of settings.json on purpose, each with the reason it has to stay out.
     static let deliberatelyExcluded: [AppSettingsKey: String] = [
-        .clipboardTextSearchEnabled:
-            "Background OCR is an opt-in processing choice; a file must not switch it on.",
-        .settingsFileEnabled:
-            "Enables syncing from settings.json; the file itself must never toggle its own sync.",
         .emojiGridColumns:
             "Emoji picker zoom is display-dependent UI state with no Settings pane."
     ]

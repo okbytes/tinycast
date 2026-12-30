@@ -20,15 +20,17 @@ struct KeyRemapTests {
     }
 
     static func main() throws {
-        physicalChoices()
-        try restartMailbox()
+        everyModifierKey()
+        try mailboxSessions()
         wireFrames()
         frameDecoding()
         reportPacking()
         topRowParsing()
         engineChords()
         engineEmojiShortcut()
-        engineQuickPress()
+        engineCapsLockTap()
+        engineCapsLockHold()
+        engineCapsLockArrows()
         engineTopRow()
         engineRelease()
         print("\(passes) passed, \(failures) failed")
@@ -37,17 +39,11 @@ struct KeyRemapTests {
 
     // MARK: - Wire format
 
-    static func physicalChoices() {
-        let keys: [HyperKeyPhysicalKey] = [
-            .leftControl, .leftShift, .leftOption, .leftCommand,
-            .rightControl, .rightShift, .rightOption, .rightCommand
-        ]
-        for (offset, choice) in keys.enumerated() {
-            let usage = UInt16(0xE0 + offset)
-            expect(choice.hidUsage, usage, "HID code for \(choice.title)")
+    static func everyModifierKey() {
+        for usage in UInt16(0xE0)...0xE7 {
             for modifiers: UInt8 in [0x0F, 0x0D, 0x07] {
                 var config = KeyRemapConfiguration.off
-                config.bindings = [.init(usage: usage, modifiers: modifiers, quickPress: .none)]
+                config.bindings = [.init(usage: usage, modifiers: modifiers)]
                 var engine = KeyRemapEngine(configuration: config, topRow: TopRowMap(actions: [:]))
                 expect(engine.handle(key(usage, true)), [.keyboard(modifiers: modifiers, keys: [])], "chord")
                 expect(engine.releaseAll(), [.keyboard(modifiers: 0, keys: [])], "restart lifts chord")
@@ -56,34 +52,25 @@ struct KeyRemapTests {
         }
     }
 
-    static func restartMailbox() throws {
+    static func mailboxSessions() throws {
         let mailbox = HelperMailbox()
         let session = mailbox.openSession()
         var config = KeyRemapConfiguration.off
-        config.bindings = [.init(usage: 0xE0, modifiers: 7, quickPress: .none)]
-        let nonce = UUID()
-        config.restartID = nonce
-        mailbox.apply(config, session: session)
+        config.bindings = [.init(usage: 0xE0, modifiers: 7)]
         mailbox.apply(config, session: session)
         let start = mailbox.desired(after: 0)!
-        expect(start.restartID, nonce, "coalesced heartbeats retain a request")
-        expect(start.configuration.restartID == nil, "restart is outside the engine state")
-        mailbox.apply(config, session: session)
-        let duplicate = mailbox.desired(after: start.generation)!
-        expect(duplicate.restartID == nil, "a heartbeat cannot restart twice")
+        expect(start.configuration.bindings, config.bindings, "a session's mapping reaches the worker")
         let later = mailbox.openSession()
         mailbox.apply(config, session: later)
         mailbox.closeSession(session)
-        expect(mailbox.desired(after: duplicate.generation)?.configuration.bindings, config.bindings,
+        expect(mailbox.desired(after: 0)?.configuration.bindings, config.bindings,
             "closing a stale session preserves the active mapping")
-        let report = KeyRemapHelperInterface.Status(
-            keyboardNames: ["Built-in"], lastDriverReply: Date(timeIntervalSince1970: 100),
-            lastRelease: .restarted, restartID: nonce, seizedKeyboards: 1)
+        let report = KeyRemapHelperInterface.Status(seizedKeyboards: 1)
         let data = try JSONEncoder().encode(report)
         mailbox.publish(try JSONDecoder().decode(KeyRemapHelperInterface.Status.self, from: data))
         expect(mailbox.status, report, "XPC status round trip")
         mailbox.closeSession(later)
-        expect(mailbox.desired(after: duplicate.generation)?.configuration, .off, "owner closing releases")
+        expect(mailbox.desired(after: start.generation)?.configuration, .off, "owner closing releases")
     }
 
     static func wireFrames() {
@@ -157,16 +144,17 @@ struct KeyRemapTests {
     static let rightCommand: UInt16 = 0xE7
     static let rightOption: UInt16 = 0xE6
     static let leftShift: UInt16 = 0xE1
+    static let capsLock = HIDUsage.capsLock.usage
     static let w: UInt16 = 0x1A
     static let f12: UInt16 = 0x45
 
     static func engine(functionKeysAreStandard: Bool = false) -> KeyRemapEngine {
         let configuration = KeyRemapConfiguration(
             bindings: [
-                .init(usage: rightCommand, modifiers: 0x0F, quickPress: .none),
-                .init(usage: rightOption, modifiers: 0x07, quickPress: .none),
-                .init(usage: HIDUsage.capsLock.usage, modifiers: 0x0D, quickPress: .escape),
+                .init(usage: rightCommand, modifiers: 0x0F),
+                .init(usage: rightOption, modifiers: 0x07)
             ],
+            capsLockModifiers: 0x01,
             functionKeysAreStandard: functionKeysAreStandard)
         return KeyRemapEngine(configuration: configuration, topRow: TopRowMap(registryValue: builtInMap))
     }
@@ -227,40 +215,125 @@ struct KeyRemapTests {
         mailbox.closeSession(owner)
         expect(engine.handle(key(space, true), sendEmoji: deliver),
             [.keyboard(modifiers: 0x18, keys: [space])], "pass through when delivery fails")
+
+        var caps = KeyRemapEngine(configuration: config, topRow: .init(registryValue: builtInMap))
+        _ = caps.handle(key(capsLock, true))
+        expect(caps.handle(key(command, true)),
+            [.keyboard(modifiers: 0x01, keys: []), .keyboard(modifiers: 0x09, keys: [])],
+            "⌘ settles Caps Lock as Control")
+        expect(caps.handle(key(space, true), sendEmoji: { true }), [], "so Caps Lock ⌘ Space is Ctrl Cmd Space")
     }
 
-    static func engineQuickPress() {
-        let caps = HIDUsage.capsLock.usage
+    static let escape: [VirtualHIDReport] = [
+        .keyboard(modifiers: 0, keys: [0x29]), .keyboard(modifiers: 0, keys: [])
+    ]
+
+    static func engineCapsLockTap() {
         var e = engine()
-        _ = e.handle(key(caps, true, at: 0))
+        expect(e.handle(key(capsLock, true, at: 0)), [], "nothing goes out while it may be a tap")
+        expect(e.tapDeadline, 0.25, "the worker is told when to look again")
+        expect(e.handle(key(capsLock, false, at: 0.1)), escape, "a tap is Escape, with no modifier")
+        expect(e.tapDeadline == nil, "and leaves nothing to wait for")
+
+        _ = e.handle(key(w, true, at: 1))
+        _ = e.handle(key(capsLock, true, at: 1.05))
+        expect(e.handle(key(w, false, at: 1.08)), [.keyboard(modifiers: 0, keys: [])], "a letter rolls off")
+        expect(e.handle(key(capsLock, false, at: 1.1)), escape, "and Caps Lock is still a tap")
+
+        _ = e.handle(key(leftShift, true, at: 2))
+        _ = e.handle(key(capsLock, true, at: 2.05))
         expect(
-            e.handle(key(caps, false, at: 0.1)),
-            [
-                .keyboard(modifiers: 0, keys: []), .keyboard(modifiers: 0, keys: [0x29]),
-                .keyboard(modifiers: 0, keys: []),
-            ],
-            "a lone quick press lifts the chord, then taps Escape")
+            e.handle(key(capsLock, false, at: 2.1)),
+            [.keyboard(modifiers: 0x02, keys: [0x29]), .keyboard(modifiers: 0x02, keys: [])],
+            "a modifier already down joins the tap")
+        _ = e.handle(key(leftShift, false, at: 2.2))
 
-        _ = e.handle(key(caps, true, at: 1))
-        expect(e.handle(key(caps, false, at: 1.3)), [.keyboard(modifiers: 0, keys: [])], "a long hold is not a tap")
+        _ = e.handle(key(0x29, true, at: 3))
+        _ = e.handle(key(capsLock, true, at: 3.05))
+        expect(e.handle(key(capsLock, false, at: 3.1)), [], "a tap while Escape is held leaves it held")
 
-        _ = e.handle(key(caps, true, at: 2))
-        _ = e.handle(key(w, true, at: 2.05))
+        var off = KeyRemapEngine(
+            configuration: .init(bindings: [.init(usage: rightOption, modifiers: 0x07)]),
+            topRow: TopRowMap(actions: [:]))
+        expect(
+            off.handle(key(capsLock, true)), [.keyboard(modifiers: 0, keys: [capsLock])],
+            "with no override it stays Caps Lock")
+    }
+
+    static func engineCapsLockHold() {
+        var e = engine()
+        _ = e.handle(key(capsLock, true, at: 0))
+        expect(e.settle(at: 0.2), [], "too early to be a hold")
+        expect(e.settle(at: 0.25), [.keyboard(modifiers: 0x01, keys: [])], "held alone, it becomes Control")
+        expect(e.settle(at: 0.5), [], "once")
+        expect(e.handle(key(capsLock, false, at: 1)), [.keyboard(modifiers: 0, keys: [])], "no Escape follows")
+
+        _ = e.handle(key(capsLock, true, at: 2))
+        expect(
+            e.handle(key(w, true, at: 2.05)),
+            [.keyboard(modifiers: 0x01, keys: []), .keyboard(modifiers: 0x01, keys: [w])],
+            "a key inside the window is a chord, its modifier first")
         _ = e.handle(key(w, false, at: 2.08))
-        expect(e.handle(key(caps, false, at: 2.1)), [.keyboard(modifiers: 0, keys: [])], "a chord is not a tap")
+        expect(e.handle(key(capsLock, false, at: 2.1)), [.keyboard(modifiers: 0, keys: [])], "and no tap")
 
-        _ = e.handle(key(0xE0, true, at: 3))
-        _ = e.handle(key(caps, true, at: 3.05))
+        _ = e.handle(key(capsLock, true, at: 3))
         expect(
-            e.handle(key(caps, false, at: 3.1)), [.keyboard(modifiers: 0x01, keys: [])],
-            "a tap made while Control was already down sends no ⌃Escape")
-        _ = e.handle(key(0xE0, false, at: 3.2))
+            e.handle(key(capsLock, false, at: 3.4)),
+            [.keyboard(modifiers: 0x01, keys: []), .keyboard(modifiers: 0, keys: [])],
+            "a long hold is no tap even if the timer never ran")
 
-        _ = e.handle(key(0x29, true, at: 4))
-        _ = e.handle(key(caps, true, at: 4.05))
+        _ = e.handle(key(capsLock, true, at: 4))
+        expect(e.releaseAll(), [], "a restart mid-tap sends no Escape")
+        expect(e.handle(key(capsLock, false, at: 4.1)), [], "nor does the release after it")
+    }
+
+    static func engineCapsLockArrows() {
+        let arrows: [(key: UInt16, arrow: UInt16)] = [
+            (0x0B, 0x50), (0x0D, 0x51), (0x0E, 0x52), (0x0F, 0x4F)
+        ]
+        for (letter, arrow) in arrows {
+            var e = engine()
+            _ = e.handle(key(capsLock, true))
+            expect(
+                e.handle(key(letter, true)), [.keyboard(modifiers: 0, keys: [arrow])],
+                "a bare arrow, without Control")
+            expect(e.handle(key(letter, false)), [.keyboard(modifiers: 0, keys: [])], "and it lifts")
+            expect(e.handle(key(capsLock, false)), [], "Caps Lock leaves nothing behind")
+        }
+
+        let (j, down): (UInt16, UInt16) = (0x0D, 0x51)
+        var held = engine()
+        _ = held.handle(key(capsLock, true, at: 0))
+        _ = held.settle(at: 0.3)
         expect(
-            e.handle(key(caps, false, at: 4.1)), [.keyboard(modifiers: 0, keys: [0x29])],
-            "a tap made while Escape is held leaves Escape held")
+            held.handle(key(j, true, at: 1)),
+            [.keyboard(modifiers: 0, keys: []), .keyboard(modifiers: 0, keys: [down])],
+            "Control lifts before the arrow goes out")
+        expect(
+            held.handle(key(leftShift, true, at: 1.1)), [.keyboard(modifiers: 0x02, keys: [down])],
+            "⇧ extends the selection")
+        _ = held.handle(key(leftShift, false, at: 1.2))
+        expect(
+            held.handle(key(w, true, at: 1.3)),
+            [
+                .keyboard(modifiers: 0, keys: []), .keyboard(modifiers: 0x01, keys: []),
+                .keyboard(modifiers: 0x01, keys: [w])
+            ],
+            "another key ends the arrow, then is a chord")
+        _ = held.handle(key(w, false, at: 1.4))
+        expect(held.handle(key(j, false, at: 1.5)), [], "the ended arrow's key has nothing to lift")
+
+        var latched = engine()
+        _ = latched.handle(key(capsLock, true))
+        _ = latched.handle(key(j, true))
+        expect(latched.handle(key(capsLock, false)), [], "an arrow outlives Caps Lock")
+        expect(latched.handle(key(j, false)), [.keyboard(modifiers: 0, keys: [])], "and lifts as an arrow")
+        expect(latched.handle(key(j, true)), [.keyboard(modifiers: 0, keys: [j])], "then j is j")
+
+        var typed = engine()
+        _ = typed.handle(key(j, true))
+        _ = typed.handle(key(capsLock, true))
+        expect(typed.handle(key(j, false)), [.keyboard(modifiers: 0, keys: [])], "a j typed first lifts as j")
     }
 
     static func engineTopRow() {

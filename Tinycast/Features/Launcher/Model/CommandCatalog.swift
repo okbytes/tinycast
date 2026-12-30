@@ -50,7 +50,7 @@ enum CommandCatalog {
 extension SettingsTab {
     var ownedCommands: [CommandID] {
         switch self {
-        case .clipboard: [.clipboardHistory, .pasteSequentially]
+        case .clipboard: [.clipboardHistory]
         default: []
         }
     }

@@ -44,7 +44,7 @@ earliest scope wins; within one folder, the newest `CFBundleShortVersionString` 
 `SearchScopes` (`Launcher/Model/SearchScopes.swift`) owns the paths; the list is user-editable in
 Settings → Applications → Search Scopes and persisted as `AppSettings.searchScopes`.
 A scope is either a directory or a single `.app`
-bundle, stored tilde-abbreviated so the UI reads cleanly and a settings backup stays portable.
+bundle, stored tilde-abbreviated so the UI reads cleanly and settings.json stays portable.
 
 Enumeration descends **one subfolder deep** — a scope's own `.app` children, plus any inside an
 immediate subfolder, are indexed. That catches vendor-folder installs like
@@ -87,8 +87,8 @@ rule, every summon spent 19–57 ms of CPU on the scan and spawned the `shortcut
 | subtitle | a row's own subtitle | the query read into Latin | yes |
 | keywords | the declared Info.plist name, and the title and subtitle joined both ways | the query read into Latin | no — they only make an entry appear |
 
-An entry appears when the user's alias is an exact or prefix hit, or when any field passes the
-sensitivity — an alias that is neither counts as one more alternate title. Bundle identifiers and
+An entry appears when the user's alias is an exact or prefix hit, or when any field is
+[close enough](#how-close-is-close-enough) — an alias that is neither counts as one more alternate title. Bundle identifiers and
 executable names are not matched.
 
 ## Ranking
@@ -113,21 +113,13 @@ of a run that a lowercase letter follows (`BBEdit`), so `stack` finds OrbStack w
 mid-word in Xcode. A query separator with nothing to land on is skipped. An equal text is `exact`, above
 every score. The alignment keeps a running maximum, so a row costs O(text).
 
-### Sensitivity
+### How close is close enough
 
-**Search sensitivity** in Settings › General › Search decides how loose a hit may be. *L* is the query
-length less its skipped separators:
-
-| Setting | A hit shows when |
-| --- | --- |
-| Low | it aligns at all |
-| Medium, the default | `score ≥ 1.5·(L−2)+4` |
-| High | `score > 2·L` |
-
-Medium is the default: a run inside a word (`code` for Xcode, `pec` for Accessibility Inspector) shows,
-and so does a gapped hit that starts on a word (`pec` for Previous Track), each ranked below the
-stronger hits. High keeps both out while initials (`vsc`) and later words (`chrome`) still land; Low
-shows anything that aligns.
+A hit shows when `score ≥ 1.5·(L−2)+4`, where *L* is the query length less its skipped separators
+(`LauncherMatch.Outcome.isClose`). Initials (`vsc`), later words (`chrome`) and a run inside a word
+(`code` for Xcode, `pec` for Accessibility Inspector) all show, each ranked below the stronger hits;
+letters scattered through a name don't, and neither does a single letter that starts no word. There is
+no setting for it: a result nobody wants is a case for `fuzz-test`, not a knob.
 
 ### The comparator
 
@@ -278,7 +270,7 @@ entry is an ordinary `.command`, so `VisibilityStore` still gates it — Command
 and its `url` carries the destination instead of the catalog's `tinycast://` placeholder. Nothing
 learns from it and nothing pins it: `LauncherCoordinator.launch` records no visit for a contextual
 row, since a pasted URL is not a term any row should rank under; and ⇧⌘H is refused, because a
-hidden-item key the empty query can never resolve is dead state a backup would then carry.
+hidden-item key the empty query can never resolve is dead state settings.json would then carry.
 
 The row prints `AppEntry.subtitle` beside its name — the one field for an entry whose name alone
 can't say what it acts on.
@@ -301,13 +293,11 @@ per-invocation action, so the ⌘K menu stays out of it. Visibility is the one e
 one direction: an unwanted result is noticed while searching, so ⌘K can hide a row, but putting it
 back is still the pane's checkbox. Every pane built
 on `LauncherItemsSection` puts an `AliasField` on each row, dressed like the `ShortcutRecorder`
-beside it; edits store as typed and trim when the field loses focus, and a blank means none. That
-list filters by **membership only**, keeping the index's name order — re-ranking it per keystroke
-would move the row being edited out from under its own field editor. A pane with a hand-written row
+beside it; edits store as typed and trim when the field loses focus, and a blank means none. A pane with a hand-written row
 hands `AliasField` the key itself: Settings ▸ Window Management passes each command's `AppEntry`, and
 dims the field when the entry is hidden from launcher search, whose entry the ranker never sees.
 
-Aliases ride along in a settings backup (`launcherAliases`), and deleting what an alias points at —
+Aliases ride along in settings.json, and deleting what an alias points at —
 uninstalling an app, deleting a folder command's file — removes it
 with the entry's other per-entry preferences.
 
@@ -360,8 +350,8 @@ Every pick through `LauncherCoordinator.launch` is a visit, with the query as it
 click, a result, the ⌘K Open row. A global shortcut
 is not a visit, and neither is a query-driven row. A category listing records the visit
 and not the word. `rank` reads the store once per pass through `snapshot()` — one clock read, not one
-per candidate — and the memos key on the ranking, alias, visibility and shortcut revisions
-and the sensitivity, so a launch or a reset invalidates them.
+per candidate — and the memos key on the ranking, alias, visibility and shortcut revisions, so a
+launch or a reset invalidates them.
 
 Learned data stays on device in `launcher-ranking.json`; a result that has learned ranking offers a
 per-item reset in its Actions menu, and users can clear all learned ranking in General Settings.
@@ -388,7 +378,7 @@ with the flat selection.
 A suggested entry leaves its kind section below, so no row appears twice. `AppIndex.Results` carries
 `suggestionCount` and, for a typed query, `matchCount`, which
 `LauncherScreen` hands to `LauncherList` for its leading headers. **Show suggestions** in Settings › General › Search turns the section
-off (`launcherShowsSuggestions`, carried by a settings backup). `HotKeyManager.revision` is part of
+off (`launcherShowsSuggestions`). `HotKeyManager.revision` is part of
 `AppIndex`'s results key, because binding a shortcut takes an entry out of the section.
 
 ## System actions

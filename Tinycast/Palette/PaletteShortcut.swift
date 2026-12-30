@@ -8,8 +8,6 @@ enum PaletteShortcut: Equatable {
     case delete
     /// ⌃⇧X.
     case deleteAll
-    /// ⇧⌘T.
-    case copyText
     case editEntry, quickLook
     /// ⇧⌘↵, matched by the Return handler rather than `resolve`.
     case copyCalculation
@@ -38,7 +36,6 @@ enum PaletteShortcut: Equatable {
             if matches("e") { return .editEntry }
             if matches("y") { return .quickLook }
         }
-        if command, shift, matches("t") { return .copyText }
         if control, matches("x") { return shift ? .deleteAll : .delete }
         if command, shift, matches("h") { return .hideFromSearch }
         if control, shift, matches("q") { return option ? .forceQuit : .quit }
@@ -48,7 +45,7 @@ enum PaletteShortcut: Equatable {
 
     var closesMenu: Bool {
         switch self {
-        case .delete, .deleteAll, .copyText, .editEntry, .quickLook, .copyCalculation, .hideFromSearch:
+        case .delete, .deleteAll, .editEntry, .quickLook, .copyCalculation, .hideFromSearch:
             true
         case .commandDelete, .quit, .forceQuit, .restart, .pin, .pinSlot, .zoomIn, .zoomOut, .actualSize:
             false

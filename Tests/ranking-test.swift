@@ -107,17 +107,9 @@ struct RankingTest {
         store.resetAll()
         check("reset all empties the table", store.isEmpty)
 
-        store.replace([
-            "kept": LauncherVisit(anchor: clock + day, openedAt: clock, searchTerms: ["k"]),
-            "stale": LauncherVisit(anchor: clock - day, openedAt: clock - 90 * day, searchTerms: []),
-            "": LauncherVisit(anchor: clock + day, openedAt: clock, searchTerms: [])
-        ])
-        check("an import keeps only live, keyed entries", Array(store.visits.keys) == ["kept"])
-
         await store.flush()
 
-        let visit = LauncherVisit(anchor: clock + day, openedAt: clock, searchTerms: ["term"])
-        store.replace(Dictionary(uniqueKeysWithValues: (0..<20_000).map { ("item-\($0)", visit) }))
+        for index in 0..<2_000 { store.visit(itemKey: "item-\(index)", query: "term") }
         try await Task.sleep(for: .milliseconds(1))
         store.resetAll()
         store.flushForTermination()

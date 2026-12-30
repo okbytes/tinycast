@@ -8,8 +8,6 @@ final class PalettePanel: NSPanel {
     var onBareBackspace: (() -> Bool)?
     /// Command chords the field editor swallows, plus the ones no main menu handles.
     var onCommandShortcut: ((NSEvent) -> Bool)?
-    /// The palette's typing context, handed over each time a field takes focus.
-    var onFieldEditorFocused: ((NSTextInputContext) -> Void)?
     var onDismissMenu: (() -> Void)?
     private var dismissingMouseButton: Int?
     private var selectionBeforeMenu: (text: String, range: NSRange)?
@@ -20,15 +18,8 @@ final class PalettePanel: NSPanel {
         }
     }
 
-    /// Nil until a field takes focus; a non-activating panel can only scope input to this.
-    var fieldEditorContext: NSTextInputContext? { fieldEditor?.inputContext }
-
     /// SwiftUI's text fields all edit through the window's one shared field editor.
     private var fieldEditor: NSTextView? { firstResponder as? NSTextView }
-
-    func selectAllFieldEditorText() {
-        fieldEditor?.selectAll(nil)
-    }
 
     func moveFieldEditorCaretToEnd() {
         fieldEditor?.moveToEndOfDocument(nil)
@@ -43,7 +34,6 @@ final class PalettePanel: NSPanel {
         guard super.makeFirstResponder(responder) else { return false }
         fieldEditor?.insertionPointColor = Self.caretColor
         trackComposition()
-        if let context = fieldEditorContext { onFieldEditorFocused?(context) }
         return true
     }
 

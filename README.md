@@ -27,16 +27,19 @@ source, and staying that way.
 - **Global hotkey** — one shortcut summons the palette from anywhere.
 - **Per-app hotkeys** — bind a key to an app; press it to focus the app, launching it if needed.
 - **Dictionary** — look a word up with the Define Word command, read from the Mac's own dictionaries.
-- **Clipboard history** — text and images, searchable, pasted back into the app you were using.
+- **Clipboard history** — text, images and files, searchable, pasted back into the app you were using.
 - **Calculator** — do math, unit, daily currency and crypto conversions inline, right in the palette.
 - **Command folder** — scripts and link files in a folder become launcher commands, with aliases and
   global hotkeys.
-- **Window management** — Rectangle-style actions: Half and Quarter, which cycle on repeat,
-  Maximize, Center at a width you choose, and edge moves.
+- **Window management** — Rectangle-style actions: Half, which flips sides on repeat, Maximize,
+  Center at a width you choose, and edge moves.
 - **System actions** — lock, sleep, restart, empty trash, toggle appearance, Bluetooth, hidden files,
   and more.
 - **Emoji picker** — a searchable emoji grid, one keystroke away.
-- **Backup and import** — export your setup to a file, and import it on another Mac.
+- **Key overrides** — Caps Lock as Escape on tap, a modifier on hold and H J K L arrows; Right Command and
+  Right Option as Hyper and Meh.
+- **One settings file** — settings, shortcuts and aliases live in `~/.config/tinycast/settings.json`; edit
+  it, or import another Mac's.
 
 ## Install
 
@@ -58,7 +61,7 @@ are in [docs/signing.md](docs/signing.md); a Dev build from the checkout is
 ## Permissions
 
 Tinycast needs **Accessibility** to paste into another app or move its windows. Check
-**Settings → Permissions** to see whether macOS allows all apps or only selected ones. Keyboard
+**Settings → General** to see whether macOS allows all apps or only selected ones. Keyboard
 remapping has separate [driver and Input Monitoring requirements](docs/features/key-remap.md).
 
 ## Using it

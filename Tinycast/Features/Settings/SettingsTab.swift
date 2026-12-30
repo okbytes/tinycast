@@ -1,7 +1,6 @@
 enum SettingsTab: CaseIterable, Identifiable {
     case general, applications, systemActions, commands,
-        clipboard, windowManagement,
-        permissions, backup
+        clipboard, windowManagement
     /// The case, never an index: a selectable `List` flattens section and row IDs together.
     var id: Self { self }
 
@@ -13,8 +12,6 @@ enum SettingsTab: CaseIterable, Identifiable {
         case .commands: return "Commands"
         case .windowManagement: return "Window Management"
         case .clipboard: return "Clipboard"
-        case .permissions: return "Permissions"
-        case .backup: return "Backup"
         }
     }
 
@@ -26,26 +23,23 @@ enum SettingsTab: CaseIterable, Identifiable {
         case .commands: return "terminal.fill"
         case .windowManagement: return "macwindow"
         case .clipboard: return "doc.on.clipboard.fill"
-        case .permissions: return "hand.raised.fill"
-        case .backup: return "arrow.counterclockwise"
         }
     }
 }
 
 /// Untitled groups in display order; not `.Section`, which would shadow SwiftUI's `Section`.
 enum SettingsSection: CaseIterable, Identifiable {
-    case general, launcher, features, advanced
+    case general, launcher, features
     /// See `SettingsTab.id`: distinct types keep the two namespaces from colliding.
     var id: Self { self }
 
     var tabs: [SettingsTab] {
         switch self {
-        case .general: return [.general, .permissions]
+        case .general: return [.general]
         case .launcher:
             return [.applications, .systemActions, .commands]
         case .features:
             return [.clipboard, .windowManagement]
-        case .advanced: return [.backup]
         }
     }
 }

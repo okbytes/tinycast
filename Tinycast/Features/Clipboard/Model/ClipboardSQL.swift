@@ -95,33 +95,6 @@ enum ClipboardSQL {
         CREATE INDEX IF NOT EXISTS items_text_prefix ON items(substr(text, 1, 64)) WHERE kind = 'text'
         """
 
-    static let extractionSchema = """
-        CREATE TABLE IF NOT EXISTS item_text(
-          item_id TEXT NOT NULL UNIQUE, text TEXT NOT NULL
-        );
-        CREATE VIRTUAL TABLE IF NOT EXISTS item_text_fts USING fts5(
-          text, content='item_text', content_rowid='rowid', tokenize='trigram'
-        );
-        CREATE TRIGGER IF NOT EXISTS item_text_ai AFTER INSERT ON item_text BEGIN
-          INSERT INTO item_text_fts(rowid, text) VALUES(new.rowid, new.text);
-        END;
-        CREATE TRIGGER IF NOT EXISTS item_text_ad AFTER DELETE ON item_text BEGIN
-          INSERT INTO item_text_fts(item_text_fts, rowid, text)
-            VALUES('delete', old.rowid, old.text);
-        END;
-        CREATE TRIGGER IF NOT EXISTS items_extract_ad AFTER DELETE ON items BEGIN
-          DELETE FROM item_text WHERE item_id = old.id;
-        END;
-        CREATE TABLE IF NOT EXISTS item_text_failures(
-          item_id TEXT NOT NULL UNIQUE, attempts INTEGER NOT NULL, retry_at REAL NOT NULL
-        );
-        CREATE TRIGGER IF NOT EXISTS items_extract_failure_ad AFTER DELETE ON items BEGIN
-          DELETE FROM item_text_failures WHERE item_id = old.id;
-        END;
-        CREATE INDEX IF NOT EXISTS items_extract_candidates ON items(kind)
-          WHERE kind IN ('image', 'file');
-        """
-
     static func insert(_ item: ClipboardItem, with stmt: OpaquePointer) -> Int32 {
         sqlite3_bind_text(stmt, 1, item.id.uuidString, -1, SQLITE_TRANSIENT)
         sqlite3_bind_text(stmt, 2, item.kind.rawValue, -1, SQLITE_TRANSIENT)

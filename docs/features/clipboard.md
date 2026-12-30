@@ -20,9 +20,6 @@
   plain-text default pastes it as it is, and ⌃⌘↵ on it falls back to ⌘↵ as on every other screen.
 - **Clipboard writes stamp a private `internalType` marker** so the poller skips Tinycast's own writes.
   If the writer and the poller ever disagree, the app re-captures its own pastes in a loop.
-- **Paste Sequentially never promotes, and its walk is frozen at the first press.** `PasteSequence`
-  keeps every entry's id, newest first, and resolves each against the live history, so a promotion
-  cannot repeat or skip an entry and a deleted one is passed over rather than pasted.
 - **`ClipboardStore` is the resident history and its one connection; everything it needs is a file
   beside it.** `Model/` stays free of AppKit, and the store uses `isolated deinit` to close SQLite.
 
@@ -33,7 +30,6 @@
   | `ClipboardSQL.swift` | schema, statements and row mapping |
   | `ClipboardTextSearch.swift` | the full-text half of a search, and the results it last returned |
   | `ClipboardQuery.swift` | `from:`, `type:`, `today` and `yesterday` |
-  | `ClipboardArchive.swift` | whole-table reads and writes on a second connection, for backup |
   | `ClipboardBlob.swift` | hashing, sizing and removing image files |
   | `ClipboardPreferences.swift` | retention, the default action and its chords |
 
@@ -64,15 +60,6 @@
   opaque bytes throughout: nothing renders them.
 - **The byte cap evicts only what holds bytes.** Pins, prose and referenced files are never taken by
   it, since removing one would free nothing it counts.
-- **Recognized text is search metadata and nothing else.** It lives in its own `item_text` table,
-  never on `ClipboardItem` and never in the resident window, so no surface can paste it, copy it,
-  or classify an entry by it. The one exception is Copy Text, which the reader invokes explicitly:
-  it extracts fresh in the helper and puts the text on the pasteboard — the `item_text` table
-  itself is still never copied from. What an entry *is* still comes from the content that was
-  captured.
-- **No recognition ever runs in the app process.** `ClipboardTextWorker` spawns one bundled
-  `ClipboardTextHelper` per item and reaps it, which is the whole reason Vision's and PDFKit's
-  allocations do not accumulate in Tinycast. The helper is handed a path and answers with text.
 
 ## Editing and previewing
 
@@ -167,8 +154,6 @@ plain field each take what they understand; Paste as Plain Text writes the strin
 - **Repeating a copy replaces it whole**, never one flavor at a time. A plain repeat brings nothing to
   replace it with and leaves it alone.
 
-Backups carry the plain text only.
-
 ## Store
 
 `ClipboardStore` is SQLite-backed: rows plus a trigram FTS5 index in `clipboard.sqlite3`, with image
@@ -179,7 +164,7 @@ transaction and one write to `items`, since each write re-renders the list and r
 search.
 
 **A copy already in history leads it again instead of adding a row**, however far back it is. The row
-keeps its id, its pin and its recognized text, and takes the new time and source app; a pinned one
+keeps its id and its pin, and takes the new time and source app; a pinned one
 holds its place in the Pinned section. `items_text_prefix` indexes the first 64 characters, so
 finding a repeat does not scan the table on every copy (26 ms at 200,000 rows without it). Only
 identical text matches. Where an older history already holds twins, the pinned one is preferred and
@@ -193,8 +178,8 @@ before this table existed have no hash, so the first repeat of one is stored aga
 **Unpinned clips may hold 512 MiB on disk**, `defaultMaxStorageBytes`: the image files Tinycast owns,
 plus the bytes in `item_rich`. Past that `prune` evicts the oldest clips that hold any, in the same
 transaction as the retention cut, and removes their files once it commits. Rows without such bytes are
-passed over. **Oldest means `created_at DESC, rowid DESC`, never the rowid alone**: a restore gives
-old clips the newest rowids, and by rowid they would push out newer copies made here. A clip that does
+passed over. **Oldest means `created_at DESC, rowid DESC`, never the rowid alone**: older
+builds could restore old clips under the newest rowids, where they would push out newer copies. A clip that does
 not fit in what is left is evicted without being counted, so it costs no older clip that still fits.
 Unpinning ends a clip's exemption and runs the cap at once. Weighing every clip took 137 ms at 200,000 rows, so `storageBound` keeps a figure the
 true total never exceeds: it starts as everything on disk, grows with each copy, and the clips are
@@ -228,33 +213,10 @@ Image copy publishes the original PNG, a file URL and the private marker togethe
 terminals can accept a path and image editors can use pixels. The path lasts only as long as the
 image in history. Save a separate copy for permanent use.
 
-For large images owned by Tinycast, `ClipboardTextHelper` creates 256 px and 1,080 px PNGs on
+For large images owned by Tinycast, `ImageThumbnailHelper` creates 256 px and 1,080 px PNGs on
 demand under `.thumbnails`. Decoding falls back to the original if a copy fails. One queue orders
 generation and removal. Deleting the original schedules deletion of both copies, and a sweep at
 load removes orphans. Referenced files never get sidecars.
-
-**A backup reads the whole table, not `items`.** `ClipboardArchive.forEachItem(inDatabaseAt:)` is `nonisolated`
-and opens a second connection, because the resident window stops at 1000 rows while the table is
-capped only by age — an export that read `items` would silently drop the rest of someone's history,
-and walking an uncapped table is not main-actor work. That connection is `SQLITE_OPEN_READWRITE`,
-not read-only: a read-only connection to a WAL database still has to create its `-shm` file, and
-fails confusingly when it cannot. It reads in `rowid` order, oldest first, so a streaming
-import rebuilds the same order it exported.
-
-**A restore streams back the same way.** `ClipboardArchive.importItems(inDatabaseAt:adoptingImagesInto:_:)` is the
-one insert path a bulk import takes, `importEntries` included: it hashes the existing rows once into a
-dedupe set rather than scanning the table per candidate, holds one transaction, and moves a staged blob
-into `imagesDir` for a new entry or to repair a missing file. It answers with the rows it committed: an id
-already in the table costs its own row, and any other failure rolls the whole batch back and removes
-the blobs it had moved in. `adoptingImagesInto` is nil where the paths
-handed in are already the ones to keep.
-
-**A file already under a restored image's name is reused only if it is that image**: a regular file,
-not a link, with the same bytes. Even when a history row holds that name, a different file stays intact
-and the incoming image gets a fresh
-`<UUID>.png`. Its row then no longer matches the backup by path, so a repeat of that restore is
-recognized by hash. A clip already in history whose file is gone gets the file back. Adoption first
-waits for the queue that deletes blobs, or a file it reuses could still be removed with its old row.
 
 **The load query is deliberately two indexed branches**, not one `pinned_at IS NOT NULL OR rowid >= ?`.
 It fetches every pinned row plus the newest `memoryWindow` unpinned ones, keyed off the floor rowid
@@ -270,7 +232,7 @@ items than it can show. **Eligibility sits inside that limit.** Pins are matched
 memory, so the statement skips them, and it takes the one `kind` a type filter can match; filtering
 afterwards let 200 newer pins or files hide every older match. Telling a link, colour or email from
 prose is done in Swift and still applies after the limit. `promote` updates the row's timestamp and rowid in one statement
-rather than deleting and re-inserting it, because a delete would take the row's recognized text with
+rather than deleting and re-inserting it, because a delete would take the row's formatting with
 it; an update trigger moves the original-text FTS entry to the new rowid. The UUID and the image blob
 are untouched.
 
@@ -278,98 +240,6 @@ Files under the store's own `imagesDir` are **owned**: pruned and deleted with t
 references — an image imported from another app's cache — are left on disk when the row goes. A
 retention cut can strand hundreds of files, so those deletions run on `ImageDerivative.queue` to keep
 capture-time pruning from hitching.
-
-## Image and PDF text search
-
-**Search text in images and PDFs is off by default.** The per-machine switch is excluded from
-settings backups. A cold disabled launch creates no OCR schema, indexer, search task or Vision request,
-and loads no extracted strings. Existing derived data stays on disk when disabled and is reused on
-reenabling; deletion and retention still remove it with its original item.
-
-When both clipboard history and text search are enabled, `AppCore` creates its
-`ClipboardTextIndexer`. It recognizes locally with Vision's `RecognizeTextRequest`, starting one
-background-priority job after two seconds without input, even while the palette is open. A 250 ms
-pause separates items; continued typing or mouse movement defers the next job. Existing and imported
-history is backfilled, including rows beyond the resident window. Nothing recognizes on the capture
-or search path. When only failed work is left the indexer sleeps until a retry is due — a new capture
-wakes that wait — and an empty queue exits rather than polling.
-
-Turning either switch off cancels the run in flight; the indexer is kept and reschedules itself once
-that run winds down, which is why `applyClipboardTextSearch` can be called again at any time.
-
-Recognition runs in a bundled `ClipboardTextHelper`, one item at a time, and Vision's and PDFKit's
-state leaves with it. The parent accepts at most 32 KB from the helper's output pipe, propagates
-cancellation, and terminates and reaps a helper that runs past 60 seconds. One that ignores
-`SIGTERM` for 600 ms is killed, so a wedged framework call cannot hold the queue. `ClipboardTextWorker`
-does its blocking read and wait on its own `DispatchQueue`, never the cooperative pool. No helper
-exists while text search is off or the queue is empty — a Copy Text trigger is the exception: the
-helper is bundled either way, so an explicit extraction spawns one with the search switch off.
-
-Images include owned clipboard PNGs and referenced image files. Referenced PDFs use PDFKit's embedded
-text page by page, with Vision OCR for pages without text. Mixed text-and-scan documents therefore
-remain searchable; images embedded on a page that already has text are not separately OCR'd. All
-processing stays on this Mac. Extracted text is search metadata, never the value pasted or
-copied — Copy Text below is the deliberate exception, a copy the reader asks for.
-
-The derived `item_text` table and its trigram FTS index persist metadata without adding extracted
-strings to `ClipboardItem` or loading them into the resident history. Original text/path search returns
-immediately. A cancellable off-main SQLite query adds OCR-only matches for All, Images and Files;
-Text, Links, Emails and Colors never consult OCR. Type classification always uses original content.
-There is no spinner or skeleton. Pins lead in pin order, ordinary unpinned matches keep theirs, and
-OCR-only unpinned matches of the active type fill what is left of the same `searchLimit` budget, in
-history recency rather than extraction order — a deliberate choice to let an ordinary match answer
-first. Queries under three characters consult only the resident window and pins.
-
-Each reader takes a 2 MiB SQLite cache budget and closes its connection when it finishes. A new
-query or filter, palette dismissal, disabling, and any history mutation cancel work that is now
-obsolete, and a request identity keeps a late answer from publishing. Publication follows the
-selected item by UUID; pinning and promoting keep the matches already on screen while it refreshes.
-Clearing or reloading rotates the extraction generation, and the insert selects its row rather than
-naming it, so it cannot recreate a deleted entry. Backups stream the original fields and never load
-OCR metadata.
-
-Work is bounded: files up to 32 MB, the first 64 PDF pages, a 4,194,304-pixel bitmap budget with a
-4096-pixel maximum edge, and 32 KB of UTF-8 text per item. An empty, unsupported or oversized input
-is a completed attempt. Failed recognition, a locked or unreadable input and a helper failure go to
-`item_text_failures` instead: up to three attempts 30 seconds apart, which never block another item.
-Success and deletion clear that state. Enabling text search resets failures and earlier empty
-attempts so they can be tried again, keeping recognized text that is not empty — so an empty input
-may be reprocessed on a later launch, but nothing retries forever inside one session. Tall bitmaps
-are recognized in full-width 2048-pixel strips overlapping by 256 pixels, with Vision's relative
-minimum text-height cutoff disabled so it cannot discard small text on a tall screenshot or page.
-Strips never split a line across columns, and each keeps only the lines centred in its half of an
-overlap, so a line is read once and the text keeps its reading order. A referenced file is read once
-when it is indexed; editing it later does not refresh the historical search text. Backups carry the
-original content and references, and a restored entry is recognized again.
-
-## Copy Text from an image
-
-**Copy Text** extracts the text in the selected image entry and puts it on the pasteboard. One
-coordinator entry point, `ClipboardCoordinator.copyImageText(_:)`, sits behind both surfaces: the
-⌘K Actions-menu row and the **⇧⌘T** chord (which requires the expanded list, like the other row
-chords, and closes an open menu). `ClipboardItem.offersTextExtraction` is the one eligibility
-answer — a captured `.image` entry, or a `.file` entry whose kind is an image (a screenshot copied
-in Finder) — and it is never a PDF, which stays a background-indexing capability.
-
-The action closes the palette and shows a "Reading text…" progress pill, then stats the file off
-the main actor, since a stat on an unmounted volume can stall: a vanished referenced file raises the
-HUD every action on that row uses, and a pruned blob says "That image is no longer available." —
-the palette is already down, so a HUD is the only thing that can speak. `ClipboardTextWorker` then
-spawns the bundled helper: no Vision runs in the app process, nothing reads the `item_text` table,
-and nothing depends on the text-search switch, whose helper is bundled either way. The extracted
-text is written with `Paster.copyPlainText`, **unmarked**, so the copy enters history like Copy
-Path does, and the pill is replaced by the outcome — **Copied text**, **No text found** when the
-helper succeeded but recognized nothing, or **Couldn’t read the text** when it failed.
-
-Only one extraction is in flight: a second trigger cancels the first, whose helper is terminated
-and which reports nothing. A result never overwrites a newer copy — when the pasteboard's
-`changeCount` moved while the helper ran, the text is dropped and the pill says **Clipboard
-changed, text not copied**.
-
-The bounds are the indexer's, stated precisely: the helper truncates its output at 32,000 UTF-8
-bytes, so a text-dense scan can copy *partial* text under a success HUD, and an input over 32 MB
-extracts as empty and lands in **No text found**. The source row is not promoted — a copy is not a
-paste.
 
 ## Type filter
 
@@ -425,8 +295,7 @@ stay text, so searching for code still works. Quotes come off only where they sh
 `say "yes"` still looks for the quotes. A query without an operator takes the path it always did.
 
 **Type operators become the filter; the rest becomes a `Narrowing`**, a set of bundle IDs and a date
-range that SQLite and Swift both compare against. It sits inside the search limit, for ordinary and
-recognized text alike, so 200 newer matches from other apps cannot hide the one asked for. An operator
+range that SQLite and Swift both compare against. It sits inside the search limit, so 200 newer matches from other apps cannot hide the one asked for. An operator
 with no words, or fewer than three characters of them, filters the resident window, as the type menu
 does. The memo carries the day it was made on, so `today` empties at midnight.
 
@@ -507,8 +376,7 @@ Pins change five things:
   it. Original text on pinned rows is matched **in memory**
   rather than taken from the FTS result, since the statement's `LIMIT` could otherwise drop one out
   of a busy query's matches — which holds because every pinned row is resident in `items`, however
-  old (`load` fetches them all, and neither the window trim nor pruning drops one). OCR metadata
-  for matching pins is queried separately off-main without the unpinned result limit.
+  old (`load` fetches them all, and neither the window trim nor pruning drops one).
 - **Unpinning re-recencies.** An unpinned row rejoins the history as its _newest_ entry (Raycast does
   the same) rather than dropping back into the date bucket it came from, which would scroll the list
   out from under the selection. It uses the same atomic timestamp and rowid update as `promote`. Its
@@ -594,11 +462,6 @@ of a 359 pt content area, and the overflow pushed the bottom bar out and the pan
 preview kind already shrinks — an image scales to fit, text scrolls — so the player does too, and only
 its maximum is a token.
 
-**A backup carries the path, never the bytes.** `BackupClipboardItem.file` exports `text` and no
-blob, a file already gone at export time is counted missing, and a restore drops a row whose path
-does not exist on this Mac.
-Carrying file bytes would make a backup unbounded and defeat the point of referencing in place.
-
 ## Dragging out
 
 Every row is a drag source, so reaching another app costs one gesture instead of Reveal in Finder and
@@ -643,28 +506,3 @@ drag leaves it up and animates back to the row it came from, so a drag that achi
 so. The session outliving the panel is safe for the reason the player teardown above is delicate:
 `orderOut` leaves the SwiftUI tree mounted, and the pasteboard holds the payload from the moment the
 session begins.
-
-## Paste Sequentially
-
-A command, so it is bound in Settings ▸ Clipboard like any other. Each press pastes the next older
-entry — text, image or file — into `PaletteCoordinator.targetApp` through `Paster.pasteContents` with `.inPlace`.
-⌘V goes to that app's pid, and nothing is activated or promoted. An image or file gone from disk
-writes nothing, so the same press moves on to the next entry.
-
-**A press drains the poller before it writes**, through `prepareForTinycastPasteboardMutation`. A
-copy made inside the 0.5s poll interval would otherwise be overwritten unrecorded, and the walk
-would start one entry too old.
-
-**What keeps a walk going is the pasteboard count its own write left.** Any other count means the
-user copied since, and a pause of `PasteSequence.idleTimeout` (60s) since the last paste does the
-same; either starts the walk over from the newest entry. Past the oldest entry a press shows
-**Nothing left to paste** rather than wrapping. The pasteboard keeps the last entry pasted, as after
-any other Tinycast paste.
-
-A blocked delivery leaves the entry on the clipboard and retries the same position on the next
-press if the clipboard is unchanged. A posted keystroke cannot confirm insertion in the target app.
-
-**A press within `PasteSequence.settleInterval` (0.25s) of the last paste is dropped, not queued.**
-The command writes the pasteboard and waits 50 ms before sending ⌘V. The target reads the
-pasteboard only when it handles that ⌘V. A press inside that gap would swap the pasteboard first:
-one entry pasted twice, another skipped. A queue would replay a held shortcut as a burst.

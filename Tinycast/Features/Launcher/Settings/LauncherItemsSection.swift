@@ -15,48 +15,45 @@ struct LauncherCategorySwitchSection: View {
                     set: { visibility.setKindEnabled($0, for: kind) }
                 )
             ) {
-                SettingsFeatureToggleLabel(
-                    anchor: anchor, title: "Enable \(anchor.title)",
-                    subtitle: "Off hides all of them and stops their shortcuts.")
+                SettingsFeatureToggleLabel(anchor: anchor, title: "Enable \(anchor.title)")
             }
         }
     }
 }
 
-/// One category's Settings list; never filters by visibility, so hidden rows stay listed.
+/// One category's list, with whatever the pane's search and filter leave of it.
 struct LauncherItemsSection: View {
     let kind: AppEntry.Kind
     let anchor: SettingsAnchor
-    let searchPrompt: String
+    let items: LauncherItemsSelection
 
-    @Environment(AppIndex.self) private var appIndex
     @Environment(VisibilityStore.self) private var visibility
-    @State private var query = ""
-
-    private var entries: [AppEntry] {
-        let scoped = appIndex.apps.filter { $0.kind == kind && $0.settingsOwner == nil }
-        guard !query.isEmpty else { return scoped }
-        // Membership only: score order would move the row being edited out from under the caret.
-        let matched = Set(appIndex.matches(query).map(\.id))
-        return scoped.filter { matched.contains($0.id) }
-    }
 
     var body: some View {
-        Section {
-            SettingsFilterField(prompt: searchPrompt, query: $query)
-            LauncherItemsList(
-                entries: entries, query: query, isEnabled: visibility.isKindEnabled(kind))
-        } header: {
-            SettingsSectionHeader(anchor)
+        let entries = items.entries.filter { $0.kind == kind }
+        if !entries.isEmpty || !items.isSearching {
+            Section {
+                if entries.isEmpty {
+                    Text(items.filter == .all ? "Nothing here yet." : "Nothing matches this filter.")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                } else {
+                    LauncherItemsList(
+                        entries: entries, isTable: kind == .application || kind == .folderCommand,
+                        isEnabled: visibility.isKindEnabled(kind))
+                }
+            } header: {
+                SettingsSectionHeader(anchor)
+            }
+            .settingsEnabled(visibility.isKindEnabled(kind))
         }
-        .settingsEnabled(visibility.isKindEnabled(kind))
     }
 }
 
-/// The rows under a filter field, or what to say when there are none; shared by item panes.
-struct LauncherItemsList: View {
+private struct LauncherItemsList: View {
     let entries: [AppEntry]
-    let query: String
+    /// A long list goes in one row holding a table: a `Form` realizes every row it is handed.
+    let isTable: Bool
     let isEnabled: Bool
 
     @Environment(VisibilityStore.self) private var visibility
@@ -65,14 +62,9 @@ struct LauncherItemsList: View {
     @State private var recorderFrame: CGRect?
 
     var body: some View {
-        if entries.isEmpty {
-            Text(query.isEmpty ? "Nothing here yet." : "No matches for “\(query)”.")
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .center)
-        } else if let kind = entries.first?.kind, ![.application, .folderCommand].contains(kind) {
+        if !isTable {
             ForEach(entries) { entry in LauncherItemRow(entry: entry) }
         } else {
-            // One row holding the table: a `Form` realizes every row it is handed.
             LauncherItemsTable(
                 entries: entries, isEnabled: isEnabled,
                 visibility: visibility, aliases: aliases, hotKeys: hotKeys,

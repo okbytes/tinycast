@@ -18,15 +18,12 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
     private(set) weak var previousOwnWindow: NSWindow?
     private weak var previousEditor: NSTextView?
     private var pasteApp: NSRunningApplication?
-    private var popToRootTimer: Timer?
     private var memoryReliefTask: Task<Void, Never>?
     private var focusGuard = PaletteFocusGuard()
     private var scheduledFocusGeneration: Int?
     private var summonSignpost: OSSignpostIntervalState?
-    // Reopen beat the timeout, so select the preserved query.
-    private var queryWasPreserved = false
-    /// Set by a pop to root while hidden and spent by the next show: that screen is already fresh.
-    private(set) var isPoppedToRoot = false
+    /// Set by the reset on hiding and spent by the next show: that screen is already fresh.
+    private(set) var isFresh = false
     /// ⌘⎋: the window server claims it, so no keystroke is left for the responder chain to see.
     private lazy var commandEscapeTap = CommandEscapeTap { [weak self] in
         guard let self, self.panel?.isKeyWindow == true else { return }
@@ -57,7 +54,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
             memoryReliefTask = nil
             endSummonSignpost()
             summonSignpost = Signposts.begin("Palette.summonToKey")
-            isPoppedToRoot = false
+            isFresh = false
             core.palette.focusToken = UUID()
             // Summoned over one of our own windows: there is no external paste or focus target.
             let frontmost = NSWorkspace.shared.frontmostApplication
@@ -80,10 +77,7 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
             positionPanel(panel)
             // Flush first-mount layout off-screen, so the safe-area settle isn't visible.
             panel.contentView?.layoutSubtreeIfNeeded()
-            core.inputSourceSwitcher.beginSession(
-                preferredInputSourceID: core.settings.autoSwitchInputSourceID)
             core.palette.noteVisible(true)
-            core.clipboardStore.setTextSearchActive(true)
             let generation = focusGuard.noteShow(
                 at: ProcessInfo.processInfo.systemUptime, frontmostPID: frontmost?.processIdentifier)
             // Non-activating, so summoning never raises our own aux windows behind it.
@@ -157,15 +151,15 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         panel?.orderOut(nil)
         quickLook.close()
         commandEscapeTap.disable()
-        core.inputSourceSwitcher.endSession()
         core.palette.noteVisible(false)
-        core.clipboardStore.setTextSearchActive(false)
         // Drop the multi-MB preview bitmaps, so idle RAM returns near baseline.
         ImageThumbnail.purgePreviews()
         FilePreviewThumbnail.purgePreviews()
         IconCache.purgeFitted()
         scheduleMemoryRelief()
-        schedulePopToRoot()
+        // Every summon starts at the root search; reset now, while nothing is on screen.
+        core.palette.prepare(mode: .launcher)
+        isFresh = true
         guard restoreFocus else { return }
         // Our own window first: it is still open, and activating another app would bury it.
         if let own = previousOwnWindow, own.isVisible {
@@ -188,44 +182,6 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         guard let state = summonSignpost else { return }
         summonSignpost = nil
         Signposts.end("Palette.summonToKey", state)
-    }
-
-    /// Pop to Root Search: reset now, or after the delay unless a reopen consumes it.
-    private func schedulePopToRoot() {
-        popToRootTimer?.invalidate()
-        let timeout = core.settings.popToRootTimeout
-        guard timeout != .immediately else {
-            popToRoot()
-            return
-        }
-        popToRootTimer = Timer.scheduledTimer(withTimeInterval: timeout.interval, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.popToRootTimer = nil
-                self.popToRoot()
-            }
-        }
-    }
-
-    private func popToRoot() {
-        core.palette.prepare(mode: .launcher)
-        isPoppedToRoot = true
-    }
-
-    /// Skip the Pop to Root Search delay, for a close that means to reset as well as hide.
-    func popToRootNow() {
-        popToRootTimer?.invalidate()
-        popToRootTimer = nil
-        popToRoot()
-    }
-
-    /// True while a hidden palette still holds pre-close state; consuming cancels the reset.
-    func consumePreservedState() -> Bool {
-        guard let timer = popToRootTimer else { return false }
-        timer.invalidate()
-        popToRootTimer = nil
-        queryWasPreserved = true
-        return true
     }
 
     func pasteClipboard(keepingOpen: Bool = false) {
@@ -304,15 +260,8 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
             guard let self, self.focusGuard.showGeneration == generation, self.isVisible else {
                 return
             }
-            // A re-summon leaves first responder where it was, so neither of these gets an event.
+            // A re-summon leaves first responder where it was, so this gets no event.
             panel?.trackComposition()
-            if let context = panel?.fieldEditorContext {
-                core.inputSourceSwitcher.applySession(to: context)
-            }
-            if queryWasPreserved {
-                queryWasPreserved = false
-                panel?.selectAllFieldEditorText()
-            }
         }
     }
 
@@ -324,10 +273,6 @@ final class PaletteWindowController: NSObject, NSWindowDelegate {
         let panel = PalettePanel(rootView: root)
         panel.delegate = self
         panel.paletteState = core.palette
-        // The switch is scoped to the palette's own editing context, never applied globally.
-        panel.onFieldEditorFocused = { [weak self] context in
-            self?.core.inputSourceSwitcher.applySession(to: context)
-        }
         // Backspace takes Escape's back step but never closes: a root screen falls to the launcher.
         panel.onBareBackspace = { [weak self] in
             guard let core = self?.core, core.palette.query.isEmpty else { return false }

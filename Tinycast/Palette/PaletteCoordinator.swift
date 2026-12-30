@@ -39,14 +39,6 @@ final class PaletteCoordinator {
         windowController.isVisible && palette.mode == mode
     }
 
-    func togglePalette() {
-        if isShowing(.launcher) {
-            hidePalette()
-        } else {
-            showPalette(mode: .launcher, restoreAnyMode: true)
-        }
-    }
-
     func togglePalette(mode: PaletteMode) {
         if isShowing(mode) {
             hidePalette()
@@ -69,14 +61,11 @@ final class PaletteCoordinator {
         windowController.prewarm()
     }
 
-    /// Shows the palette, honoring Pop to Root Search. See docs/features/palette.md#state-flow.
-    func showPalette(mode: PaletteMode, restoreAnyMode: Bool = false) {
+    /// See docs/features/palette.md#state-flow.
+    func showPalette(mode: PaletteMode) {
         onBeforeShow?()
-        let preserved = windowController.consumePreservedState()
-        let restoring = preserved && (restoreAnyMode || palette.mode == mode)
-        // Resetting a screen the pop to root already reset would only re-render the whole palette.
-        let alreadyFresh = windowController.isPoppedToRoot && palette.mode == mode
-        if !(restoring || alreadyFresh) {
+        // Resetting a screen hiding already reset would only re-render the whole palette.
+        if !(windowController.isFresh && palette.mode == mode) {
             navigate(to: mode)
         }
         windowController.show()
@@ -95,10 +84,5 @@ final class PaletteCoordinator {
     /// A row dragged out and landed is a finished errand, so the palette leaves as after a paste.
     func dragLanded() {
         hidePalette(restoreFocus: false)
-    }
-
-    /// Reset to the root search now rather than after the Pop to Root Search delay.
-    func popToRootNow() {
-        windowController.popToRootNow()
     }
 }
