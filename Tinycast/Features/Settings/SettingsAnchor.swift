@@ -10,7 +10,6 @@ struct SettingsAnchor: Hashable, Sendable {
 extension SettingsAnchor {
     static let generalLauncher = Self(tab: .general, title: "Launcher")
     static let generalSearch = Self(tab: .general, title: "Search")
-    static let generalKeyOverrides = Self(tab: .general, title: "Key Overrides")
     static let generalPermissions = Self(tab: .general, title: "Permissions")
     static let generalSettingsFile = Self(tab: .general, title: "Settings File")
 

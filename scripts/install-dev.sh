@@ -1,9 +1,9 @@
 #!/bin/bash
 # Pull, build a team-signed Tinycast Dev and swap it into ~/Applications. Usage: ./scripts/install-dev.sh
 #
-# Team-signed because the keyboard helper's XPC check requires a team ID (docs/features/key-remap.md).
-# A fixed install path keeps the Accessibility and Input Monitoring grants across updates, and the
-# running helper exits by itself once its executable is replaced. The build folder ends in .noindex
+# Team-signed because macOS keys the privacy grants to the signing identity (docs/signing.md).
+# A fixed install path keeps the Accessibility and Input Monitoring grants across updates. The build
+# folder ends in .noindex
 # so Spotlight, and every launcher reading it, lists only the installed copy. --no-pull builds the
 # checkout as it is.
 set -euo pipefail

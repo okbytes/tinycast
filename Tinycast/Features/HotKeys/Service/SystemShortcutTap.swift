@@ -51,8 +51,6 @@ final class SystemShortcutTap: HealthCheckable {
     private let trusted: () -> Bool
     private(set) var unavailable = false
     private(set) var targets: [KeyShortcut: Target] = [:]
-    private(set) var emojiFallbackID: UUID?
-    @ObservationIgnored var helperActive: () -> Bool = { false }
 
     init(installer: KeyEventTap.Installer = .hid, trusted: @escaping () -> Bool = AXIsProcessTrusted) {
         self.installer = installer
@@ -63,7 +61,6 @@ final class SystemShortcutTap: HealthCheckable {
 
     func update(_ targets: [KeyShortcut: Target]) {
         guard self.targets != targets else { return }
-        if self.targets[.emojiAndSymbols] != targets[.emojiAndSymbols] { emojiFallbackID = nil }
         self.targets = targets
         matcher.withLock { $0.targets = targets }
         if targets.isEmpty {
@@ -77,29 +74,14 @@ final class SystemShortcutTap: HealthCheckable {
         }
     }
 
-    func receiveEmojiShortcut(_ id: UUID) {
-        guard id == emojiFallbackID, let target = targets[.emojiAndSymbols] else { return }
-        onTrigger?(.emojiAndSymbols, target)
-    }
-
     func healthCheck() {
         guard !targets.isEmpty else { return }
         if let tap, tap.isActive {
-            guard let location = tap.location else { return }
-            if unavailable { unavailable = false }
-            // WindowServer can handle Emoji & Symbols before a session tap sees Space.
-            if location == .cgSessionEventTap {
-                enableEmojiFallback()
-            } else if emojiFallbackID != nil {
-                emojiFallbackID = nil
-            }
+            if tap.location != nil, unavailable { unavailable = false }
             return
         }
         let canInstall = trusted()
-        if tap != nil || !canInstall {
-            if !unavailable { unavailable = true }
-            enableEmojiFallback()
-        }
+        if tap != nil || !canInstall, !unavailable { unavailable = true }
         guard canInstall else { return }
         matcher.withLock {
             $0.swallowed = []
@@ -120,9 +102,5 @@ final class SystemShortcutTap: HealthCheckable {
         }
         self.tap = tap
         tap.start(name: "com.tinycast.system-shortcuts")
-    }
-
-    private func enableEmojiFallback() {
-        if targets[.emojiAndSymbols] != nil, emojiFallbackID == nil { emojiFallbackID = UUID() }
     }
 }

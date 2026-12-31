@@ -36,8 +36,6 @@ source, and staying that way.
 - **System actions** — lock, sleep, restart, empty trash, toggle appearance, Bluetooth, hidden files,
   and more.
 - **Emoji picker** — a searchable emoji grid, one keystroke away.
-- **Key overrides** — Caps Lock as Escape on tap, modifiers on hold and H J K L arrows; Right Command and
-  Right Option as Hyper, Meh or any other chord.
 - **One settings file** — settings, shortcuts and aliases live in `~/.config/tinycast/settings.json`; edit
   it, or import another Mac's.
 
@@ -61,8 +59,7 @@ are in [docs/signing.md](docs/signing.md); a Dev build from the checkout is
 ## Permissions
 
 Tinycast needs **Accessibility** to paste into another app or move its windows. Check
-**Settings → General** to see whether macOS allows all apps or only selected ones. Keyboard
-remapping has separate [driver and Input Monitoring requirements](docs/features/key-remap.md).
+**Settings → General** to see whether macOS allows all apps or only selected ones.
 
 ## Using it
 

@@ -79,25 +79,6 @@ Findings from the initial survey that still shape the plan:
 - Optional restore of the previous clipboard after a paste-back (off by default if built, since
   slow targets can read past a short restore window).
 
-## Key remapping
-
-Shipped in 0.12.0: Hyper and Meh through a root helper driving pqrs's virtual keyboard instead of
-an event tap ([key-remap.md](docs/features/key-remap.md)). Hyper app-switch shortcuts are in daily use
-on two Macs; the old event tap eventually went dead, so long uptime is the test that matters.
-
-- Verified on hardware: Hyper reaching the system as ⌃⌥⇧⌘ (an ✦ binding fired), fn+arrows, the
-  Input Monitoring grant picked up in two seconds, updates keeping the grant. Not yet: Meh, the top
-  row's actions from the built-in map, a Globe tap, the Caps Lock light while seized, a Caps Lock Quick Press against the delay override, sleep and
-  wake, no stuck modifier after `sudo killall TinycastKeyboardHelper` mid-chord, and typing latency
-  measured rather than felt.
-- Done: binding Caps Lock clears a latched Caps Lock state once on enable.
-- Try the helper in `Contents/MacOS` with no embedded Info.plist. The spike, built that way, was
-  credited to the app's Accessibility grant and needed no Input Monitoring entry of its own; the
-  embedded plist exists only to set the signing identifier, which `--identifier` can do instead.
-- The driver protocol is pinned to 7 (driver v8.x); a driver update can break remapping.
-- More than Hyper and Meh: per-key chords, tap-versus-hold roles, external keyboards.
-- `HyperKeyPhysicalKey` now names the Meh key's choice too; rename it to say so.
-
 ## Window management — the hidden Dock
 
 With the Dock auto-hidden, windows in any app (Helium, Chrome, Zed, Claude) sometimes come back with

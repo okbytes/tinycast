@@ -226,8 +226,6 @@ run ascii-layout-test      Tinycast/Platform/ASCIIKeyboardLayout.swift
 run palette-tab-test       Tinycast/Palette/PaletteMode.swift \
                            Tinycast/Palette/PaletteTabAction.swift
 run command-escape-tap-test Tinycast/Palette/CommandEscapeTap.swift Tinycast/Platform/KeyEventTap.swift
-run key-remap-test         Tinycast/Features/KeyRemap/Model/*.swift \
-                           Tinycast/Features/KeyRemap/Helper/HelperMailbox.swift
 run dictionary-test        Tinycast/Features/Dictionary/Model/DictionaryEntry.swift \
                            Tinycast/Features/Dictionary/Model/DictionaryMarkup.swift
 run hotkey-test            Tinycast/Features/HotKeys/Model/KeyModifier.swift \

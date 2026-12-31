@@ -141,19 +141,6 @@ final class HotKeyManager {
         applyAllowance()
     }
 
-    /// Include Shift redefines the chord, and a stored combo has the old one baked in.
-    func retargetHyperBindings(includesShift: Bool) {
-        for action in candidateActions {
-            guard case .combo(let shortcut) = bindings[action] else { continue }
-            let retargeted = shortcut.retargetingHyper(includesShift: includesShift)
-            guard retargeted != shortcut else { continue }
-            let binding = HotKeyBinding.combo(retargeted)
-            // Skip a collision rather than clobber it: the second registration would fail silently.
-            guard conflictOwner(of: binding, excluding: action) == nil else { continue }
-            setBinding(binding, for: action)
-        }
-    }
-
     /// What else holds `binding`, or nil; a sided modifier overlaps its generic double tap.
     func conflictOwner(of binding: HotKeyBinding, excluding action: HotKeyAction) -> String? {
         for candidate in candidateActions where candidate != action {
@@ -192,12 +179,6 @@ final class HotKeyManager {
         }
     }
 
-    /// The action a tap of `key` runs, which an override of that key takes away.
-    func tapAction(on key: ModifierKey) -> String? {
-        modifierTaps.first { $0.key == .modifier(key) || $0.key == .doubleModifier(key) }
-            .map { displayName(of: $0.value) }
-    }
-
     func recordingConflict(_ binding: HotKeyBinding, for action: HotKeyAction) -> ShortcutCaptureSession.Conflict? {
         if let owner = conflictOwner(of: binding, excluding: action) { return .blocked(binding, owner) }
         guard let shortcut = binding.shortcut else { return nil }
@@ -210,9 +191,6 @@ final class HotKeyManager {
         if case .systemOverride(let shortcut) = binding(for: action),
             systemTap.targets[shortcut]?.action == action, systemTap.unavailable
         {
-            if shortcut == .emojiAndSymbols, systemTap.helperActive() {
-                return "Built-in keyboard only. Allow Accessibility to use external keyboards."
-            }
             return "System shortcut unavailable. Check Accessibility in System Settings."
         }
         if let binding = binding(for: action), binding.usesModifierTapMonitor,

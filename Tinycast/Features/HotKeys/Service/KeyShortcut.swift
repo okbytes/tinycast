@@ -47,23 +47,6 @@ struct KeyShortcut: Hashable, Sendable {
         return carbon
     }
 
-    // MARK: - The Hyper chord
-
-    /// ⌃⌥⌘, plus ⇧ for Hyper with Shift — the one place the chord is spelled out.
-    static func hyperChord(includesShift: Bool) -> NSEvent.ModifierFlags {
-        includesShift ? [.control, .option, .shift, .command] : [.control, .option, .command]
-    }
-
-    /// Re-points a chord recorded against the other Hyper set. docs/features/hotkeys.md
-    func retargetingHyper(includesShift: Bool) -> KeyShortcut {
-        let stale = Self.hyperChord(includesShift: !includesShift)
-        guard modifierFlags.isSuperset(of: stale) else { return self }
-        let retargeted =
-            modifierFlags.subtracting(stale).union(Self.hyperChord(includesShift: includesShift))
-        return KeyShortcut(
-            carbonKeyCode: carbonKeyCode, carbonModifiers: Self.carbonModifiers(from: retargeted))
-    }
-
     /// Modifier symbols in fixed 🌐⌃⌥⇧⌘ order.
     static func modifierSymbols(from flags: NSEvent.ModifierFlags) -> [String] {
         var symbols: [String] = []

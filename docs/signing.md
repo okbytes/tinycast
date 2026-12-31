@@ -7,10 +7,9 @@ Tinycast is signed with team `P4RDBS9676`, the paid Apple Developer account, and
 - **Release builds** sign with **Developer ID Application** and are notarized by
   `scripts/release.sh`, so they open on any Mac without a Gatekeeper warning.
 
-A team is not optional. The keyboard helper's XPC check requires both ends to carry the same team
-ID ([key-remap.md](features/key-remap.md)), and macOS keys the Accessibility and Input Monitoring
-grants to the designated requirement, which a team identity keeps stable across rebuilds and
-releases. A build signed some other way loses Hyper and asks for both grants again.
+Sign with a team. macOS keys the Accessibility and Input Monitoring grants to the designated
+requirement, which a team identity keeps stable across rebuilds and releases. A build signed some
+other way asks for both grants again.
 
 ## Setup (once per Mac)
 

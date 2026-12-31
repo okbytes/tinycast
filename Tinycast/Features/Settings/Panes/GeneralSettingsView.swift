@@ -5,7 +5,6 @@ struct GeneralSettingsView: View {
         Form {
             LauncherSection()
             SearchSection()
-            KeyOverridesSection()
             PermissionsSection()
             SettingsFileSection()
         }

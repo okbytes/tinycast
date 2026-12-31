@@ -39,8 +39,6 @@ Carbon's dispatcher enters through an explicit `@MainActor` callback. The press 
 - **The modifier-only detectors stay Foundation-only and pure** for `hotkey-test`, with the clock
   injected as a parameter. `Service/ModifierTapMonitor.swift` is listen-only, installs *only* while a modifier-only
   shortcut is bound, and never prompts for Accessibility.
-- **`KeyShortcut.hyperChord(includesShift:)` is the only spelling of the Hyper chord**, read by the
-  re-point below.
 
 ## Persistence
 
@@ -100,14 +98,12 @@ these chords before macOS handles them. Outside recording only confirmed, enable
 intercepted. The worker tries a head-insert HID tap, then a session tap. Each press dispatches once.
 Repeats and the matching key-up are consumed even when the modifiers lift first.
 
-If the HID tap is unavailable, an active [keyboard helper](key-remap.md) handles ⌃⌘Space on
-the built-in keyboard ahead of the session tap. Other overrides and external keyboards require a tap. The warning
-icon opens Accessibility settings. An override stays on its exact chord when Hyper gains or loses Shift.
+Without a tap the override does nothing, and the warning icon opens Accessibility settings.
 
 ## Modifier-only shortcuts
 
 Every recorder accepts a single or double press of a lone modifier, including Globe/fn. Command,
-Control, Option and Shift remember the Left or Right identity reported by macOS after remapping.
+Control, Option and Shift remember the Left or Right identity reported by macOS.
 Single bindings display a small L/R inside the recorder's glyph cap; double bindings display only
 the two modifier glyphs while retaining their side for matching and conflicts. Ordinary key
 combinations remain side-agnostic. `ModifierKeyDetector` uses injected timestamps and device
@@ -134,56 +130,25 @@ at `HotKeyBinding`.
 `DoubleTapDetector` is the recognizer: Foundation-only, pure, and clock-injected (`now` is a caller-
 supplied monotonic timestamp), so `Tests/hotkey-test.swift` drives it without an event tap. A **tap**
 is a press that starts from no modifiers held, keeps exactly one of the four held with no `fn`
-alongside, sees no key press or mouse click, and is released within `maxHold` (250 ms — the same
-window `KeyRemapEngine` gives a Caps Lock tap). A **double-tap** is a second tap of the same modifier
+alongside, sees no key press or mouse click, and is released within `maxHold` (250 ms). A **double-tap** is a second tap of the same modifier
 starting within `maxGap` (300 ms) of the first one's release.
 
 Only _momentary_ keys may feed `hasOtherModifiers`. Caps Lock must not: `maskAlphaShift` tracks the
 **latch**, not a press, so testing it would disqualify every tap for as long as Caps Lock is on and
-silently kill the feature. Caps Lock is still ineligible as a _binding_ — that is what its override is
-for.
+silently kill the feature. Caps Lock is still ineligible as a _binding_.
 
 It **fires on the second release, not the second press**. The modifier is then already up when the
 action runs, so the palette never opens with a phantom ⌘ held and focus restoration isn't polluted —
 and "double-tap and hold" is a deliberate non-event.
 
 `ModifierTapMonitor` is the one platform file. It is a **listen-only** `CGEventTap` and it installs only
-while a modifier-only shortcut is bound, so users who never use the feature pay nothing. Two
-details are load-bearing:
-
-- An override turns Right Command or Right Option into a chord on the built-in keyboard. Settings warns
-  if that key also has a single- or double-tap shortcut (`HotKeyManager.tapAction(on:)`), which can
-  still work on an external keyboard.
-- The one-second health check tests the listen-only port directly. It recreates an invalid port
-  and tries to re-enable a disabled one. A failed listener surfaces an Input Monitoring warning
-  in the recorder. It never prompts from the background.
+while a modifier-only shortcut is bound, so users who never use the feature pay nothing.
+Its one-second health check tests the listen-only port directly. It recreates an invalid port
+and tries to re-enable a disabled one. A failed listener surfaces an Input Monitoring warning
+in the recorder. It never prompts from the background.
 
 ⇧ is bindable this way even though `KeyShortcut` rejects a bare ⇧ combo: a double-_tap_ is unambiguous
 where a bare ⇧ combo would shadow typing.
-
-## Hyper and Meh
-
-Right Command, Right Option and Caps Lock can each hold any set of modifiers. One that includes ⌃⌥⌘,
-with or without ⇧, is Hyper; the rest, such as Meh's ⌃⌥⇧, have no name in the app. The root keyboard
-helper does it below every event tap ([key-remap.md](key-remap.md)). The chord reaches
-the system as real modifier keys, so Carbon matches existing combo hotkeys from Hyper+key with no extra
-registration, and the recorder captures it like any other chord.
-
-Each is a `Set<KeyModifier>` in `AppSettings`, stored as `HotKeySpelling` spells it
-(`ctrl+option+cmd`), and empty leaves the key alone. A shortcut always shows and spells its own
-modifiers, whichever key they came from.
-
-### Changing Hyper re-points what is already recorded
-
-A `KeyShortcut` stores the modifiers it was recorded with, so a shortcut recorded while a key held ⌃⌥⌘
-stops firing from that key once it holds ⌃⌥⇧⌘. So turning ⇧ on or off for a ⌃⌥⌘ key re-points ordinary
-combos — `HotKeyManager.retargetHyperBindings`, driven by the same `AppCore.track` observation the
-feature switches use, swapping the stale chord for the current one through `setBinding` so persistence
-and re-registration stay on one path. `AppSettings.hyperIncludesShift` answers for the first of Right
-Command, Right Option and Caps Lock to hold ⌃⌥⌘. A re-point that would land on a chord another action
-already holds is skipped rather than clobbering it. `retargetingHyper` is idempotent, which is what makes
-an import that sets the same Hyper a no-op rather than a corruption. Nothing is re-pointed while no key
-holds Hyper.
 
 ## Recorder
 

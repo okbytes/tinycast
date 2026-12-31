@@ -100,7 +100,6 @@ If a change touches anything in the right column, the harness on the left is man
 | `palette-selection-test` | `Features/PaletteRowIndex.swift` |
 | `palette-placement-test` | `DesignSystem/Theme.swift`, `Palette/PalettePlacement.swift` |
 | `palette-menu-click-test` | `Palette/PalettePanel.swift` — complete click-away presses and subsequent control activation |
-| `key-remap-test` | all of `KeyRemap/Model/` — the driver's wire bytes, report packing, the top-row map and the engine: chords, Caps Lock's tap, hold and arrows |
 | `hotkey-test` | `HotKeys/Model/KeyModifier.swift`, `DoubleTapDetector.swift`, `ModifierKey.swift`, `ModifierKeyDetector.swift`, `HotKeyBinding.swift`, `HotKeySpelling.swift`, `HotKeyAction.swift`, `Service/KeyShortcut.swift`, and the command→action mapping in `Launcher/Model/CommandID.swift` |
 | `dictionary-test` | `Dictionary/Model/DictionaryEntry.swift`, `DictionaryMarkup.swift` — a real XHTML record and the plain-text fallback, read into page blocks |
 | `callout-test` | `DesignSystem/Theme.swift`, `HotKeys/UI/CalloutPlacement.swift` |
@@ -266,7 +265,6 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
    Space. Tinycast's emoji search should open once. Check that Character Viewer stays closed,
    the field stays unchanged and plain Space still works after dismissal.
 4. Clear the binding and repeat in all four apps. Each should match its original behavior.
-   With the tap unavailable and remapping already active, repeat on the built-in keyboard.
 
 ### Upstream integration checks
 
@@ -276,7 +274,6 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
 - With a test app, try a paste with access limited to another app. Check the copy remains available.
 - Check that disabling a feature frees its shortcut and hiding a row preserves it. Test a reserved
   shortcut in the recorder. With a marked IME candidate, try arrows, Tab and Escape.
-- Check every key override after sleep and wake, and verify external typing is unaffected.
 - On an auto-hidden Dock reservation, save the Dock log with a timestamp. Compare requested and
   observed frames, including any Accessibility errors. Check that a mouse drag cancels repair.
 - Use disposable copies for uninstall checks. An unresolved save sheet should leave all files in
@@ -372,10 +369,6 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
 - Recording captures a shortcut, and the old binding does not fire while recording
 - A conflicting binding is rejected and names its current owner
 - A double-tap binding fires
-- **Key overrides, on the built-in keyboard.** Right Command + a letter fires a shortcut recorded with it. Caps Lock:
-  a tap is Escape; held, H J K L move the caret and repeat, ⇧ selects and ⌥ moves by words; with
-  Control, ⌃C typed fast in Terminal interrupts and never types a c; the light never comes on. All of
-  it again with a password field focused, which is where an event tap would go blind
 - Every binding survives quit and relaunch
 - `Enable Commands` off leaves every pane-owned command listed, searchable and firing —
   Clipboard and Emoji
@@ -409,7 +402,7 @@ caches, TCC grants and login item, so this cannot disturb an installed copy.
   without a dialog once it is off
 - A system action's feedback is the message pill
 - Holding a bound hotkey does **not** stack dialogs
-- Lock Screen locks from a global hotkey with the palette closed, including a Hyper-key binding
+- Lock Screen locks from a global hotkey with the palette closed, including a ⌃⌥⇧⌘ binding
 - Window commands move the window you were last in; Half starts on the left and flips sides
   on repeat
 - A Half lands flush with the top of the usable frame, on a secondary display too

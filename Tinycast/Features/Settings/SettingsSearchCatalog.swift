@@ -38,7 +38,7 @@ struct SettingsSearchEntry: Identifiable, Hashable, Sendable {
 
     var id: String { "\(tab.title)/\(anchor?.title ?? "")/\(title)" }
 
-    /// The result row's second line — "General", or "General › Key Overrides".
+    /// The result row's second line — "General", or "General › Permissions".
     var breadcrumb: String {
         guard let anchor, anchor.title != tab.title else { return tab.title }
         return "\(tab.title) › \(anchor.title)"
@@ -128,15 +128,6 @@ enum SettingsSearchCatalog {
         .init(
             .generalSearch, "Learned ranking",
             keywords: ["clear", "reset", "history", "order", "privacy"]),
-        .init(
-            .generalKeyOverrides, "Caps Lock",
-            keywords: ["remap", "capslock", "escape", "control", "vim", "arrows", "hjkl", "karabiner"]),
-        .init(
-            .generalKeyOverrides, "Right Command",
-            keywords: ["remap", "hyper key", "meh key", "modifier", "chord"]),
-        .init(
-            .generalKeyOverrides, "Right Option",
-            keywords: ["remap", "hyper key", "meh key", "modifier", "chord"]),
         .init(
             group: .generalPermissions, "Permissions",
             keywords: ["privacy", "tcc", "access", "grant"]),

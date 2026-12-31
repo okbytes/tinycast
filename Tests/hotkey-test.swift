@@ -58,7 +58,6 @@ struct DoubleTapDetectorTests {
         commandActions()
         layoutCharacters()
         hyperChord()
-        hyperRetargeting()
         hyperModifierIsolation()
         recorderKeycaps()
         spelling()
@@ -366,13 +365,6 @@ struct DoubleTapDetectorTests {
 
     static func hyperChord() {
         expect(
-            KeyShortcut.hyperChord(includesShift: false) == [.control, .option, .command],
-            "Hyper without Include Shift is exactly ⌃⌥⌘")
-        expect(
-            KeyShortcut.hyperChord(includesShift: true) == [.control, .option, .shift, .command],
-            "Include Shift adds ⇧ and nothing else")
-
-        expect(
             KeyShortcut.modifierSymbols(from: [.command, .shift, .option, .control, .capsLock])
                 == ["⌃", "⌥", "⇧", "⌘"],
             "every modifier shows as itself, in ⌃⌥⇧⌘ order, without stray flags")
@@ -380,49 +372,9 @@ struct DoubleTapDetectorTests {
         expect(
             KeyShortcut(
                 keyCode: kVK_ANSI_G,
-                modifierFlags: KeyShortcut.hyperChord(
-                    includesShift: true))?.carbonModifiers
+                modifierFlags: [.control, .option, .shift, .command])?.carbonModifiers
                 == combo([.control, .option, .shift, .command]).carbonModifiers,
             "recording while Hyper is held captures exactly the chord")
-    }
-
-    static func hyperRetargeting() {
-        let narrow = combo([.control, .option, .command])
-        let wide = combo([.control, .option, .shift, .command])
-
-        expect(narrow.retargetingHyper(includesShift: true) == wide, "⌃⌥⌘G follows ⇧ going on")
-        expect(wide.retargetingHyper(includesShift: false) == narrow, "⌃⌥⇧⌘G follows ⇧ going off")
-        expect(
-            narrow.retargetingHyper(includesShift: true).retargetingHyper(includesShift: false)
-                == narrow,
-            "the chord round-trips across a flip and back")
-        for includesShift in [false, true] {
-            let target = includesShift ? wide : narrow
-            expect(
-                target.retargetingHyper(includesShift: includesShift) == target,
-                "retargeting is idempotent, so an import can't corrupt a matching chord")
-        }
-
-        expect(
-            narrow.retargetingHyper(includesShift: true).carbonKeyCode == kVK_ANSI_G,
-            "only the modifiers move; the key is preserved")
-        expect(
-            combo([.control, .option, .command, .capsLock]).retargetingHyper(includesShift: true)
-                == wide,
-            "the masking initializer keeps a stray flag out of the retargeted chord")
-
-        // Anything that isn't the other chord is left exactly as recorded.
-        for flags in [[.command, .shift], [.option], [.control, .option], []]
-            as [NSEvent
-            .ModifierFlags]
-        {
-            let shortcut = combo(flags)
-            for includesShift in [false, true] {
-                expect(
-                    shortcut.retargetingHyper(includesShift: includesShift) == shortcut,
-                    "\(KeyShortcut.modifierSymbols(from: flags).joined()) is not a Hyper chord")
-            }
-        }
     }
 
     static func recorderKeycaps() {
@@ -449,7 +401,8 @@ struct DoubleTapDetectorTests {
 
     static func hyperModifierIsolation() {
         for includesShift in [false, true] {
-            let chord = KeyShortcut.hyperChord(includesShift: includesShift)
+            let chord: NSEvent.ModifierFlags =
+                includesShift ? [.control, .option, .shift, .command] : [.control, .option, .command]
             // Hyper adds left device bits; a remapped right key may retain its own bit too.
             let leftBits: UInt64 = includesShift ? 0x2B : 0x29
             let residues: [(ModifierKey, UInt64)] = [(.rightOption, 0x40), (.rightCommand, 0x10)]

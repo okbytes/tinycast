@@ -14,8 +14,8 @@ The local loop: set up, build, run, regenerate. Verifying a change is [testing.m
 ## First-time setup
 
 Sign in to Xcode with the team's Apple ID (**Settings → Accounts**) so the Apple Development
-certificate is in the keychain; every build signs with it, which is what keeps key overrides working and
-the Accessibility grant from resetting on each rebuild. [signing.md](signing.md) has the rest,
+certificate is in the keychain; every build signs with it, which is what keeps the
+Accessibility grant from resetting on each rebuild. [signing.md](signing.md) has the rest,
 including the one-time release setup.
 
 That is the whole required setup. Editor configuration is personal and the repo does not prescribe it;
@@ -45,11 +45,6 @@ The app target builds and embeds `ImageThumbnailHelper` under `Contents/Helpers`
 Build the app scheme to include it; without it large images fall back to a full decode. The helper's
 executable name stays fixed even when release builds override the app's product name for a channel.
 
-`TinycastKeyboardHelper` is embedded the same way, and a build step writes its LaunchDaemon plist to
-`Contents/Library/LaunchDaemons/`. Running it needs pqrs's driver package installed and a build signed
-by the team: both sides of its XPC connection require the same team ID. See
-[key-remap.md](features/key-remap.md#setup).
-
 ### A team-signed Dev build
 
 ```sh
@@ -59,8 +54,7 @@ by the team: both sides of its XPC connection require the same team ID. See
 
 It signs Tinycast Dev with the **Apple Development** certificate `project.yml` names, and pulls only
 when the branch has an upstream and the tree is clean. The install path is fixed on purpose: the
-Accessibility and Input Monitoring grants are keyed to it, so they survive every update, and the
-running keyboard helper exits by itself once its executable is replaced. The everyday app on each
+Accessibility and Input Monitoring grants are keyed to it, so they survive every update. The everyday app on each
 Mac is the released build instead: `./scripts/install.sh` ([signing.md](signing.md#releasing)).
 
 ### The dev channel
@@ -84,8 +78,6 @@ Consequences worth knowing:
   and onboarding unseen. Grant and bind once; it persists across rebuilds, because the fixed build path
   and the team identity keep the TCC grant alive.
 - Don't bind the same global hotkey in both — whichever registered first wins.
-- Each channel registers its own keyboard helper, but both seize the same built-in keyboard: turn
-  key overrides on in one build at a time.
 
 ## Editor
 

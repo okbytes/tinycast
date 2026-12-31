@@ -24,7 +24,7 @@ Independently of the folder tree, every mature subsystem has converged on the sa
 │ Uninstall{Target,SearchRoot,Rules,Protection,Plan} ·                       │
 │ LinkDestination · FolderCommand ·                                          │
 │ DoubleTap{Modifier,Detector} · ClipboardStore ·                            │
-│ AppSettingsKey · KeyRemapEngine · TopRowMap ·                              │
+│ AppSettingsKey ·                                                           │
 │ SettingsFile{JSON,Key,Value,Format,Binding,Coverage,Issue} ·               │
 │ HotKeySpelling · LauncherFileFormat ·                                      │
 └──────────────────────────────────┬─────────────────────────────────────────┘
@@ -34,7 +34,7 @@ Independently of the folder tree, every mature subsystem has converged on the sa
 │ AppIndex · AXWindowAccess · AXScreens ·                                    │
 │ IconCache · WindowMover · UninstallScanner · UninstallRunner ·             │
 │ SystemActionRunner · CurrencyRateStore · Paster ·                          │
-│ HotKeyCenter · KeyRemapManager · ModifierTapMonitor · RunningAppsMonitor · │
+│ HotKeyCenter · ModifierTapMonitor · RunningAppsMonitor ·                   │
 │ CameraSession ·                                                            │
 │ CommandFolderScanner · CommandFolderMonitor ·                              │
 │ FolderCommandRunner · SettingsFileRepository · SettingsFileMonitor ·       │
@@ -42,7 +42,7 @@ Independently of the folder tree, every mature subsystem has converged on the sa
 └──────────────────────────────────┬─────────────────────────────────────────┘
                                    │ published through
 ┌─ OBSERVABLE STATE ───────────────▼─────────────────────────────────────────┐
-│ 27 @MainActor @Observable stores, sessions, indices and State types        │
+│ 28 @MainActor @Observable stores, sessions, indices and State types        │
 └──────────────────────────────────┬─────────────────────────────────────────┘
                                    │ rendered by
 ┌─ VIEW ───────────────────────────▼─────────────────────────────────────────┐
@@ -82,7 +82,7 @@ the shared primitives and system shims every feature draws on. Neither may depen
 app: the stores (`AppIndex`, `ClipboardStore`,
 `VisibilityStore`, `AliasStore`, `LauncherRankingStore`, `CalculatorHistoryStore`,
 `CurrencyRateStore`, `FrequentEmojiStore`), the managers, monitors and clocks
-(`ClipboardManager`, `SettingsFileRepository`, `HotKeyManager`, `KeyRemapManager`, `RunningAppsMonitor`), the shared state
+(`ClipboardManager`, `SettingsFileRepository`, `HotKeyManager`, `RunningAppsMonitor`), the shared state
 (`AppSettings`, `PaletteState`, `UninstallSession`), the eleven feature coordinators, and the
 window controllers.
 
@@ -103,11 +103,6 @@ New long-lived state belongs on `AppCore`, wired in `start()`. Do not create a c
 Thumbnails of large images are made outside the process, by a bundled `ImageThumbnailHelper` run once
 per image from `Contents/Helpers`, so a full-size decode never lands in the resident app. It is handed
 an input path and an output path, and has no database, clipboard or settings access.
-
-Key remapping runs in a second bundled helper, `TinycastKeyboardHelper`, which is a root LaunchDaemon
-rather than a child process: seizing the built-in keyboard and driving pqrs's virtual one both need
-root. `KeyRemapManager` on `AppCore` registers it with `SMAppService` and configures it over XPC; the
-helper holds the keyboard only while that session is open. See [key-remap.md](features/key-remap.md).
 
 ## Entry points and windows
 
@@ -215,7 +210,7 @@ Tinycast/
   Features/
     PaletteRowIndex.swift   the flat selection index — palette-owned, so it sits at the top
     Launcher/ Calculator/ Camera/ Emoji/ Dictionary/ CommandFolder/
-    Uninstall/ SystemActions/ HotKeys/ KeyRemap/
+    Uninstall/ SystemActions/ HotKeys/
     WindowManagement/ Onboarding/ Settings/
     Clipboard/
         Model/      pure — the harness inputs

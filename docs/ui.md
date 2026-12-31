@@ -470,7 +470,7 @@ system-drawn and a pane reads exactly as macOS System Settings does.
   ⌘F focuses the field, Escape clears it.
 - **`SettingsSearchCatalog` is hand-written, and that is the only option.** A `Form` cannot be asked
   what rows it holds, so a new row is searchable only once it is listed there — with its anchor, its
-  title and the keywords the title doesn't contain ("hyper" for Right Command).
+  title and the keywords the title doesn't contain ("startup" for Launch at login).
   Matching reuses `FuzzyMatch` (`Launcher/Model/FuzzyMatch.swift`), multi-term:
   every term must hit the title, the breadcrumb or a keyword, a title hit outranks the rest, and a
   pane outranks its own rows so a bare "clipboard" lands on the pane. `Tests/settings-history-test.swift`
@@ -552,7 +552,7 @@ system-drawn and a pane reads exactly as macOS System Settings does.
 
 `ShortcutRecorder` is a **120pt** field showing only the binding. A single modifier binding puts a small
 L/R beside its glyph inside the same cap; double presses show only the two glyphs. The side follows
-the modifier identity macOS reports after remapping. Ordinary combos have no side label. Recording is
+the modifier identity macOS reports. Ordinary combos have no side label. Recording is
 narrated by `ShortcutRecorderPopover`, a small **132 × 82** callout above it: caps, one label line, an
 `esc` cap in the top-left corner. Its fixed frame shows the prompt (`⌥ A` at half opacity, "Type a
 shortcut"), live held keys with their reported side, a pending second modifier tap, or a conflict

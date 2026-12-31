@@ -1,6 +1,6 @@
 import Foundation
 
-/// The four modifiers a double-tap may bind and an overridden key may hold.
+/// The four modifiers a double-tap may bind.
 enum KeyModifier: String, CaseIterable, Codable, Sendable {
     case control
     case option

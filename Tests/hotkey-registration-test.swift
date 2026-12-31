@@ -168,9 +168,6 @@ struct HotKeyRegistrationTests {
         switches.enabled = true
         await wait { keyboard.registrations.count == 1 && keyboard.listening }
         manager.setBinding(nil, for: action)
-        manager.setBinding(.modifier(.leftControl), for: other)
-        precondition(manager.tapAction(on: .leftControl) != nil)
-        precondition(manager.tapAction(on: .rightControl) == nil)
         manager.setBinding(nil, for: other)
         precondition(keyboard.registrations.isEmpty && !keyboard.listening)
         await testOverride(defaults, keyboard)
@@ -201,7 +198,7 @@ struct HotKeyRegistrationTests {
         precondition(manager.conflictOwner(of: .combo(.emojiAndSymbols), excluding: .togglePalette) != nil)
         await wait {
             tap.healthCheck()
-            return tap.emojiFallbackID != nil && !tap.unavailable
+            return !tap.unavailable
         }
         precondition(!source.send(.keyDown, [.maskCommand, .maskControl, .maskShift]))
         precondition(!source.send(.keyDown, [.maskCommand, .maskControl, .maskSecondaryFn]))
@@ -221,12 +218,7 @@ struct HotKeyRegistrationTests {
         restored.start()
         precondition(restored.binding(for: emoji) == .systemOverride(.emojiAndSymbols))
         precondition(restored.registrationFailure(for: emoji) != nil && keyboard.registrations.isEmpty)
-        let id = fallback.emojiFallbackID!
-        fallback.receiveEmojiShortcut(id)
-        precondition(commands == [.searchEmoji, .searchEmoji])
         restored.setBinding(nil, for: emoji)
-        fallback.receiveEmojiShortcut(id)
-        precondition(fallback.emojiFallbackID == nil && commands.count == 2)
         let alternate = KeyShortcut(carbonKeyCode: kVK_ANSI_A, carbonModifiers: controlKey | cmdKey)
         keyboard.symbolic.insert(alternate)
         manager.recordingAction = .togglePalette
@@ -238,7 +230,7 @@ struct HotKeyRegistrationTests {
         precondition(source.send(.keyDown))
         manager.setBinding(nil, for: emoji)
         await wait { !source.ready }
-        precondition(commands.count == 2 && tap.targets.isEmpty && defaults.string(forKey: emoji.defaultsKey) == nil)
+        precondition(commands.count == 1 && tap.targets.isEmpty && defaults.string(forKey: emoji.defaultsKey) == nil)
     }
 
     static func wait(_ condition: () -> Bool) async {

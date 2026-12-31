@@ -30,7 +30,6 @@ open with an `## Invariants` section; read it before changing anything in that a
 [dictionary](features/dictionary.md) ·
 [command folder](features/command-folder.md) ·
 [hotkeys](features/hotkeys.md) ·
-[key overrides](features/key-remap.md) ·
 [window management](features/window-management.md) ·
 [uninstall](features/uninstall.md) ·
 [settings file](features/settings-file.md)

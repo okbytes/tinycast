@@ -87,11 +87,6 @@ because the app rewrites the file.
     "launcherShortcut": "cmd+space",
     "showInMenuBar": true
   },
-  "keyOverrides": {
-    "capsLock": "ctrl",
-    "rightCommand": "ctrl+option+shift+cmd",
-    "rightOption": "ctrl+option+shift"
-  },
   "clipboard": {
     "enabled": true,
     "retentionDays": 90,
@@ -109,7 +104,6 @@ Where a number has a special case, the case is a word:
 | Key | Values |
 | --- | --- |
 | `clipboard.retentionDays` | 1, 7, 30, 90, 180, 365, `"forever"` |
-| `keyOverrides.capsLock`, `rightCommand`, `rightOption` | modifiers spelled as a chord's, or `null` for none |
 | `windowManagement.centerWidthPercent` | 20 to 100 |
 
 ## Shortcut chords

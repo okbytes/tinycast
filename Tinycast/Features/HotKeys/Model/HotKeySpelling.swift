@@ -51,19 +51,6 @@ struct HotKeySpelling: Sendable {
         return shortcut(from: spelled).map(HotKeyBinding.combo)
     }
 
-    // MARK: - Modifiers alone
-
-    /// What an overridden key holds: `ctrl+option+cmd`, or empty for nothing.
-    static func text(for modifiers: Set<KeyModifier>) -> String {
-        KeyModifier.allCases.filter(modifiers.contains).map(name(of:)).joined(separator: "+")
-    }
-
-    static func modifiers(from text: String) -> Set<KeyModifier>? {
-        let names = text.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
-        let modifiers = names.compactMap(keyModifier(named:))
-        return modifiers.count == names.count ? Set(modifiers) : nil
-    }
-
     // MARK: - Combos
 
     private func text(for shortcut: KeyShortcut) -> String {

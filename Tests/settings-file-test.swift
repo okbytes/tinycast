@@ -46,7 +46,7 @@ struct SettingsFileTest {
         check(
             "sections follow the Settings sidebar",
             SettingsFileKey.sections == [
-                "general", "search", "keyOverrides", "applications", "systemActions", "commands",
+                "general", "search", "applications", "systemActions", "commands",
                 "windowManagement", "clipboard", "emoji"
             ])
 

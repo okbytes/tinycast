@@ -42,29 +42,6 @@ final class AppSettings {
         didSet { defaults.set(showInMenuBar, forKey: Key.showInMenuBar.rawValue) }
     }
 
-    /// The modifiers each overridden key holds; empty leaves the key as macOS has it.
-    var capsLockOverride: Set<KeyModifier> {
-        didSet { store(capsLockOverride, for: .capsLockOverride) }
-    }
-
-    var rightCommandOverride: Set<KeyModifier> {
-        didSet { store(rightCommandOverride, for: .rightCommandOverride) }
-    }
-
-    var rightOptionOverride: Set<KeyModifier> {
-        didSet { store(rightOptionOverride, for: .rightOptionOverride) }
-    }
-
-    private func store(_ override: Set<KeyModifier>, for key: Key) {
-        defaults.set(HotKeySpelling.text(for: override), forKey: key.rawValue)
-    }
-
-    /// Whether the first key to hold ⌃⌥⌘, which is Hyper, holds ⇧ too; nil while none does.
-    var hyperIncludesShift: Bool? {
-        [rightCommandOverride, rightOptionOverride, capsLockOverride]
-            .first { $0.isSuperset(of: [.control, .option, .command]) }?.contains(.shift)
-    }
-
     /// Off means fully off: no launcher entries, and a still-registered shortcut moves nothing.
     var windowManagementEnabled: Bool {
         didSet {
@@ -111,15 +88,6 @@ final class AppSettings {
         showInMenuBar =
             defaults.object(forKey: Key.showInMenuBar.rawValue) == nil
             || defaults.bool(forKey: Key.showInMenuBar.rawValue)
-        capsLockOverride =
-            defaults.string(forKey: Key.capsLockOverride.rawValue)
-            .flatMap(HotKeySpelling.modifiers(from:)) ?? []
-        rightCommandOverride =
-            defaults.string(forKey: Key.rightCommandOverride.rawValue)
-            .flatMap(HotKeySpelling.modifiers(from:)) ?? []
-        rightOptionOverride =
-            defaults.string(forKey: Key.rightOptionOverride.rawValue)
-            .flatMap(HotKeySpelling.modifiers(from:)) ?? []
         // Unset seeds the defaults; a stored empty array is a deliberately cleared list.
         searchScopes =
             defaults.stringArray(forKey: Key.searchScopes.rawValue) ?? SearchScopes.defaults

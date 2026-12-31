@@ -11,7 +11,6 @@ final class AppCore {
     let clipboardStore = ClipboardStore()
     let clipboardManager: ClipboardManager
     let hotKeys = HotKeyManager()
-    let keyRemap = KeyRemapManager()
     /// Feeds Dock recovery and its log alike, so neither depends on the other running.
     @ObservationIgnored private let dockSampler: AXScreens.Sampler
     let windowMover: WindowMover
@@ -142,7 +141,6 @@ final class AppCore {
             Task { await appIndex.refresh() }
             Task { await emojiIndex.load(languages: Locale.preferredLanguages) }
 
-            keyRemap.healthTicker = healthTicker
             hotKeys.modifierTapMonitor.healthTicker = healthTicker
             hotKeys.systemTap.healthTicker = healthTicker
 
@@ -191,7 +189,6 @@ final class AppCore {
                 self?.systemActionCoordinator.presentSystemActionFailure(id: id, failure: failure)
             }
             hotKeys.start()
-            keyRemap.start(settings: settings, systemTap: hotKeys.systemTap)
             dockReservationMonitor.start(observing: dockSampler)
             dockSampler.start()
 
@@ -227,7 +224,6 @@ final class AppCore {
     func prepareForTermination() {
         settingsFile?.flush()
         launcherRanking.flushForTermination()
-        keyRemap.prepareForTermination()
     }
 
     // MARK: - Feature switches
@@ -238,8 +234,6 @@ final class AppCore {
         track({ _ = $0.commandFolder }, reproject: { $0.folderCommandCoordinator.applyFolder() })
         track(
             { _ = $0.clipboardEnabled }, reproject: { $0.clipboardCoordinator.applyEnabled() })
-        // Not a feature switch, but the same re-projection: a combo has the chord's ⇧ bit baked in.
-        track({ _ = $0.hyperIncludesShift }, reproject: { $0.applyHyperChord() })
         // Settings panes did these on change; settings.json can change them with no pane open.
         track(
             { _ = $0.clipboardRetention },
@@ -268,12 +262,6 @@ final class AppCore {
                 reproject(self)
             }
         }
-    }
-
-    /// Without a Hyper key the chord means nothing, so a literal ⌃⌥⌘ combo is left as recorded.
-    private func applyHyperChord() {
-        guard let includesShift = settings.hyperIncludesShift else { return }
-        hotKeys.retargetHyperBindings(includesShift: includesShift)
     }
 
     private func applyWindowManagementEnabled() {
