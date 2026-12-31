@@ -94,16 +94,23 @@ launch_installed() {
 }
 
 main() {
-    local app plist version
+    local app plist version tag
     command -v gh >/dev/null || fail "Install the GitHub CLI (brew install gh), then run: gh auth login"
     mkdir -p "$APPLICATIONS_DIR"
     [ -w "$APPLICATIONS_DIR" ] ||
         fail "Can't write to $APPLICATIONS_DIR. Use install-user.sh to install into ~/Applications."
+    tag="${1:-$(gh release view --repo "$REPO" --json tagName -q .tagName)}"
+    if [ "$(plutil -extract CFBundleShortVersionString raw "$DEST/Contents/Info.plist" 2>/dev/null)" = "${tag#v}" ] &&
+        codesign --verify --deep --strict "$DEST" 2>/dev/null; then
+        echo "✓ Tinycast ${tag#v} is already installed"
+        return
+    fi
+
     WORK="$(mktemp -d)"
     trap 'rm -rf "$WORK"' EXIT
 
-    echo "▸ Downloading ${1:-the latest release}…"
-    gh release download ${1:+"$1"} --repo "$REPO" --pattern 'Tinycast-*.zip' --dir "$WORK"
+    echo "▸ Downloading Tinycast ${tag}…"
+    gh release download "$tag" --repo "$REPO" --pattern 'Tinycast-*.zip' --dir "$WORK"
     ditto -x -k "$WORK"/Tinycast-*.zip "$WORK"
     app="$WORK/Tinycast.app"
     spctl --assess --type execute "$app" || fail "The download is not a notarized build."
@@ -114,14 +121,10 @@ main() {
     fi
     version=$(plutil -extract CFBundleShortVersionString raw "$plist")
 
-    if [ -x "$DEST/Contents/MacOS/Tinycast" ] && diff -qr "$app" "$DEST" >/dev/null; then
-        echo "▸ Tinycast $version is already installed."
-    else
-        quit_installed
-        echo "▸ Installing $DEST"
-        rm -rf "$DEST"
-        ditto "$app" "$DEST"
-    fi
+    quit_installed
+    echo "▸ Installing $DEST"
+    rm -rf "$DEST"
+    ditto "$app" "$DEST"
     launch_installed "$version"
 }
 

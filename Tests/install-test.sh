@@ -69,11 +69,12 @@ cat > bin/gh <<'SH'
 #!/bin/bash
 set -eu
 if [ "$1" = api ]; then cat install.sh; exit; fi
+if [ "$1 $2" = "release view" ]; then echo v1.0.2; exit; fi
 [ "$1 $2" = "release download" ]
 if read -r line; then echo "Installer leaked script input: $line" >&2; exit 1; fi
 case "$3" in
     v1.0.1) zip=Tinycast-1.0.1.zip ;;
-    --repo) zip=Tinycast-1.0.2.zip ;;
+    v1.0.2) zip=Tinycast-1.0.2.zip ;;
     *) exit 1 ;;
 esac
 cp "$zip" "${!#}/"
