@@ -3,8 +3,16 @@
 set -euo pipefail
 
 REPO="okbytes/tinycast"
-DEST="$HOME/Applications/Tinycast.app"
+APP_NAME="Tinycast.app"
 BUNDLE_ID="com.tinycast.app"
+# install-user.sh sets APPLICATIONS_DIR to ~/Applications. A copy already there is updated in place.
+if [ -z "${APPLICATIONS_DIR:-}" ]; then
+    APPLICATIONS_DIR="/Applications"
+    if [ ! -e "/Applications/$APP_NAME" ] && [ -e "$HOME/Applications/$APP_NAME" ]; then
+        APPLICATIONS_DIR="$HOME/Applications"
+    fi
+fi
+DEST="$APPLICATIONS_DIR/$APP_NAME"
 
 fail() {
     echo "✗ $1" >&2
@@ -88,6 +96,9 @@ launch_installed() {
 main() {
     local app plist version
     command -v gh >/dev/null || fail "Install the GitHub CLI (brew install gh), then run: gh auth login"
+    mkdir -p "$APPLICATIONS_DIR"
+    [ -w "$APPLICATIONS_DIR" ] ||
+        fail "Can't write to $APPLICATIONS_DIR. Use install-user.sh to install into ~/Applications."
     WORK="$(mktemp -d)"
     trap 'rm -rf "$WORK"' EXIT
 
@@ -108,7 +119,6 @@ main() {
     else
         quit_installed
         echo "▸ Installing $DEST"
-        mkdir -p "$HOME/Applications"
         rm -rf "$DEST"
         ditto "$app" "$DEST"
     fi

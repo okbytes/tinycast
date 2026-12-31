@@ -44,7 +44,8 @@ other way asks for both grants again.
 ```sh
 ./scripts/release.sh          # build, verify, notarize, staple, tag, publish the next minor
 ./scripts/release.sh 1.0.0    # the same, under a version you name
-./scripts/install.sh          # on any Mac: the latest release into ~/Applications
+./scripts/install.sh          # on any Mac: the latest release into /Applications
+./scripts/install-user.sh     # the same into ~/Applications, where /Applications is managed
 ```
 
 With no version, `release.sh` bumps the latest GitHub release's minor (v0.18.0 → 0.19.0), and

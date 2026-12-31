@@ -48,7 +48,7 @@ executable name stays fixed even when release builds override the app's product 
 ### A team-signed Dev build
 
 ```sh
-./scripts/install-dev.sh            # pull, build, swap into ~/Applications, relaunch
+./scripts/install-dev.sh            # pull, build, swap into /Applications, relaunch
 ./scripts/install-dev.sh --no-pull  # the checkout as it is
 ```
 

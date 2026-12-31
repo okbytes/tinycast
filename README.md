@@ -42,7 +42,7 @@ source, and staying that way.
 ## Install
 
 Releases are notarized builds attached to this private repo's GitHub releases. On any Mac with
-`gh` logged in, this installs the latest into `~/Applications`, or updates it in place:
+`gh` logged in, this installs the latest into `/Applications`, or updates it in place:
 
 ```sh
 gh api repos/okbytes/tinycast/contents/scripts/install.sh -H "Accept: application/vnd.github.raw" | bash
@@ -52,7 +52,8 @@ You can run this from a Tinycast command. If the installed files match the relea
 keeps running. When Tinycast updates itself, the installer sends progress and errors to
 `~/Library/Logs/com.tinycast.app/install.log` before asking the app to quit.
 
-In a checkout, `./scripts/install.sh` does the same. Cutting a release and the one-time signing setup
+In a checkout, `./scripts/install.sh` does the same. Where `/Applications` is managed, use
+`install-user.sh` instead: it installs into `~/Applications`. Cutting a release and the one-time signing setup
 are in [docs/signing.md](docs/signing.md); a Dev build from the checkout is
 `./scripts/install-dev.sh` ([docs/development.md](docs/development.md)).
 

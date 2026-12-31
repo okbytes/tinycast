@@ -7,6 +7,8 @@ root=$(mktemp -d)
 id="test.tinycast.installer.$(uuidgen)"
 export HOME="$root/test home"
 export PATH="$root/bin:$PATH"
+# Never the real /Applications.
+export APPLICATIONS_DIR="$HOME/Applications"
 dest="$HOME/Applications/Tinycast.app"
 cleanup() {
     for file in "$dest"/Contents/MacOS/Tinycast*; do
@@ -85,7 +87,7 @@ cat install.sh | /bin/bash -s v1.0.1 | grep 'Tinycast 1.0.1 is running'
 first=$(/usr/sbin/lsof -at -d txt "$dest/Contents/MacOS/Tinycast")
 cat install.sh | /bin/bash -s v1.0.1 | grep 'Tinycast 1.0.1 is already installed'
 /usr/sbin/lsof -a -p "$first" -d txt "$dest/Contents/MacOS/Tinycast" >/dev/null
-if cat install.sh | HOME="$root/other home" /bin/bash > log 2>&1; then exit 1; fi
+if cat install.sh | APPLICATIONS_DIR="$root/other home/Applications" /bin/bash > log 2>&1; then exit 1; fi
 grep 'Quit the other copy' log
 kill -0 "$first"
 touch "$HOME/Applications/refuse"
@@ -98,6 +100,7 @@ rm "$HOME/Applications/refuse"
 cat > "$HOME/Applications/update.sh" <<'CMD'
 cd "${0:h}/../.."
 export HOME="$PWD/test home" PATH="$PWD/bin:$PATH"
+export APPLICATIONS_DIR="$HOME/Applications"
 gh api installer | /bin/bash
 echo "$?" > update-status
 CMD

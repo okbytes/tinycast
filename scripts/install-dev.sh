@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pull, build a team-signed Tinycast Dev and swap it into ~/Applications. Usage: ./scripts/install-dev.sh
+# Pull, build a team-signed Tinycast Dev and swap it into /Applications. Usage: ./scripts/install-dev.sh
 #
 # Team-signed because macOS keys the privacy grants to the signing identity (docs/signing.md).
 # A fixed install path keeps the Accessibility and Input Monitoring grants across updates. The build
@@ -12,7 +12,14 @@ cd "$(dirname "$0")/.." || exit 1
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 DERIVED="build/DevDerivedData.noindex"
 APP_NAME="Tinycast Dev.app"
-DEST="$HOME/Applications/$APP_NAME"
+# Set APPLICATIONS_DIR to install elsewhere. A copy already in ~/Applications is updated in place.
+if [ -z "${APPLICATIONS_DIR:-}" ]; then
+    APPLICATIONS_DIR="/Applications"
+    if [ ! -e "/Applications/$APP_NAME" ] && [ -e "$HOME/Applications/$APP_NAME" ]; then
+        APPLICATIONS_DIR="$HOME/Applications"
+    fi
+fi
+DEST="$APPLICATIONS_DIR/$APP_NAME"
 BUNDLE_ID="com.tinycast.app.dev"
 
 if ! security find-identity -p codesigning -v | grep -q '"Apple Development'; then
@@ -45,7 +52,7 @@ if pgrep -qf "$DEST/Contents/MacOS/"; then
 fi
 
 echo "▸ Installing ${DEST}"
-mkdir -p "$HOME/Applications"
+mkdir -p "$APPLICATIONS_DIR"
 rm -rf "$DEST"
 ditto "$DERIVED/Build/Products/Debug/$APP_NAME" "$DEST"
 open "$DEST"
